@@ -1,0 +1,698 @@
+<!DOCTYPE html><html lang="zh-CN" data-theme="light"><head><meta charset="UTF-8"><meta http-equiv="X-UA-Compatible" content="IE=edge"><meta name="viewport" content="width=device-width, initial-scale=1.0,viewport-fit=cover"><title>GitHub 单文件的上传与删除 | HespethornのBlog</title><meta name="author" content="Hespethorn"><meta name="copyright" content="Hespethorn"><meta name="format-detection" content="telephone=no"><meta name="theme-color" content="#F4F7F4"><meta name="description" content="一、一个文件两条路径仓库里压着六处改动，只有一处该进这次提交。这时候 git add . 加上 git commit，六处一起进历史，事后想拆只能 rebase。 「只动一个文件」在 GitHub 上有两条完全不同的路：网页端直接提交一次，不经过本地仓库；本地只把目标文件放进索引，其余改动留在工作区。两条路的差别不在快慢，在于改动在哪一层被选中。 Git 的提交单位是索引里的条目，不是磁盘上的文件">
+<meta property="og:type" content="article">
+<meta property="og:title" content="GitHub 单文件的上传与删除">
+<meta property="og:url" content="https://hespethorn.github.io/posts/git-single-file-ops/">
+<meta property="og:site_name" content="HespethornのBlog">
+<meta property="og:description" content="一、一个文件两条路径仓库里压着六处改动，只有一处该进这次提交。这时候 git add . 加上 git commit，六处一起进历史，事后想拆只能 rebase。 「只动一个文件」在 GitHub 上有两条完全不同的路：网页端直接提交一次，不经过本地仓库；本地只把目标文件放进索引，其余改动留在工作区。两条路的差别不在快慢，在于改动在哪一层被选中。 Git 的提交单位是索引里的条目，不是磁盘上的文件">
+<meta property="og:locale" content="zh_CN">
+<meta property="og:image" content="https://hespethorn.github.io/img/butterfly-icon.png">
+<meta property="article:published_time" content="2026-12-09T16:00:00.000Z">
+<meta property="article:modified_time" content="2026-12-11T02:18:00.392Z">
+<meta property="article:author" content="Hespethorn">
+<meta property="article:tag" content="工程实践">
+<meta property="article:tag" content="Git">
+<meta property="article:tag" content="版本控制">
+<meta property="article:tag" content="GitHub">
+<meta name="twitter:card" content="summary">
+<meta name="twitter:image" content="https://hespethorn.github.io/img/butterfly-icon.png"><script type="application/ld+json">{
+  "@context": "https://schema.org",
+  "@type": "BlogPosting",
+  "headline": "GitHub 单文件的上传与删除",
+  "url": "https://hespethorn.github.io/posts/git-single-file-ops/",
+  "image": "https://hespethorn.github.io/img/butterfly-icon.png",
+  "datePublished": "2026-12-09T16:00:00.000Z",
+  "dateModified": "2026-12-11T02:18:00.392Z",
+  "author": [
+    {
+      "@type": "Person",
+      "name": "Hespethorn",
+      "url": "https://Hespethorn.github.io/"
+    }
+  ]
+}</script><link rel="shortcut icon" href="/img/favicon.png"><link rel="canonical" href="https://hespethorn.github.io/posts/git-single-file-ops/"><link rel="preconnect" href="//cdn.jsdelivr.net"/><link rel="preconnect" href="//www.google-analytics.com" crossorigin=""/><meta/><meta/><meta/><!-- 引入 ECharts 库--><script src="https://cdn.jsdelivr.net/npm/echarts@5.4.3/dist/echarts.min.js"></script><link rel="stylesheet" href="/css/index.css?v=5.3.4"><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fortawesome/fontawesome-free@6.7.2/css/all.min.css"><script>
+    (() => {
+      
+    const saveToLocal = {
+      set: (key, value, ttl) => {
+        if (!ttl) return
+        const expiry = Date.now() + ttl * 86400000
+        localStorage.setItem(key, JSON.stringify({ value, expiry }))
+      },
+      get: key => {
+        const itemStr = localStorage.getItem(key)
+        if (!itemStr) return undefined
+        const { value, expiry } = JSON.parse(itemStr)
+        if (Date.now() > expiry) {
+          localStorage.removeItem(key)
+          return undefined
+        }
+        return value
+      }
+    }
+
+    window.btf = {
+      saveToLocal,
+      getScript: (url, attr = {}) => new Promise((resolve, reject) => {
+        const script = document.createElement('script')
+        script.src = url
+        script.async = true
+        Object.entries(attr).forEach(([key, val]) => script.setAttribute(key, val))
+        script.onload = script.onreadystatechange = () => {
+          if (!script.readyState || /loaded|complete/.test(script.readyState)) resolve()
+        }
+        script.onerror = reject
+        document.head.appendChild(script)
+      }),
+      getCSS: (url, id) => new Promise((resolve, reject) => {
+        const link = document.createElement('link')
+        link.rel = 'stylesheet'
+        link.href = url
+        if (id) link.id = id
+        link.onload = link.onreadystatechange = () => {
+          if (!link.readyState || /loaded|complete/.test(link.readyState)) resolve()
+        }
+        link.onerror = reject
+        document.head.appendChild(link)
+      }),
+      addGlobalFn: (key, fn, name = false, parent = window) => {
+        if (!true && key.startsWith('pjax')) return
+        const globalFn = parent.globalFn || {}
+        globalFn[key] = globalFn[key] || {}
+        globalFn[key][name || Object.keys(globalFn[key]).length] = fn
+        parent.globalFn = globalFn
+      }
+    }
+  
+      
+      const activateDarkMode = () => {
+        document.documentElement.setAttribute('data-theme', 'dark')
+        if (document.querySelector('meta[name="theme-color"]') !== null) {
+          document.querySelector('meta[name="theme-color"]').setAttribute('content', '#1E3A33')
+        }
+      }
+      const activateLightMode = () => {
+        document.documentElement.setAttribute('data-theme', 'light')
+        if (document.querySelector('meta[name="theme-color"]') !== null) {
+          document.querySelector('meta[name="theme-color"]').setAttribute('content', '#F4F7F4')
+        }
+      }
+
+      btf.activateDarkMode = activateDarkMode
+      btf.activateLightMode = activateLightMode
+
+      const theme = saveToLocal.get('theme')
+    
+          const mediaQueryDark = window.matchMedia('(prefers-color-scheme: dark)')
+          const mediaQueryLight = window.matchMedia('(prefers-color-scheme: light)')
+
+          if (theme === undefined) {
+            if (mediaQueryLight.matches) activateLightMode()
+            else if (mediaQueryDark.matches) activateDarkMode()
+            else {
+              const hour = new Date().getHours()
+              const isNight = hour <= 8 || hour >= 22
+              isNight ? activateDarkMode() : activateLightMode()
+            }
+            mediaQueryDark.addEventListener('change', () => {
+              if (saveToLocal.get('theme') === undefined) {
+                e.matches ? activateDarkMode() : activateLightMode()
+              }
+            })
+          } else {
+            theme === 'light' ? activateLightMode() : activateDarkMode()
+          }
+        
+      
+      const asideStatus = saveToLocal.get('aside-status')
+      if (asideStatus !== undefined) {
+        document.documentElement.classList.toggle('hide-aside', asideStatus === 'hide')
+      }
+    
+      
+    const detectApple = () => {
+      if (/iPad|iPhone|iPod|Macintosh/.test(navigator.userAgent)) {
+        document.documentElement.classList.add('apple')
+      }
+    }
+    detectApple()
+  
+    })()
+  </script><script async="async" src="https://www.googletagmanager.com/gtag/js?id=G-3GPB0TM8JH"></script><script>window.dataLayer = window.dataLayer || []
+function gtag(){dataLayer.push(arguments)}
+gtag('js', new Date())
+gtag('config', 'G-3GPB0TM8JH')
+btf.addGlobalFn('pjaxComplete', () => {
+  gtag('config', 'G-3GPB0TM8JH', {'page_path': window.location.pathname})
+}, 'google_analytics')
+</script><script>const GLOBAL_CONFIG = {
+  root: '/',
+  algolia: undefined,
+  localSearch: {"path":"/search.xml","preload":false,"top_n_per_article":1,"unescape":false,"languages":{"hits_empty":"未找到符合您查询的内容：${query}","hits_stats":"共找到 ${hits} 篇文章"}},
+  translate: undefined,
+  highlight: {"plugin":"highlight.js","highlightCopy":true,"highlightLang":true,"highlightHeightLimit":null,"highlightFullpage":true,"highlightMacStyle":true},
+  copy: {
+    success: '复制成功',
+    error: '复制失败',
+    noSupport: '浏览器不支持'
+  },
+  relativeDate: {
+    homepage: false,
+    post: false
+  },
+  runtime: '天',
+  dateSuffix: {
+    just: '刚刚',
+    min: '分钟前',
+    hour: '小时前',
+    day: '天前',
+    month: '个月前'
+  },
+  copyright: undefined,
+  lightbox: 'medium_zoom',
+  Snackbar: undefined,
+  infinitegrid: {
+    js: 'https://cdn.jsdelivr.net/npm/@egjs/infinitegrid@4.12.0/dist/infinitegrid.min.js',
+    buttonText: '加载更多'
+  },
+  isPhotoFigcaption: false,
+  islazyloadPlugin: false,
+  isAnchor: false,
+  percent: {
+    toc: true,
+    rightside: true,
+  },
+  autoDarkmode: true
+}</script><script id="config-diff">var GLOBAL_CONFIG_SITE = {
+  title: 'GitHub 单文件的上传与删除',
+  isHighlightShrink: false,
+  isToc: true,
+  pageType: 'post'
+}</script><link href="/self/btf.css" rel="stylesheet"><link href="/self/base.css" rel="stylesheet"><link href="/self/redesign.css" rel="stylesheet"><link href="/self/contact-popup.css" rel="stylesheet"><link href="/self/elegant-code.css" rel="stylesheet"><link href="/self/line-pages.css" rel="stylesheet"><script src="https://cdn.jsdelivr.net/npm/jquery@3.6.0/dist/jquery.min.js"></script><link rel="alternate" href="/atom.xml" title="HespethornのBlog" type="application/atom+xml">
+</head><body><div id="web_bg" style="background-color: #edf2ec;"></div><div id="sidebar"><div id="menu-mask"></div><div id="sidebar-menus"><div class="avatar-img text-center"><img src="https://hespethorn.github.io/img/butterfly-icon.png" onerror="this.onerror=null;this.src='/img/avatar-chibi.png'" alt="avatar"/ loading='lazy'></div><div class="site-data text-center"><a href="/archives/"><div class="headline">文章</div><div class="length-num">834</div></a><a href="/tags/"><div class="headline">标签</div><div class="length-num">1102</div></a><a href="/categories/"><div class="headline">分类</div><div class="length-num">41</div></a></div><div class="menus_items"><div class="menus_item"><a class="site-page" href="/"><i class="fa-fw fas fa-home"></i><span> 首页</span></a></div><div class="menus_item"><a class="site-page" href="/categories/"><i class="fa-fw fas fa-layer-group"></i><span> 主线</span></a></div><div class="menus_item"><a class="site-page" href="/archives/"><i class="fa-fw fas fa-file-lines"></i><span> 归档</span></a></div><div class="menus_item"><a class="site-page" href="/tags/"><i class="fa-fw fas fa-tags"></i><span> 标签</span></a></div><div class="menus_item"><a class="site-page" href="/about/"><i class="fa-fw fas fa-user"></i><span> 关于</span></a></div><div class="menus_item"><a class="site-page" href="/portfolio/"><i class="fa-fw fas fa-id-card"></i><span> 个人主页</span></a></div><div class="menus_item"><span class="site-page group"><i class="fa-fw fas fa-envelope"></i><span> 家书</span><i class="fas fa-chevron-down"></i></span><ul class="menus_item_child"><li><a class="site-page child" href="/posts/FamilyProse/"><i class="fa-fw fas fa-book"></i><span> 父亲的与子书</span></a></li><li><a class="site-page child" href="/posts/LoveDays/"><i class="fa-fw fas fa-heart"></i><span> 给女友的情书</span></a></li></ul></div></div></div></div><div class="post" id="body-wrap"><header class="post-bg" id="page-header" style="background-image: url(/img/hero-fuhua.jpg);"><nav id="nav"><span id="blog-info"><a class="nav-site-title" href="/"><img class="site-icon" src="/img/chibi-2.png" alt="Logo" loading='lazy'><span class="site-name">HespethornのBlog</span></a><a class="nav-page-title" href="/"><span class="site-name">GitHub 单文件的上传与删除</span></a></span><div id="menus"><div id="search-button"><span class="site-page social-icon search"><i class="fas fa-search fa-fw"></i><span> 搜索</span></span></div><div class="menus_items"><div class="menus_item"><a class="site-page" href="/"><i class="fa-fw fas fa-home"></i><span> 首页</span></a></div><div class="menus_item"><a class="site-page" href="/categories/"><i class="fa-fw fas fa-layer-group"></i><span> 主线</span></a></div><div class="menus_item"><a class="site-page" href="/archives/"><i class="fa-fw fas fa-file-lines"></i><span> 归档</span></a></div><div class="menus_item"><a class="site-page" href="/tags/"><i class="fa-fw fas fa-tags"></i><span> 标签</span></a></div><div class="menus_item"><a class="site-page" href="/about/"><i class="fa-fw fas fa-user"></i><span> 关于</span></a></div><div class="menus_item"><a class="site-page" href="/portfolio/"><i class="fa-fw fas fa-id-card"></i><span> 个人主页</span></a></div><div class="menus_item"><span class="site-page group"><i class="fa-fw fas fa-envelope"></i><span> 家书</span><i class="fas fa-chevron-down"></i></span><ul class="menus_item_child"><li><a class="site-page child" href="/posts/FamilyProse/"><i class="fa-fw fas fa-book"></i><span> 父亲的与子书</span></a></li><li><a class="site-page child" href="/posts/LoveDays/"><i class="fa-fw fas fa-heart"></i><span> 给女友的情书</span></a></li></ul></div></div><div id="toggle-menu"><span class="site-page"><i class="fas fa-bars fa-fw"></i></span></div></div></nav><div class="hero-corner-mask"></div><div id="post-info"><h1 class="post-title">GitHub 单文件的上传与删除</h1><div id="post-meta"><div class="meta-firstline"><span class="post-meta-date"><i class="fa-fw post-meta-icon far fa-calendar-alt"></i><span class="post-meta-label">发表于</span><time datetime="2026-12-09T16:00:00.000Z" title="发表于 2026-12-10 00:00:00">2026-12-10</time></span><span class="post-meta-categories"><span class="post-meta-separator">|</span><i class="fas fa-inbox fa-fw post-meta-icon"></i><a class="post-meta-categories" href="/categories/Systems/">Systems</a><i class="fas fa-angle-right post-meta-separator"></i><i class="fas fa-inbox fa-fw post-meta-icon"></i><a class="post-meta-categories" href="/categories/Systems/Git/">Git</a></span></div><div class="meta-secondline"><span class="post-meta-separator">|</span><span class="post-meta-wordcount"><i class="far fa-file-word fa-fw post-meta-icon"></i><span class="post-meta-label">总字数:</span><span class="word-count">3.3k</span><span class="post-meta-separator">|</span><i class="far fa-clock fa-fw post-meta-icon"></i><span class="post-meta-label">阅读时长:</span><span>11分钟</span></span></div></div></div></header><main class="layout" id="content-inner"><div id="post"><article class="container post-content" id="article-container"><h2 id="一、一个文件两条路径"><a href="#一、一个文件两条路径" class="headerlink" title="一、一个文件两条路径"></a>一、一个文件两条路径</h2><p>仓库里压着六处改动，只有一处该进这次提交。这时候 <code>git add .</code> 加上 <code>git commit</code>，六处一起进历史，事后想拆只能 rebase。</p>
+<p>「只动一个文件」在 GitHub 上有两条完全不同的路：网页端直接提交一次，不经过本地仓库；本地只把目标文件放进索引，其余改动留在工作区。两条路的差别不在快慢，在于<strong>改动在哪一层被选中</strong>。</p>
+<p>Git 的提交单位是索引里的条目，不是磁盘上的文件。把这句话放进图里，后面每条命令的边界都能推出来。</p>
+<div align="center">
+<svg width="100%" viewBox="0 0 680 270" xmlns="http://www.w3.org/2000/svg">
+  <rect x="0" y="0" width="680" height="270" fill="#f8f9fa"/>
+  <text x="340" y="26" text-anchor="middle" font-size="14" font-weight="bold" fill="#1a1a1a">一次提交在哪一层被选中</text>
+  <rect x="24" y="96" width="140" height="60" rx="6" fill="#e8f0fe" stroke="#3367d6" stroke-width="1.2"/>
+  <text x="94" y="120" text-anchor="middle" font-size="12" font-weight="bold" fill="#3367d6">工作区</text>
+  <text x="94" y="140" text-anchor="middle" font-size="10" fill="#1a1a1a">磁盘上的文件</text>
+  <rect x="196" y="96" width="140" height="60" rx="6" fill="#fef7e0" stroke="#b06000" stroke-width="1.2"/>
+  <text x="266" y="120" text-anchor="middle" font-size="12" font-weight="bold" fill="#b06000">索引</text>
+  <text x="266" y="140" text-anchor="middle" font-size="10" fill="#1a1a1a">暂存区，提交的原料</text>
+  <rect x="368" y="96" width="140" height="60" rx="6" fill="#e6f4ea" stroke="#137333" stroke-width="1.2"/>
+  <text x="438" y="120" text-anchor="middle" font-size="12" font-weight="bold" fill="#137333">本地仓库</text>
+  <text x="438" y="140" text-anchor="middle" font-size="10" fill="#1a1a1a">.git 里的提交</text>
+  <rect x="540" y="96" width="116" height="60" rx="6" fill="#f1f3f4" stroke="#5f6368" stroke-width="1.2"/>
+  <text x="598" y="120" text-anchor="middle" font-size="12" font-weight="bold" fill="#5f6368">远端</text>
+  <text x="598" y="140" text-anchor="middle" font-size="10" fill="#1a1a1a">GitHub</text>
+  <line x1="164" y1="126" x2="188" y2="126" stroke="#5f6368" stroke-width="1.4"/>
+  <polygon points="194,126 186,122 186,130" fill="#5f6368"/>
+  <line x1="336" y1="126" x2="360" y2="126" stroke="#5f6368" stroke-width="1.4"/>
+  <polygon points="366,126 358,122 358,130" fill="#5f6368"/>
+  <line x1="508" y1="126" x2="532" y2="126" stroke="#5f6368" stroke-width="1.4"/>
+  <polygon points="538,126 530,122 530,130" fill="#5f6368"/>
+  <text x="109" y="176" text-anchor="middle" font-size="10" fill="#5f6368">git add</text>
+  <text x="282" y="176" text-anchor="middle" font-size="10" fill="#5f6368">git commit</text>
+  <text x="454" y="176" text-anchor="middle" font-size="10" fill="#5f6368">git push</text>
+  <path d="M 94 96 L 94 62 L 438 62 L 438 90" fill="none" stroke="#c5221f" stroke-width="1.2" stroke-dasharray="4 3"/>
+  <polygon points="438,96 434,88 442,88" fill="#c5221f"/>
+  <text x="266" y="56" text-anchor="middle" font-size="10" font-weight="bold" fill="#c5221f">git commit -- &lt;path&gt; 从工作区直取，跳过索引</text>
+  <text x="340" y="206" text-anchor="middle" font-size="10" fill="#5f6368">网页端的一次提交：远端直接多一条，本地 clone 落后一个提交</text>
+  <text x="340" y="226" text-anchor="middle" font-size="10" fill="#c5221f">本地 <tspan font-family="monospace">push</tspan> 之前必须先 <tspan font-family="monospace">pull</tspan>，否则被远端拒绝</text>
+  <line x1="24" y1="188" x2="656" y2="188" stroke="#dadce0" stroke-width="1"/>
+</svg>
+</div>
+
+<p>四层的界线很清楚——<code>git add</code> 在工作区和索引之间搬条目，<code>git commit</code> 把索引打包成提交，<code>git push</code> 把提交送到远端。每次只搬一个文件，就是把 <code>git add</code> 的入参收窄到一个路径；完全不经索引，就是虚线那条路。</p>
+<h2 id="二、网页端上传"><a href="#二、网页端上传" class="headerlink" title="二、网页端上传"></a>二、网页端上传</h2><p>仓库首页上方有 <code>Add file</code> 下拉。要传一个新文件，选 <code>Upload files</code>，把文件拖进页面或者点 <code>choose your files</code>；要改一个已有文件，直接在文件页点铅笔图标，改完提交，比重新上传省事。</p>
+<p>上传之后有两个字段：<code>Commit message</code> 写这次改了什么；下面一行决定提交落在当前分支还是新分支。往默认分支直接提交时，页面会建议开新分支再发 PR，团队仓库一般照做。</p>
+<p>网页端的边界都是硬性的：</p>
+<ul>
+<li>浏览器上传单文件上限 25 MiB，一次最多 100 个文件。走命令行可以到 100 MiB，再大就得用 Git LFS。</li>
+<li>受保护分支上不能用网页编辑或上传，页面根本不给入口。</li>
+<li>仓库开了 push protection 时，文件里带 token、私钥这类内容会被直接拦下。</li>
+<li>同名路径上传后内容被替换，提交记录里是一次普通修改，不是新增。</li>
+</ul>
+<p>还有一条容易漏的：<strong>网页上传会忽略 <code>.gitattributes</code></strong>，包括里面配的行尾自动转换。Windows 仓库上这一条会直接体现成整文件 diff，第九章有实测。</p>
+<p>不经过本地仓库的代价是状态分叉——网页提交之后，远端比本地多一个提交，本地那份 clone 是落后的；此时本地 <code>git push</code> 会被拒绝，必须先 <code>git pull</code> 把那个提交拿下来。两个人共用一个分支时，这个顺序省不掉。</p>
+<h2 id="三、只挑一个进索引"><a href="#三、只挑一个进索引" class="headerlink" title="三、只挑一个进索引"></a>三、只挑一个进索引</h2><p>本地改了三处，先看清它们的身份。</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br></pre></td><td class="code"><pre><span class="line">$ git status --short</span><br><span class="line"> M a.conf</span><br><span class="line"> M b.conf</span><br><span class="line"> M c.log</span><br></pre></td></tr></table></figure>
+
+<p>每行两个字符位。首列比较索引和 HEAD，次列比较工作区和索引。三行都是「首列空、次列 M」，意思是改动只在工作区，索引里还是旧版本，直接 <code>git commit</code> 什么都不会进去。</p>
+<p>把目标文件单独放进索引：</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br></pre></td><td class="code"><pre><span class="line">$ git add a.conf</span><br><span class="line">$ git status --short</span><br><span class="line">M  a.conf</span><br><span class="line"> M b.conf</span><br><span class="line"> M c.log</span><br></pre></td></tr></table></figure>
+
+<p><code>a.conf</code> 那一行的首列出现 <code>M</code>，另外两行没变。首列有字母，就是这个条目会被这次提交带走。</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br></pre></td><td class="code"><pre><span class="line">$ git commit -m &quot;config: 只改 a&quot;</span><br><span class="line">$ git log --oneline --stat -1</span><br><span class="line">8343349 config: 只改 a</span><br><span class="line"> a.conf | 2 +-</span><br><span class="line"> 1 file changed, 1 insertion(+), 1 deletion(-)</span><br></pre></td></tr></table></figure>
+
+<p>一个文件，两行改动，<code>b.conf</code> 和 <code>c.log</code> 原样留在工作区等下一次提交。</p>
+<p>这一步的对偶操作是撤回暂存：<code>git restore --staged a.conf</code>。撤完 <code>M </code> 变回 <code> M</code>，文件内容一个字没动，只是从索引里退了出来。老版本 Git 用 <code>git reset HEAD a.conf</code>，效果一样。</p>
+<h2 id="四、提交时点名"><a href="#四、提交时点名" class="headerlink" title="四、提交时点名"></a>四、提交时点名</h2><p>还有一种写法跳过索引：<code>git commit -m msg -- &lt;path&gt;</code>。</p>
+<p>先看一个容易读错的状态。改 <code>b.conf</code>，<code>git add</code> 它，然后再改一次：</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br></pre></td><td class="code"><pre><span class="line">$ git status --short</span><br><span class="line">MM b.conf</span><br><span class="line"> M c.log</span><br></pre></td></tr></table></figure>
+
+<p><code>MM</code> 首列和次列都有字母：索引相对 HEAD 有改动，工作区相对索引又有改动。索引里躺着第一次改的内容，磁盘上是第二次改的内容，两个版本不是一回事。</p>
+<p>这时点名提交：</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br></pre></td><td class="code"><pre><span class="line">$ git log --oneline --stat -1</span><br><span class="line">007a825 再来一次</span><br><span class="line"> b.conf | 2 +-</span><br><span class="line"> 1 file changed, 1 insertion(+), 1 deletion(-)</span><br></pre></td></tr></table></figure>
+
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br></pre></td><td class="code"><pre><span class="line">$ git show HEAD:b.conf</span><br><span class="line">port=9093</span><br></pre></td></tr></table></figure>
+
+<p>进仓库的是磁盘上的 <code>9093</code>，不是索引里那份。<code>-- &lt;path&gt;</code> 的定义就是按路径从工作区读内容，索引里这些路径的暂存版本被这一步覆盖掉。</p>
+<p>它还有一个副作用值得记住：不会顺带提交索引里的其它文件。</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br></pre></td><td class="code"><pre><span class="line">$ git status --short</span><br><span class="line">M  a.conf</span><br><span class="line"> M b.conf</span><br><span class="line">D  docs/d.txt</span><br></pre></td></tr></table></figure>
+
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br></pre></td><td class="code"><pre><span class="line">$ git commit -m &quot;只提交 b&quot; -- b.conf</span><br><span class="line">$ git log --oneline --stat -1</span><br><span class="line">4e79b1f 只提交 b</span><br><span class="line"> b.conf | 2 +-</span><br><span class="line"> 1 file changed, 1 insertion(+), 1 deletion(-)</span><br></pre></td></tr></table></figure>
+
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br></pre></td><td class="code"><pre><span class="line">$ git status --short</span><br><span class="line">M  a.conf</span><br><span class="line">D  docs/d.txt</span><br></pre></td></tr></table></figure>
+
+<p><code>a.conf</code> 的暂存修改和 <code>docs/d.txt</code> 的暂存删除都还在，等下一条命令处理。所以 <code>-- &lt;path&gt;</code> 的准确含义是「这次提交只包含这些路径」，不是「在这些路径上再挑一次」。它适合补一个漏掉的文件，不适合当日常流程：暂存区里精心挑好的东西会被它晾在一边。</p>
+<h2 id="五、删除的两层语义"><a href="#五、删除的两层语义" class="headerlink" title="五、删除的两层语义"></a>五、删除的两层语义</h2><p>网页端删文件和本地删文件的差别在磁盘；本地删除内部还有第二层，删文件还是只删跟踪。</p>
+<p><code>git rm</code> 两个动作一起做：删工作区文件，从索引移除。<code>git rm --cached</code> 只做第二件，文件留在磁盘，从此变成未跟踪。</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br></pre></td><td class="code"><pre><span class="line">$ git rm --cached c.log</span><br><span class="line">$ ls c.log</span><br><span class="line">c.log</span><br><span class="line">$ git status --short</span><br><span class="line">D  c.log</span><br><span class="line">?? c.log</span><br></pre></td></tr></table></figure>
+
+<p>同一个路径同时出现在两行。<code>D </code> 说的是索引相对 HEAD：这条记录没了；<code>??</code> 说的是工作区有文件、索引里没有。两个判断各说各话，拼在一起就是「文件还在磁盘上，仓库不再管它」。</p>
+<div align="center">
+<svg width="100%" viewBox="0 0 680 250" xmlns="http://www.w3.org/2000/svg">
+  <rect x="0" y="0" width="680" height="250" fill="#f8f9fa"/>
+  <text x="340" y="26" text-anchor="middle" font-size="14" font-weight="bold" fill="#1a1a1a">删文件，删到哪一层</text>
+  <rect x="24" y="46" width="300" height="150" rx="6" fill="#fce8e6" stroke="#c5221f" stroke-width="1.2"/>
+  <text x="174" y="72" text-anchor="middle" font-size="12" font-weight="bold" fill="#c5221f">git rm &lt;path&gt;</text>
+  <text x="46" y="100" font-size="11" fill="#1a1a1a">磁盘上的文件</text>
+  <text x="292" y="100" text-anchor="end" font-size="11" font-weight="bold" fill="#c5221f">删掉</text>
+  <text x="46" y="126" font-size="11" fill="#1a1a1a">索引里的记录</text>
+  <text x="292" y="126" text-anchor="end" font-size="11" font-weight="bold" fill="#c5221f">移出</text>
+  <text x="46" y="152" font-size="11" fill="#1a1a1a">push 之后远端</text>
+  <text x="292" y="152" text-anchor="end" font-size="11" font-weight="bold" fill="#c5221f">也没了</text>
+  <text x="46" y="178" font-size="10" fill="#5f6368">status 只显示一行 D</text>
+  <rect x="356" y="46" width="300" height="150" rx="6" fill="#fef7e0" stroke="#b06000" stroke-width="1.2"/>
+  <text x="506" y="72" text-anchor="middle" font-size="12" font-weight="bold" fill="#b06000">git rm --cached &lt;path&gt;</text>
+  <text x="378" y="100" font-size="11" fill="#1a1a1a">磁盘上的文件</text>
+  <text x="624" y="100" text-anchor="end" font-size="11" font-weight="bold" fill="#137333">留着</text>
+  <text x="378" y="126" font-size="11" fill="#1a1a1a">索引里的记录</text>
+  <text x="624" y="126" text-anchor="end" font-size="11" font-weight="bold" fill="#b06000">移出</text>
+  <text x="378" y="152" font-size="11" fill="#1a1a1a">变成未跟踪</text>
+  <text x="624" y="152" text-anchor="end" font-size="11" font-weight="bold" fill="#b06000">?? 一行</text>
+  <text x="378" y="178" font-size="10" fill="#5f6368">status 里 D 和 ?? 同时出现</text>
+  <line x1="24" y1="212" x2="656" y2="212" stroke="#dadce0" stroke-width="1"/>
+  <text x="340" y="234" text-anchor="middle" font-size="10" fill="#5f6368">是否连磁盘一起清，就是这两条命令唯一的分歧</text>
+</svg>
+</div>
+
+<p>三种意图对应三条命令：</p>
+<table>
+<thead>
+<tr>
+<th>意图</th>
+<th>命令</th>
+<th>磁盘</th>
+<th>索引</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>彻底删掉</td>
+<td><code>git rm &lt;path&gt;</code></td>
+<td>删</td>
+<td>移出</td>
+</tr>
+<tr>
+<td>只停止跟踪</td>
+<td><code>git rm --cached &lt;path&gt;</code></td>
+<td>留</td>
+<td>移出</td>
+</tr>
+<tr>
+<td>删整个目录</td>
+<td><code>git rm -r &lt;dir&gt;</code></td>
+<td>删</td>
+<td>全移出</td>
+</tr>
+</tbody></table>
+<p><code>--cached</code> 的典型场景是误提交：构建产物、日志、本地配置被 <code>git add .</code> 带进去过一次，现在要从仓库里拿掉，而磁盘上那份还有用。这个场景里只做 <code>git rm --cached</code> 是不够的——它只改索引，不写忽略规则，下一次全量暂存会把它加回来。</p>
+<h2 id="六、删掉的会回来"><a href="#六、删掉的会回来" class="headerlink" title="六、删掉的会回来"></a>六、删掉的会回来</h2><p><code>git rm --cached</code> 只改索引，要让删除生效还得提交一次：</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br></pre></td><td class="code"><pre><span class="line">$ git commit -m &quot;不再跟踪 c.log&quot;</span><br><span class="line">$ git log --oneline --stat -1</span><br><span class="line">06139a7 不再跟踪 c.log</span><br><span class="line"> c.log | 1 -</span><br><span class="line"> 1 file changed, 1 deletion(-)</span><br></pre></td></tr></table></figure>
+
+<p>提交完成之后，如果不补忽略规则，下一次全量暂存会把它原样加回来：</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br></pre></td><td class="code"><pre><span class="line">$ git add -A</span><br><span class="line">$ git status --short</span><br><span class="line">A  c.log</span><br></pre></td></tr></table></figure>
+
+<p><code>A </code> 是索引里新增。刚才那次删除等于白做，而且它以「新增」的身份回来，历史里会看到删一次、加一次。</p>
+<p>补上 <code>.gitignore</code> 才闭合：</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br></pre></td><td class="code"><pre><span class="line">$ git rm --cached c.log &amp;&amp; printf &quot;c.log\n&quot; &gt; .gitignore &amp;&amp; git add .gitignore</span><br><span class="line">$ git commit -m &quot;ignore: c.log&quot;</span><br><span class="line">$ git status --short</span><br><span class="line">$ git add -A &amp;&amp; git status --short</span><br></pre></td></tr></table></figure>
+
+<p>最后两条命令都没有输出。改完 <code>c.log</code>、再全量 <code>git add -A</code>，它也不出现在状态里，这就是想要的结果。</p>
+<p>忽略规则和跟踪状态是两件事——<code>git rm --cached</code> 管后者，<code>.gitignore</code> 管前者，只做一半，下一次全量暂存就会把文件放回来。严格说 <code>.gitignore</code> 只影响未跟踪文件，一个已经被跟踪的文件即使写进 ignore 也照样被跟踪，所以顺序必须是先 <code>--cached</code> 摘掉，再让 ignore 接管。</p>
+<h2 id="七、网页端删除"><a href="#七、网页端删除" class="headerlink" title="七、网页端删除"></a>七、网页端删除</h2><p>删一个文件：进文件页，右上角垃圾桶图标，或者 <code>...</code> 菜单里的 <code>Delete file</code>，写提交信息，<code>Commit changes</code>。没有写权限时按钮变成 <code>Propose changes</code>，GitHub 会把仓库 fork 到你账号下，提交后引导你发 PR。</p>
+<p>删整个目录：进目录页，右上角 <code>...</code> → <code>Delete directory</code>，页面会列出即将删除的文件清单，确认后一次提交删完。这个能力 2021 年才上线——更早的教程里只有逐个删文件。</p>
+<p>网页端删除有三条边界：</p>
+<ul>
+<li>删除是一次普通提交，历史里照样能查到文件和它的内容。含密钥的文件被删掉不等于泄露被消除，那要重写历史。</li>
+<li>受保护分支上不能网页删除，和上传同一个限制。</li>
+<li>网页删除同样忽略 <code>.gitattributes</code>。</li>
+</ul>
+<h2 id="八、目录与历史"><a href="#八、目录与历史" class="headerlink" title="八、目录与历史"></a>八、目录与历史</h2><figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br></pre></td><td class="code"><pre><span class="line">$ git rm -r docs</span><br><span class="line">$ ls -d docs</span><br><span class="line">$ git status --short</span><br><span class="line">D  docs/d.txt</span><br></pre></td></tr></table></figure>
+
+<p><code>ls -d docs</code> 没有输出，目录不在了。Git 不跟踪目录，只跟踪文件路径。删掉目录里最后一个文件，目录在磁盘上随之消失，提交记录里只有 <code>docs/d.txt</code> 这一条删除，没有「删除目录」这个对象。</p>
+<p>删掉不等于抹掉。把这次删除提交之后：</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br></pre></td><td class="code"><pre><span class="line">$ git commit -m &quot;docs: 删掉&quot; -- docs/d.txt</span><br><span class="line">$ git log --oneline -- docs/d.txt</span><br><span class="line">e315e46 docs: 删掉</span><br><span class="line">b2d4d7b docs: 加一个目录</span><br><span class="line">$ git show HEAD~1:docs/d.txt</span><br><span class="line">d</span><br></pre></td></tr></table></figure>
+
+<p><code>git log -- &lt;path&gt;</code> 按路径查历史，删除它的那次提交也列在里面。<code>git show &lt;commit&gt;:&lt;path&gt;</code> 按提交号取那个版本的内容。这两条是删除之后找回文件的正规途径，比翻 reflog 稳。</p>
+<h2 id="九、行尾那一层"><a href="#九、行尾那一层" class="headerlink" title="九、行尾那一层"></a>九、行尾那一层</h2><p>网页上传忽略 <code>.gitattributes</code>，这条对 Windows 上的仓库影响最大。<code>text=auto</code>、<code>eol=lf</code> 这些规则走命令行时由本地 Git 执行，走网页时一条都不生效，文件按上传时的字节原样进库。</p>
+<p>拉回本地就是整文件 diff：</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br></pre></td><td class="code"><pre><span class="line">$ git diff --stat</span><br><span class="line"> f.txt | 6 +++---</span><br><span class="line"> 1 file changed, 3 insertions(+), 3 deletions(-)</span><br></pre></td></tr></table></figure>
+
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br></pre></td><td class="code"><pre><span class="line">+line1^M$</span><br><span class="line">+line2^M$</span><br><span class="line">+line3^M$</span><br></pre></td></tr></table></figure>
+
+<p>三行内容一个字没改，每行末尾多了 <code>^M</code>。<code>cat -A</code> 把不可见字符显出来，<code>$</code> 是行尾，<code>^M</code> 是那个回车符。</p>
+<p>本地开了 <code>core.autocrlf=true</code> 时，这一层差异会被吃掉一部分。同一份文件改完行尾，<code>git diff --stat</code> 没有任何输出，<code>git status --short</code> 却报了一行：</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br></pre></td><td class="code"><pre><span class="line">$ git status --short</span><br><span class="line"> M f.txt</span><br></pre></td></tr></table></figure>
+
+<p>两个命令在同一份文件上得到相反的回答——diff 在比较时做了行尾归一化，看上去没变；status 仍认为工作区和索引不一致。归一化这一层只在本地存在，网页上传绕过了它，于是同一个文件在两端有两种字节形态，谁先提交谁定调子。</p>
+<p>避免方式只有一条：<strong>在 Windows 上改完就在本地提交</strong>，不要用网页上传覆盖已有文件。新增一个纯文本文件走网页没问题，改动已有文件走命令行。</p>
+<h2 id="十、判据"><a href="#十、判据" class="headerlink" title="十、判据"></a>十、判据</h2><table>
+<thead>
+<tr>
+<th>场景</th>
+<th>走哪条</th>
+<th>关键动作</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>改一个 README 或配置</td>
+<td>网页端直接编辑</td>
+<td>文件页铅笔</td>
+</tr>
+<tr>
+<td>新增一个小文件（25 MiB 以内）</td>
+<td>网页端上传</td>
+<td><code>Add file</code> → <code>Upload files</code></td>
+</tr>
+<tr>
+<td>本地多处改动，只提交一个</td>
+<td>收窄索引</td>
+<td><code>git add &lt;path&gt;</code></td>
+</tr>
+<tr>
+<td>只补几个路径，不管索引</td>
+<td>点名提交</td>
+<td><code>git commit -m msg -- &lt;path&gt;</code></td>
+</tr>
+<tr>
+<td>文件要删，磁盘也清</td>
+<td>本地删除</td>
+<td><code>git rm &lt;path&gt;</code></td>
+</tr>
+<tr>
+<td>停止跟踪，磁盘保留</td>
+<td>摘跟踪加规则</td>
+<td><code>git rm --cached &lt;path&gt;</code> + <code>.gitignore</code></td>
+</tr>
+<tr>
+<td>删一个目录</td>
+<td>两边都行</td>
+<td>网页 <code>Delete directory</code> &#x2F; <code>git rm -r</code></td>
+</tr>
+<tr>
+<td>删掉敏感文件</td>
+<td>重写历史</td>
+<td><code>git filter-repo</code></td>
+</tr>
+</tbody></table>
+<p>小结：</p>
+<ul>
+<li>「只动一个文件」的操作差别，本质是索引边界。网页端把选中和提交压成一步，本地端拆成两步，<code>-- &lt;path&gt;</code> 又把两步并回一步，代价是绕过索引。</li>
+<li><code>D </code> 与 <code>??</code> 同时出现不是矛盾，是两个判断各说各话——一个说索引里没这条记录了，一个说磁盘上还有这个文件。</li>
+<li>删除分两层：跟踪状态归 <code>git rm</code> 或 <code>--cached</code>，忽略规则归 <code>.gitignore</code>。只做一层，下一次全量暂存就把文件放回来。</li>
+<li>网页端删除生成普通提交，历史里文件还在。要真正消除内容，得重写历史。</li>
+<li>网页上传忽略 <code>.gitattributes</code>，Windows 上两端混用，最容易得到一个「内容没改、整文件全变」的提交。🐾</li>
+</ul>
+<h2 id="相关阅读"><a href="#相关阅读" class="headerlink" title="相关阅读"></a>相关阅读</h2><ul>
+<li><a href="/posts/6a7b8c9d/">Git 核心原理：对象模型与有向无环图</a></li>
+<li><a href="/posts/defd977a/">读代码前必运行的五个Git命令</a></li>
+<li><a href="/posts/e3f5a7b1/">git pull 与 git pull --rebase 的差异</a></li>
+</ul>
+</article><div class="post-copyright"><div class="post-copyright__author"><span class="post-copyright-meta"><i class="fas fa-circle-user fa-fw"></i>文章作者: </span><span class="post-copyright-info"><a href="https://Hespethorn.github.io/">Hespethorn</a></span></div><div class="post-copyright__type"><span class="post-copyright-meta"><i class="fas fa-square-arrow-up-right fa-fw"></i>文章链接: </span><span class="post-copyright-info"><a href="https://hespethorn.github.io/posts/git-single-file-ops/">https://hespethorn.github.io/posts/git-single-file-ops/</a></span></div><div class="post-copyright__notice"><span class="post-copyright-meta"><i class="fas fa-circle-exclamation fa-fw"></i>版权声明: </span><span class="post-copyright-info">本博客所有文章除特别声明外，均采用 <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/" rel="external nofollow noreferrer" target="_blank">CC BY-NC-SA 4.0</a> 许可协议。转载请注明来源 <a href="https://Hespethorn.github.io" target="_blank">HespethornのBlog</a>！</span></div></div><div class="tag_share"><div class="post-meta__tag-list"><a class="post-meta__tags" href="/tags/%E5%B7%A5%E7%A8%8B%E5%AE%9E%E8%B7%B5/">工程实践</a><a class="post-meta__tags" href="/tags/Git/">Git</a><a class="post-meta__tags" href="/tags/%E7%89%88%E6%9C%AC%E6%8E%A7%E5%88%B6/">版本控制</a><a class="post-meta__tags" href="/tags/GitHub/">GitHub</a></div><div class="post-share"><div class="social-share" data-image="https://hespethorn.github.io/img/butterfly-icon.png" data-sites="facebook,twitter,wechat,weibo,qq"></div><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/butterfly-extsrc@1.1.4/sharejs/dist/css/share.min.css" media="print" onload="this.media='all'"><script src="https://cdn.jsdelivr.net/npm/butterfly-extsrc@1.1.4/sharejs/dist/js/social-share.min.js" defer></script></div></div><nav class="pagination-post" id="pagination"><a class="pagination-related is-prev" href="/posts/net-mediamtx-retry/" title="断流重连的 5 秒地板"><img class="pagination-art" src="/img/prev-chibi.png" alt="" loading='lazy'><div class="info"><div class="info-1"><div class="info-item-1">上一篇</div><div class="info-item-2">断流重连的 5 秒地板</div></div><div class="info-2"><div class="info-item-1">一、两条路径的差值艇端的摄像头程序把画面推到本机 MediaMTX，岸站从 MediaMTX 拉流播放。推流端重启一次，岸站画面要 7 秒左右才回来。 同一个源，跳过 MediaMTX，播放器直接连推流端的 RTSP 地址，恢复只要 3 秒左右。 两个数字差 4 秒，中间只隔着一个 MediaMTX 进程。这个差...</div></div></div></a><a class="pagination-related is-next" href="/posts/rn-note-02/" title="配置管理为什么是一个值得研究的软件架构问题"><img class="pagination-art" src="/img/next-chibi.png" alt="" loading='lazy'><div class="info"><div class="info-1"><div class="info-item-1">下一篇</div><div class="info-item-2">配置管理为什么是一个值得研究的软件架构问题</div></div><div class="info-2"><div class="info-item-1">配置管理看起来只是软件开发中非常普通的一项工作。 读取文件、解析参数、初始化对象，再将配置传递给业务模块。成熟的 YAML、JSON 和 TOML 解析库已经很好地解决了文件处理问题。 那么，配置管理还有什么值得作为软件架构问题进行研究？ 答案需要从软件系统的持续演化过程中寻找。 一、配置文件与配置管理在一个简单...</div></div></div></a></nav><div class="relatedPosts"><div class="headline"><i class="fas fa-thumbs-up fa-fw"></i><span>相关推荐</span></div><div class="relatedPosts-list"><a class="pagination-related" href="/posts/defd977a/" title="读代码前必运行的五个Git命令——快速诊断代码库健康状况"><div class="cover" style="background: var(--default-bg-color)"></div><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2026-08-04</div><div class="info-item-2">读代码前必运行的五个Git命令——快速诊断代码库健康状况</div></div><div class="info-2"><div class="info-item-1"> 本文灵感来源于文章《The Git Commands I Run Before Reading Any Code》  一、为什么读代码前要先看Git历史作为一个 C++ 工程师，我接手过很多新项目。以前我总是迫不及待地打开代码编辑器，试图从第一行代码开始理解整个系统。但我发现，这种方法效率很低——我常常在代码迷...</div></div></div></a><a class="pagination-related" href="/posts/6a7b8c9d/" title="Git 核心原理：对象模型与有向无环图"><div class="cover" style="background: var(--default-bg-color)"></div><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2026-04-01</div><div class="info-item-2">Git 核心原理：对象模型与有向无环图</div></div><div class="info-2"><div class="info-item-1">Git 是目前最流行的分布式版本控制系统，其设计思想和实现原理非常优雅。本文将深入探讨 Git 的核心原理：Git 如何将文件、目录、提交等都视为对象，以及它们如何通过哈希值互相引用构成有向无环图（DAG）。 一、Git 的对象模型在 Git 的世界里，一切都是对象。Git 使用四种基本对象类型来管理版本库： 1...</div></div></div></a><a class="pagination-related" href="/posts/e3f5a7b1/" title="git pull 与 git pull --rebase 的差异"><div class="cover" style="background: var(--default-bg-color)"></div><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2026-06-15</div><div class="info-item-2">git pull 与 git pull --rebase 的差异</div></div><div class="info-2"><div class="info-item-1">日常使用 Git 时，git pull 是最频繁的命令之一。但很多人不知道，git pull 实际上有两种截然不同的工作方式，它们在提交历史上产生的影响天差地别。本文将深入对比 git pull（默认 merge 模式）与 git pull --rebase 的核心差异，帮你做出合适的选择。 一、git pull...</div></div></div></a></div></div></div><div class="aside-content" id="aside-content"><div class="post-rail"><div class="card-widget card-info text-center"><div class="avatar-img"><img src="https://hespethorn.github.io/img/butterfly-icon.png" onerror="this.onerror=null;this.src='/img/avatar-chibi.png'" alt="avatar"/ loading='lazy'></div><div class="author-info-name">Hespethorn</div><div class="site-data"><a href="/archives/"><div class="headline">文章</div><div class="length-num">834</div></a><a href="/tags/"><div class="headline">标签</div><div class="length-num">1102</div></a><a href="/categories/"><div class="headline">分类</div><div class="length-num">41</div></a></div><a id="card-info-btn" target="_blank" rel="noopener external nofollow noreferrer" href="https://github.com/Hespethorn"><i class="fab fa-github"></i><span>GitHub</span></a><div class="card-info-social-icons"><a class="social-icon" href="https://github.com/Hespethorn" rel="external nofollow noreferrer" target="_blank" title="Github"><i class="fa-brands fa-github" style="color: #24292e;"></i></a><a class="social-icon" href="mailto:17362995493@163.com" rel="external nofollow noreferrer" target="_blank" title="Email"><i class="fas fa-envelope" style="color: #007bff;"></i></a><a class="social-icon" href="#wechat" target="_blank" title="微信"><i class="fa-brands fa-weixin" style="color: #07C160;"></i></a><a class="social-icon" href="https://www.zhihu.com/people/96-40-70-62-86" rel="external nofollow noreferrer" target="_blank" title="知乎"><i class="fa-brands fa-zhihu" style="color: #0084FF;"></i></a><a class="social-icon" href="/portfolio/" target="_blank" title="主页"><i class="fas fa-house" style="color: #2f7d6d;"></i></a><a class="social-icon" href="/atom.xml" target="_blank" title="RSS"><i class="fas fa-rss" style="color: #f26522;"></i></a></div></div><div class="card-widget card-announcement"><div class="footer-other" style="display: flex; justify-content: center; align-items: center; gap: 20px;"><img class="footer-image" src="/img/fox.jpg" alt="fox" style="border-radius: 50%; transition: transform 0.3s ease; width: 50px; height: 50px;" onmouseover="this.style.transform='scale(1.1)'" onmouseout="this.style.transform='scale(1)'"/ loading='lazy'><div class="ecg-icon"><i class="fa-solid fa-heart-pulse"></i></div><script>document.addEventListener('DOMContentLoaded', function() {
+  const heartIcon = document.querySelector('.ecg-icon .fa-heart-pulse');
+  let intervalId;
+
+  // 初始设置为每秒 70 次跳动
+  function setHeartRate(bpm) {
+    const interval = 60000 / bpm;
+    clearInterval(intervalId);
+    heartIcon.style.animation = `pulse ${interval}ms infinite`;
+    intervalId = setInterval(() => {
+      heartIcon.classList.toggle('pulse');
+    }, interval / 2);
+  }
+
+  // 初始心率 80 次/分钟
+  setHeartRate(80);
+
+  // 鼠标移入事件，设置为 100 次/分钟
+  heartIcon.parentElement.addEventListener('mouseover', function() {
+    setHeartRate(100);
+  });
+
+  // 鼠标移出事件，恢复为 70 次/分钟
+  heartIcon.parentElement.addEventListener('mouseout', function() {
+    setHeartRate(80);
+  });
+});
+// 添加关键帧动画
+const style = document.createElement('style');
+style.textContent = `
+  @keyframes pulse {
+    0% { transform: scale(1.5); }
+    50% { transform: scale(1.8); }
+    100% { transform: scale(1.5); }
+  }
+  .fa-heart-pulse {
+    color: red; /* 设置心图标为红色 */
+  }
+  .fa-heart-pulse.pulse {
+    animation: pulse;
+  }
+`;
+document.head.appendChild(style);</script><img class="footer-image" src="/img/ciwei.jpg" alt="ciwei" style="border-radius: 50%; transition: transform 0.3s ease; width: 50px; height: 50px;" onmouseover="this.style.transform='scale(1.1)'" onmouseout="this.style.transform='scale(1)'"/ loading='lazy'></div><!-- 确保显示相爱时间元素--><div class="footer-other" style="display: flex; justify-content: center; align-items: center; gap: 15px;"><div id="love-time" style="text-align: center;" data-love-since="2021-08-08T00:00:00"></div><script>// 起点统一读 _config.butterfly.yml 的 love_since，避免与首页侧栏漂移
+const loveTimeElement = document.getElementById('love-time');
+const startDate = new Date(loveTimeElement.dataset.loveSince || '2021-08-08T00:00:00');
+
+function updateLoveTime() {
+  const now = new Date();
+  const diff = now - startDate;
+
+  const seconds = Math.floor(diff / 1000) % 60;
+  const minutes = Math.floor(diff / (1000 * 60)) % 60;
+  const hours = Math.floor(diff / (1000 * 60 * 60)) % 24;
+  const days = Math.floor(diff / (1000 * 60 * 60 * 24));
+  // 使用 innerHTML 结合 <br> 实现换行
+  loveTimeElement.innerHTML = `情丝初系，相思始长<br>${days} 天 ${hours} 时 ${minutes} 分 ${seconds} 秒`;
+}
+
+// 初始调用
+updateLoveTime();
+// 每秒更新一次
+setInterval(updateLoveTime, 1000);</script></div></div><div class="sticky_layout"><div class="card-widget" id="card-toc"><div class="item-headline"><i class="fas fa-stream"></i><span>目录</span><span class="toc-percentage"></span></div><div class="toc-content is-expand"><ol class="toc"><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%B8%80%E3%80%81%E4%B8%80%E4%B8%AA%E6%96%87%E4%BB%B6%E4%B8%A4%E6%9D%A1%E8%B7%AF%E5%BE%84"><span class="toc-number">1.</span> <span class="toc-text">一、一个文件两条路径</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%BA%8C%E3%80%81%E7%BD%91%E9%A1%B5%E7%AB%AF%E4%B8%8A%E4%BC%A0"><span class="toc-number">2.</span> <span class="toc-text">二、网页端上传</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%B8%89%E3%80%81%E5%8F%AA%E6%8C%91%E4%B8%80%E4%B8%AA%E8%BF%9B%E7%B4%A2%E5%BC%95"><span class="toc-number">3.</span> <span class="toc-text">三、只挑一个进索引</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E5%9B%9B%E3%80%81%E6%8F%90%E4%BA%A4%E6%97%B6%E7%82%B9%E5%90%8D"><span class="toc-number">4.</span> <span class="toc-text">四、提交时点名</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%BA%94%E3%80%81%E5%88%A0%E9%99%A4%E7%9A%84%E4%B8%A4%E5%B1%82%E8%AF%AD%E4%B9%89"><span class="toc-number">5.</span> <span class="toc-text">五、删除的两层语义</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E5%85%AD%E3%80%81%E5%88%A0%E6%8E%89%E7%9A%84%E4%BC%9A%E5%9B%9E%E6%9D%A5"><span class="toc-number">6.</span> <span class="toc-text">六、删掉的会回来</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%B8%83%E3%80%81%E7%BD%91%E9%A1%B5%E7%AB%AF%E5%88%A0%E9%99%A4"><span class="toc-number">7.</span> <span class="toc-text">七、网页端删除</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E5%85%AB%E3%80%81%E7%9B%AE%E5%BD%95%E4%B8%8E%E5%8E%86%E5%8F%B2"><span class="toc-number">8.</span> <span class="toc-text">八、目录与历史</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%B9%9D%E3%80%81%E8%A1%8C%E5%B0%BE%E9%82%A3%E4%B8%80%E5%B1%82"><span class="toc-number">9.</span> <span class="toc-text">九、行尾那一层</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E5%8D%81%E3%80%81%E5%88%A4%E6%8D%AE"><span class="toc-number">10.</span> <span class="toc-text">十、判据</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E7%9B%B8%E5%85%B3%E9%98%85%E8%AF%BB"><span class="toc-number">11.</span> <span class="toc-text">相关阅读</span></a></li></ol></div></div><div class="card-widget card-post-series"><div class="item-headline"><i class="fa-solid fa-layer-group"></i><span>系列文章</span></div><div class="aside-list"><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/defd977a/" title="读代码前必运行的五个Git命令——快速诊断代码库健康状况">读代码前必运行的五个Git命令——快速诊断代码库健康状况</a><time datetime="2026-08-03T16:00:00.000Z" title="发表于 2026-08-04 00:00:00">2026-08-04</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/1f0b0ac5/" title="规范化 Git 提交 -- commitlint + husky">规范化 Git 提交 -- commitlint + husky</a><time datetime="2024-12-16T16:00:00.000Z" title="发表于 2024-12-17 00:00:00">2024-12-17</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/a4954b69/" title="团队 Git 协作规范整理">团队 Git 协作规范整理</a><time datetime="2024-12-10T16:00:00.000Z" title="发表于 2024-12-11 00:00:00">2024-12-11</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/a6706d15/" title="Gerrit使用指北">Gerrit使用指北</a><time datetime="2025-10-31T16:00:00.000Z" title="发表于 2025-11-01 00:00:00">2025-11-01</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/404951c0/" title="Git 冲突规避">Git 冲突规避</a><time datetime="2025-04-10T16:00:00.000Z" title="发表于 2025-04-11 00:00:00">2025-04-11</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/6a7b8c9d/" title="Git 核心原理：对象模型与有向无环图">Git 核心原理：对象模型与有向无环图</a><time datetime="2026-03-31T16:00:00.000Z" title="发表于 2026-04-01 00:00:00">2026-04-01</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/e3f5a7b1/" title="git pull 与 git pull --rebase 的差异">git pull 与 git pull --rebase 的差异</a><time datetime="2026-06-14T16:00:00.000Z" title="发表于 2026-06-15 00:00:00">2026-06-15</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/git-single-file-ops/" title="GitHub 单文件的上传与删除">GitHub 单文件的上传与删除</a><time datetime="2026-12-09T16:00:00.000Z" title="发表于 2026-12-10 00:00:00">2026-12-10</time></div></div></div></div><div class="card-widget card-recent-post"><div class="item-headline"><i class="fas fa-history"></i><span>最新文章</span></div><div class="aside-list"><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/rn-note-02/" title="配置管理为什么是一个值得研究的软件架构问题">配置管理为什么是一个值得研究的软件架构问题</a><time datetime="2026-12-10T16:00:00.000Z" title="发表于 2026-12-11 00:00:00">2026-12-11</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/ai-news-20261211/" title="AI 新闻速递（周更精选 2026-12-11）">AI 新闻速递（周更精选 2026-12-11）</a><time datetime="2026-12-10T16:00:00.000Z" title="发表于 2026-12-11 00:00:00">2026-12-11</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/git-single-file-ops/" title="GitHub 单文件的上传与删除">GitHub 单文件的上传与删除</a><time datetime="2026-12-09T16:00:00.000Z" title="发表于 2026-12-10 00:00:00">2026-12-10</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/net-mediamtx-retry/" title="断流重连的 5 秒地板">断流重连的 5 秒地板</a><time datetime="2026-12-07T16:00:00.000Z" title="发表于 2026-12-08 00:00:00">2026-12-08</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/princ-chapter-14/" title="计算机原则五讲（十四）：边界画在哪里，跨过去靠什么">计算机原则五讲（十四）：边界画在哪里，跨过去靠什么</a><time datetime="2026-12-03T16:00:00.000Z" title="发表于 2026-12-04 00:00:00">2026-12-04</time></div></div></div></div></div></div></div></main><footer id="footer"><div id="footer-wrap"><div class="footer-code-wrap"><div class="footer-elegant-code elegant-code" data-elegant-code="data-elegant-code"></div></div></div></footer></div><div id="rightside"><div id="rightside-config-hide"><button id="readmode" type="button" title="阅读模式"><i class="fas fa-book-open"></i></button><button id="darkmode" type="button" title="日间和夜间模式切换"><i class="fas fa-adjust"></i></button><button id="hide-aside-btn" type="button" title="单栏和双栏切换"><i class="fas fa-arrows-alt-h"></i></button></div><div id="rightside-config-show"><button id="rightside-config" type="button" title="设置"><i class="fas fa-cog fa-spin"></i></button><button class="close" id="mobile-toc-button" type="button" title="目录"><i class="fas fa-list-ul"></i></button><a id="to_footer" href="#footer-wrap" title="直达页脚" aria-label="直达页脚"><i class="fas fa-arrow-down"></i></a><button id="go-up" type="button" title="回到顶部"><span class="scroll-percent"></span><i class="fas fa-arrow-up"></i></button></div></div><div><script src="https://cdn.jsdelivr.net/npm/hexo-theme-butterfly@5.3.4/source/js/utils.min.js"></script><script src="https://cdn.jsdelivr.net/npm/hexo-theme-butterfly@5.3.4/source/js/main.min.js"></script><script src="https://cdn.jsdelivr.net/npm/medium-zoom@1.1.0/dist/medium-zoom.min.js"></script><script src="https://cdn.jsdelivr.net/npm/instant.page@5.2.0/instantpage.min.js" type="module"></script><div class="js-pjax"><script>(async () => {
+  const showKatex = () => {
+    document.querySelectorAll('#article-container .katex').forEach(el => el.classList.add('katex-show'))
+  }
+
+  if (!window.katex_js_css) {
+    window.katex_js_css = true
+    await btf.getCSS('https://cdn.jsdelivr.net/npm/katex@0.16.21/dist/katex.min.css')
+    if (false) {
+      await btf.getScript('https://cdn.jsdelivr.net/npm/katex@0.16.21/dist/contrib/copy-tex.min.js')
+    }
+  }
+
+  showKatex()
+})()</script><script>(() => {
+  const runMermaid = ele => {
+    window.loadMermaid = true
+    const theme = document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'default'
+
+    ele.forEach((item, index) => {
+      const mermaidSrc = item.firstElementChild
+      const mermaidThemeConfig = `%%{init:{ 'theme':'${theme}'}}%%\n`
+      const mermaidID = `mermaid-${index}`
+      const mermaidDefinition = mermaidThemeConfig + mermaidSrc.textContent
+
+      const renderFn = mermaid.render(mermaidID, mermaidDefinition)
+      const renderMermaid = svg => {
+        mermaidSrc.insertAdjacentHTML('afterend', svg)
+      }
+
+      // mermaid v9 and v10 compatibility
+      typeof renderFn === 'string' ? renderMermaid(renderFn) : renderFn.then(({ svg }) => renderMermaid(svg))
+    })
+  }
+
+  const codeToMermaid = () => {
+    const codeMermaidEle = document.querySelectorAll('pre > code.mermaid')
+    if (codeMermaidEle.length === 0) return
+
+    codeMermaidEle.forEach(ele => {
+      const preEle = document.createElement('pre')
+      preEle.className = 'mermaid-src'
+      preEle.hidden = true
+      preEle.textContent = ele.textContent
+      const newEle = document.createElement('div')
+      newEle.className = 'mermaid-wrap'
+      newEle.appendChild(preEle)
+      ele.parentNode.replaceWith(newEle)
+    })
+  }
+
+  const loadMermaid = () => {
+    if (true) codeToMermaid()
+    const $mermaid = document.querySelectorAll('#article-container .mermaid-wrap')
+    if ($mermaid.length === 0) return
+
+    const runMermaidFn = () => runMermaid($mermaid)
+    btf.addGlobalFn('themeChange', runMermaidFn, 'mermaid')
+    window.loadMermaid ? runMermaidFn() : btf.getScript('https://cdn.jsdelivr.net/npm/mermaid@11.4.1/dist/mermaid.min.js').then(runMermaidFn)
+  }
+
+  btf.addGlobalFn('encrypt', loadMermaid, 'mermaid')
+  window.pjax ? loadMermaid() : document.addEventListener('DOMContentLoaded', loadMermaid)
+})()</script><script>(() => {
+  const applyThemeDefaultsConfig = theme => {
+    if (theme === 'dark-mode') {
+      Chart.defaults.color = "rgba(255, 255, 255, 0.8)"
+      Chart.defaults.borderColor = "rgba(255, 255, 255, 0.2)"
+      Chart.defaults.scale.ticks.backdropColor = "transparent"
+    } else {
+      Chart.defaults.color = "rgba(0, 0, 0, 0.8)"
+      Chart.defaults.borderColor = "rgba(0, 0, 0, 0.1)"
+      Chart.defaults.scale.ticks.backdropColor = "transparent"
+    }
+  }
+
+  // Recursively traverse the config object and automatically apply theme-specific color schemes
+  const applyThemeConfig = (obj, theme) => {
+    if (typeof obj !== 'object' || obj === null) return
+
+    Object.keys(obj).forEach(key => {
+      const value = obj[key]
+      // If the property is an object and has theme-specific options, apply them
+      if (typeof value === 'object' && value !== null) {
+        if (value[theme]) {
+          obj[key] = value[theme] // Apply the value for the current theme
+        } else {
+          // Recursively process child objects
+          applyThemeConfig(value, theme)
+        }
+      }
+    })
+  }
+
+  const runChartJS = ele => {
+    window.loadChartJS = true
+
+    Array.from(ele).forEach((item, index) => {
+      const chartSrc = item.firstElementChild
+      const chartID = item.getAttribute('data-chartjs-id') || ('chartjs-' + index) // Use custom ID or default ID
+      const width = item.getAttribute('data-width')
+      const existingCanvas = document.getElementById(chartID)
+
+      // If a canvas already exists, remove it to avoid rendering duplicates
+      if (existingCanvas) {
+          existingCanvas.parentNode.remove()
+      }
+
+      const chartDefinition = chartSrc.textContent
+      const canvas = document.createElement('canvas')
+      canvas.id = chartID
+
+      const div = document.createElement('div')
+      div.className = 'chartjs-wrap'
+
+      if (width) {
+        div.style.width = width
+      }
+
+      div.appendChild(canvas)
+      chartSrc.insertAdjacentElement('afterend', div)
+
+      const ctx = document.getElementById(chartID).getContext('2d')
+
+      const config = JSON.parse(chartDefinition)
+
+      const theme = document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark-mode' : 'light-mode'
+
+      // Set default styles (initial setup)
+      applyThemeDefaultsConfig(theme)
+
+      // Automatically traverse the config and apply dual-mode color schemes
+      applyThemeConfig(config, theme)
+
+      new Chart(ctx, config)
+    })
+  }
+
+  const loadChartJS = () => {
+    const chartJSEle = document.querySelectorAll('#article-container .chartjs-container')
+    if (chartJSEle.length === 0) return
+
+    window.loadChartJS ? runChartJS(chartJSEle) : btf.getScript('https://cdn.jsdelivr.net/npm/chart.js@4.4.8/dist/chart.umd.min.js').then(() => runChartJS(chartJSEle))
+  }
+
+  // Listen for theme change events
+  btf.addGlobalFn('themeChange', loadChartJS, 'chartjs')
+  btf.addGlobalFn('encrypt', loadChartJS, 'chartjs')
+
+  window.pjax ? loadChartJS() : document.addEventListener('DOMContentLoaded', loadChartJS)
+})()</script></div><script data-pjax src="/self/link-loader.js"></script><script data-pjax src="/self/bubble-animation.js"></script><script data-pjax src="/self/contact-popup.js"></script><script data-pjax src="/self/elegant-code.js"></script><script data-pjax src="/self/footer-jump.js"></script><script data-pjax src="/self/home-rail-love.js"></script><script data-pjax src="/self/post-rail.js"></script><script src="https://cdn.jsdelivr.net/npm/butterfly-extsrc@1.1.4/dist/activate-power-mode.min.js"></script><script>POWERMODE.colorful = false;
+POWERMODE.shake = false;
+POWERMODE.mobile = false;
+document.body.addEventListener('input', POWERMODE);
+</script><script src="https://cdn.jsdelivr.net/npm/pjax@0.2.8/pjax.min.js"></script><script>(() => {
+  const pjaxSelectors = ["head > title","#config-diff","#body-wrap","#rightside-config-hide","#rightside-config-show",".js-pjax"]
+
+  window.pjax = new Pjax({
+    elements: 'a:not([target="_blank"]):not([href="/portfolio/"])',
+    selectors: pjaxSelectors,
+    cacheBust: false,
+    analytics: true,
+    scrollRestoration: false
+  })
+
+  const triggerPjaxFn = (val) => {
+    if (!val) return
+    Object.values(val).forEach(fn => fn())
+  }
+
+  document.addEventListener('pjax:send', () => {
+    // removeEventListener
+    btf.removeGlobalFnEvent('pjaxSendOnce')
+    btf.removeGlobalFnEvent('themeChange')
+
+    // reset readmode
+    const $bodyClassList = document.body.classList
+    if ($bodyClassList.contains('read-mode')) $bodyClassList.remove('read-mode')
+
+    triggerPjaxFn(window.globalFn.pjaxSend)
+  })
+
+  document.addEventListener('pjax:complete', () => {
+    btf.removeGlobalFnEvent('pjaxCompleteOnce')
+    document.querySelectorAll('script[data-pjax]').forEach(item => {
+      const newScript = document.createElement('script')
+      const content = item.text || item.textContent || item.innerHTML || ""
+      Array.from(item.attributes).forEach(attr => newScript.setAttribute(attr.name, attr.value))
+      newScript.appendChild(document.createTextNode(content))
+      item.parentNode.replaceChild(newScript, item)
+    })
+
+    triggerPjaxFn(window.globalFn.pjaxComplete)
+  })
+
+  document.addEventListener('pjax:error', e => {
+    if (e.request.status === 404) {
+      const usePjax = true
+      true 
+        ? (usePjax ? pjax.loadUrl('/404') : window.location.href = '/404')
+        : window.location.href = e.request.responseURL
+    }
+  })
+})()</script><div id="local-search"><div class="search-dialog"><nav class="search-nav"><span class="search-dialog-title">搜索</span><span id="loading-status"></span><button class="search-close-button"><i class="fas fa-times"></i></button></nav><div class="text-center" id="loading-database"><i class="fas fa-spinner fa-pulse"></i><span>  数据加载中</span></div><div class="search-wrap"><div id="local-search-input"><div class="local-search-box"><input class="local-search-box--input" placeholder="搜索文章" type="text"/></div></div><hr/><div id="local-search-results"></div><div id="local-search-stats-wrap"></div></div></div><div id="search-mask"></div><script src="/js/search/local-search.js"></script></div></div></body></html>
