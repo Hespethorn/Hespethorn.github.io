@@ -74,11 +74,13 @@ let raf=0;function updateNav(){raf=0;const y=window.scrollY+Math.min(180,window.
 })();
 
 // V6: compact overviews with full detail available on demand.
-function foldContent(card, nodes, label='展开详细说明') {
+function foldContent(card, nodes, label='展开详细说明', open=false) {
   if(!nodes.length)return;
   const d=document.createElement('details');d.className='detail-fold';
+  if(open)d.open=true;
   const summary=document.createElement('summary');summary.textContent=label;d.append(summary);
   nodes[0].before(d);for(const node of nodes)d.append(node);
+  if(open)d.addEventListener('toggle',()=>{summary.textContent=d.open?label.replace('展开','收起'):label});
 }
 document.querySelectorAll('#deep-grid .deep-card').forEach(card=>{
   const ul=card.querySelector('.bullets');if(!ul)return;
@@ -89,5 +91,5 @@ document.querySelectorAll('#ai-features .ai-detail').forEach(card=>{
   if(stop<0||stop===text.length-1)return;p.textContent=text.slice(0,stop+1);const rest=document.createElement('p');rest.textContent=text.slice(stop+1);p.after(rest);foldContent(card,[rest],'展开工程细节');
 });
 const extraAI=[...document.querySelectorAll('#ai .pipeline,#principles,#ai-other,#ai .background-note')];foldContent(document.querySelector('#ai'),extraAI,'更多：工程流程、原则与职责边界');
-document.querySelectorAll('.project-card').forEach(card=>{const list=card.querySelector('.bullets'),design=card.querySelector('.oa-design'),note=card.querySelector('.scope-note');foldContent(card,[list,design,note].filter(Boolean),'展开技术工作与证据');});
+document.querySelectorAll('.project-card').forEach(card=>{const list=card.querySelector('.bullets'),design=card.querySelector('.oa-design'),note=card.querySelector('.scope-note');/* 企业工程实践两张卡默认展开：要点、经典方案与边界是简历主证据，不该藏在折叠里 */foldContent(card,[list,design,note].filter(Boolean),'展开技术工作与证据',card.closest('#enterprise-grid')!==null);});
 document.querySelectorAll('.detail-fold').forEach(d=>d.addEventListener('toggle',()=>{requestAnimationFrame(updateNav)}));
