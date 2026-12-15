@@ -1,0 +1,611 @@
+<!DOCTYPE html><html lang="zh-CN" data-theme="light"><head><meta charset="UTF-8"><meta http-equiv="X-UA-Compatible" content="IE=edge"><meta name="viewport" content="width=device-width, initial-scale=1.0,viewport-fit=cover"><title>无密码不等于无依赖：读 Passkey Blues | HespethornのBlog</title><meta name="author" content="Hespethorn"><meta name="copyright" content="Hespethorn"><meta name="format-detection" content="telephone=no"><meta name="theme-color" content="#F4F7F4"><meta name="description" content="一、认证问题转移原文核心观点Sedat Kapanoğlu 在 Passkey blues 中讨论了无密码认证（Passwordless Authentication）推广过程中一组容易被忽略的问题：凭据备份、账户恢复、多个认证器的管理，以及凭据提供方失效后如何继续访问账户。 我尤其认同他对同步与备份的区分。把一份凭据同步到同一平台下的手机、平板和电脑，能够降低单台设备损坏造成的损失，却不一定能够">
+<meta property="og:type" content="article">
+<meta property="og:title" content="无密码不等于无依赖：读 Passkey Blues">
+<meta property="og:url" content="https://hespethorn.github.io/posts/passkey-blues-20261215/">
+<meta property="og:site_name" content="HespethornのBlog">
+<meta property="og:description" content="一、认证问题转移原文核心观点Sedat Kapanoğlu 在 Passkey blues 中讨论了无密码认证（Passwordless Authentication）推广过程中一组容易被忽略的问题：凭据备份、账户恢复、多个认证器的管理，以及凭据提供方失效后如何继续访问账户。 我尤其认同他对同步与备份的区分。把一份凭据同步到同一平台下的手机、平板和电脑，能够降低单台设备损坏造成的损失，却不一定能够">
+<meta property="og:locale" content="zh_CN">
+<meta property="og:image" content="https://hespethorn.github.io/img/butterfly-icon.png">
+<meta property="article:published_time" content="2026-12-14T16:00:00.000Z">
+<meta property="article:modified_time" content="2026-12-15T05:30:02.716Z">
+<meta property="article:author" content="Hespethorn">
+<meta property="article:tag" content="网络协议">
+<meta property="article:tag" content="系统设计">
+<meta property="article:tag" content="架构设计">
+<meta property="article:tag" content="工程实践">
+<meta property="article:tag" content="身份认证">
+<meta name="twitter:card" content="summary">
+<meta name="twitter:image" content="https://hespethorn.github.io/img/butterfly-icon.png"><script type="application/ld+json">{
+  "@context": "https://schema.org",
+  "@type": "BlogPosting",
+  "headline": "无密码不等于无依赖：读 Passkey Blues",
+  "url": "https://hespethorn.github.io/posts/passkey-blues-20261215/",
+  "image": "https://hespethorn.github.io/img/butterfly-icon.png",
+  "datePublished": "2026-12-14T16:00:00.000Z",
+  "dateModified": "2026-12-15T05:30:02.716Z",
+  "author": [
+    {
+      "@type": "Person",
+      "name": "Hespethorn",
+      "url": "https://Hespethorn.github.io/"
+    }
+  ]
+}</script><link rel="shortcut icon" href="/img/favicon.png"><link rel="canonical" href="https://hespethorn.github.io/posts/passkey-blues-20261215/"><link rel="preconnect" href="//cdn.jsdelivr.net"/><link rel="preconnect" href="//www.google-analytics.com" crossorigin=""/><meta/><meta/><meta/><!-- 引入 ECharts 库--><script src="https://cdn.jsdelivr.net/npm/echarts@5.4.3/dist/echarts.min.js"></script><link rel="stylesheet" href="/css/index.css?v=5.3.4"><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fortawesome/fontawesome-free@6.7.2/css/all.min.css"><script>
+    (() => {
+      
+    const saveToLocal = {
+      set: (key, value, ttl) => {
+        if (!ttl) return
+        const expiry = Date.now() + ttl * 86400000
+        localStorage.setItem(key, JSON.stringify({ value, expiry }))
+      },
+      get: key => {
+        const itemStr = localStorage.getItem(key)
+        if (!itemStr) return undefined
+        const { value, expiry } = JSON.parse(itemStr)
+        if (Date.now() > expiry) {
+          localStorage.removeItem(key)
+          return undefined
+        }
+        return value
+      }
+    }
+
+    window.btf = {
+      saveToLocal,
+      getScript: (url, attr = {}) => new Promise((resolve, reject) => {
+        const script = document.createElement('script')
+        script.src = url
+        script.async = true
+        Object.entries(attr).forEach(([key, val]) => script.setAttribute(key, val))
+        script.onload = script.onreadystatechange = () => {
+          if (!script.readyState || /loaded|complete/.test(script.readyState)) resolve()
+        }
+        script.onerror = reject
+        document.head.appendChild(script)
+      }),
+      getCSS: (url, id) => new Promise((resolve, reject) => {
+        const link = document.createElement('link')
+        link.rel = 'stylesheet'
+        link.href = url
+        if (id) link.id = id
+        link.onload = link.onreadystatechange = () => {
+          if (!link.readyState || /loaded|complete/.test(link.readyState)) resolve()
+        }
+        link.onerror = reject
+        document.head.appendChild(link)
+      }),
+      addGlobalFn: (key, fn, name = false, parent = window) => {
+        if (!true && key.startsWith('pjax')) return
+        const globalFn = parent.globalFn || {}
+        globalFn[key] = globalFn[key] || {}
+        globalFn[key][name || Object.keys(globalFn[key]).length] = fn
+        parent.globalFn = globalFn
+      }
+    }
+  
+      
+      const activateDarkMode = () => {
+        document.documentElement.setAttribute('data-theme', 'dark')
+        if (document.querySelector('meta[name="theme-color"]') !== null) {
+          document.querySelector('meta[name="theme-color"]').setAttribute('content', '#1E3A33')
+        }
+      }
+      const activateLightMode = () => {
+        document.documentElement.setAttribute('data-theme', 'light')
+        if (document.querySelector('meta[name="theme-color"]') !== null) {
+          document.querySelector('meta[name="theme-color"]').setAttribute('content', '#F4F7F4')
+        }
+      }
+
+      btf.activateDarkMode = activateDarkMode
+      btf.activateLightMode = activateLightMode
+
+      const theme = saveToLocal.get('theme')
+    
+          const mediaQueryDark = window.matchMedia('(prefers-color-scheme: dark)')
+          const mediaQueryLight = window.matchMedia('(prefers-color-scheme: light)')
+
+          if (theme === undefined) {
+            if (mediaQueryLight.matches) activateLightMode()
+            else if (mediaQueryDark.matches) activateDarkMode()
+            else {
+              const hour = new Date().getHours()
+              const isNight = hour <= 8 || hour >= 22
+              isNight ? activateDarkMode() : activateLightMode()
+            }
+            mediaQueryDark.addEventListener('change', () => {
+              if (saveToLocal.get('theme') === undefined) {
+                e.matches ? activateDarkMode() : activateLightMode()
+              }
+            })
+          } else {
+            theme === 'light' ? activateLightMode() : activateDarkMode()
+          }
+        
+      
+      const asideStatus = saveToLocal.get('aside-status')
+      if (asideStatus !== undefined) {
+        document.documentElement.classList.toggle('hide-aside', asideStatus === 'hide')
+      }
+    
+      
+    const detectApple = () => {
+      if (/iPad|iPhone|iPod|Macintosh/.test(navigator.userAgent)) {
+        document.documentElement.classList.add('apple')
+      }
+    }
+    detectApple()
+  
+    })()
+  </script><script async="async" src="https://www.googletagmanager.com/gtag/js?id=G-3GPB0TM8JH"></script><script>window.dataLayer = window.dataLayer || []
+function gtag(){dataLayer.push(arguments)}
+gtag('js', new Date())
+gtag('config', 'G-3GPB0TM8JH')
+btf.addGlobalFn('pjaxComplete', () => {
+  gtag('config', 'G-3GPB0TM8JH', {'page_path': window.location.pathname})
+}, 'google_analytics')
+</script><script>const GLOBAL_CONFIG = {
+  root: '/',
+  algolia: undefined,
+  localSearch: {"path":"/search.xml","preload":false,"top_n_per_article":1,"unescape":false,"languages":{"hits_empty":"未找到符合您查询的内容：${query}","hits_stats":"共找到 ${hits} 篇文章"}},
+  translate: undefined,
+  highlight: {"plugin":"highlight.js","highlightCopy":true,"highlightLang":true,"highlightHeightLimit":null,"highlightFullpage":true,"highlightMacStyle":true},
+  copy: {
+    success: '复制成功',
+    error: '复制失败',
+    noSupport: '浏览器不支持'
+  },
+  relativeDate: {
+    homepage: false,
+    post: false
+  },
+  runtime: '天',
+  dateSuffix: {
+    just: '刚刚',
+    min: '分钟前',
+    hour: '小时前',
+    day: '天前',
+    month: '个月前'
+  },
+  copyright: undefined,
+  lightbox: 'medium_zoom',
+  Snackbar: undefined,
+  infinitegrid: {
+    js: 'https://cdn.jsdelivr.net/npm/@egjs/infinitegrid@4.12.0/dist/infinitegrid.min.js',
+    buttonText: '加载更多'
+  },
+  isPhotoFigcaption: false,
+  islazyloadPlugin: false,
+  isAnchor: false,
+  percent: {
+    toc: true,
+    rightside: true,
+  },
+  autoDarkmode: true
+}</script><script id="config-diff">var GLOBAL_CONFIG_SITE = {
+  title: '无密码不等于无依赖：读 Passkey Blues',
+  isHighlightShrink: false,
+  isToc: true,
+  pageType: 'post'
+}</script><link href="/self/btf.css" rel="stylesheet"><link href="/self/base.css" rel="stylesheet"><link href="/self/redesign.css" rel="stylesheet"><link href="/self/contact-popup.css" rel="stylesheet"><link href="/self/elegant-code.css" rel="stylesheet"><link href="/self/line-pages.css" rel="stylesheet"><script src="https://cdn.jsdelivr.net/npm/jquery@3.6.0/dist/jquery.min.js"></script><link rel="alternate" href="/atom.xml" title="HespethornのBlog" type="application/atom+xml">
+</head><body><div id="web_bg" style="background-color: #edf2ec;"></div><div id="sidebar"><div id="menu-mask"></div><div id="sidebar-menus"><div class="avatar-img text-center"><img src="https://hespethorn.github.io/img/butterfly-icon.png" onerror="this.onerror=null;this.src='/img/avatar-chibi.png'" alt="avatar"/ loading='lazy'></div><div class="site-data text-center"><a href="/archives/"><div class="headline">文章</div><div class="length-num">845</div></a><a href="/tags/"><div class="headline">标签</div><div class="length-num">1103</div></a><a href="/categories/"><div class="headline">分类</div><div class="length-num">45</div></a></div><div class="menus_items"><div class="menus_item"><a class="site-page" href="/"><i class="fa-fw fas fa-home"></i><span> 首页</span></a></div><div class="menus_item"><a class="site-page" href="/categories/"><i class="fa-fw fas fa-layer-group"></i><span> 主线</span></a></div><div class="menus_item"><a class="site-page" href="/archives/"><i class="fa-fw fas fa-file-lines"></i><span> 归档</span></a></div><div class="menus_item"><a class="site-page" href="/tags/"><i class="fa-fw fas fa-tags"></i><span> 标签</span></a></div><div class="menus_item"><a class="site-page" href="/about/"><i class="fa-fw fas fa-user"></i><span> 关于</span></a></div><div class="menus_item"><a class="site-page" href="/portfolio/"><i class="fa-fw fas fa-id-card"></i><span> 个人主页</span></a></div><div class="menus_item"><span class="site-page group"><i class="fa-fw fas fa-envelope"></i><span> 家书</span><i class="fas fa-chevron-down"></i></span><ul class="menus_item_child"><li><a class="site-page child" href="/posts/FamilyProse/"><i class="fa-fw fas fa-book"></i><span> 父亲的与子书</span></a></li><li><a class="site-page child" href="/posts/LoveDays/"><i class="fa-fw fas fa-heart"></i><span> 给女友的情书</span></a></li></ul></div></div></div></div><div class="post" id="body-wrap"><header class="post-bg" id="page-header" style="background-image: url(/img/hero-fuhua.jpg);"><nav id="nav"><span id="blog-info"><a class="nav-site-title" href="/"><img class="site-icon" src="/img/chibi-2.png" alt="Logo" loading='lazy'><span class="site-name">HespethornのBlog</span></a><a class="nav-page-title" href="/"><span class="site-name">无密码不等于无依赖：读 Passkey Blues</span></a></span><div id="menus"><div id="search-button"><span class="site-page social-icon search"><i class="fas fa-search fa-fw"></i><span> 搜索</span></span></div><div class="menus_items"><div class="menus_item"><a class="site-page" href="/"><i class="fa-fw fas fa-home"></i><span> 首页</span></a></div><div class="menus_item"><a class="site-page" href="/categories/"><i class="fa-fw fas fa-layer-group"></i><span> 主线</span></a></div><div class="menus_item"><a class="site-page" href="/archives/"><i class="fa-fw fas fa-file-lines"></i><span> 归档</span></a></div><div class="menus_item"><a class="site-page" href="/tags/"><i class="fa-fw fas fa-tags"></i><span> 标签</span></a></div><div class="menus_item"><a class="site-page" href="/about/"><i class="fa-fw fas fa-user"></i><span> 关于</span></a></div><div class="menus_item"><a class="site-page" href="/portfolio/"><i class="fa-fw fas fa-id-card"></i><span> 个人主页</span></a></div><div class="menus_item"><span class="site-page group"><i class="fa-fw fas fa-envelope"></i><span> 家书</span><i class="fas fa-chevron-down"></i></span><ul class="menus_item_child"><li><a class="site-page child" href="/posts/FamilyProse/"><i class="fa-fw fas fa-book"></i><span> 父亲的与子书</span></a></li><li><a class="site-page child" href="/posts/LoveDays/"><i class="fa-fw fas fa-heart"></i><span> 给女友的情书</span></a></li></ul></div></div><div id="toggle-menu"><span class="site-page"><i class="fas fa-bars fa-fw"></i></span></div></div></nav><div class="hero-corner-mask"></div><div id="post-info"><h1 class="post-title">无密码不等于无依赖：读 Passkey Blues</h1><div id="post-meta"><div class="meta-firstline"><span class="post-meta-date"><i class="fa-fw post-meta-icon far fa-calendar-alt"></i><span class="post-meta-label">发表于</span><time datetime="2026-12-14T16:00:00.000Z" title="发表于 2026-12-15 00:00:00">2026-12-15</time></span><span class="post-meta-categories"><span class="post-meta-separator">|</span><i class="fas fa-inbox fa-fw post-meta-icon"></i><a class="post-meta-categories" href="/categories/CS-Principles/">CS-Principles</a><i class="fas fa-angle-right post-meta-separator"></i><i class="fas fa-inbox fa-fw post-meta-icon"></i><a class="post-meta-categories" href="/categories/CS-Principles/%E8%BA%AB%E4%BB%BD%E8%AE%A4%E8%AF%81/">身份认证</a></span></div><div class="meta-secondline"><span class="post-meta-separator">|</span><span class="post-meta-wordcount"><i class="far fa-file-word fa-fw post-meta-icon"></i><span class="post-meta-label">总字数:</span><span class="word-count">3.5k</span><span class="post-meta-separator">|</span><i class="far fa-clock fa-fw post-meta-icon"></i><span class="post-meta-label">阅读时长:</span><span>10分钟</span></span></div></div></div></header><main class="layout" id="content-inner"><div id="post"><article class="container post-content" id="article-container"><h2 id="一、认证问题转移"><a href="#一、认证问题转移" class="headerlink" title="一、认证问题转移"></a>一、认证问题转移</h2><h3 id="原文核心观点"><a href="#原文核心观点" class="headerlink" title="原文核心观点"></a>原文核心观点</h3><p>Sedat Kapanoğlu 在 <a target="_blank" rel="noopener external nofollow noreferrer" href="https://ssg.dev/passkey-blues/">Passkey blues</a> 中讨论了无密码认证（Passwordless Authentication）推广过程中一组容易被忽略的问题：凭据备份、账户恢复、多个认证器的管理，以及凭据提供方失效后如何继续访问账户。</p>
+<p>我尤其认同他对同步与备份的区分。把一份凭据同步到同一平台下的手机、平板和电脑，能够降低单台设备损坏造成的损失，却不一定能够抵御平台账户失效。表面上，凭据拥有了多个副本；实际上，这些副本可能仍处于同一个信任域之内。</p>
+<p>这篇文章不是在否定通行密钥（Passkey）的密码学基础。它提出的是一个更广泛的系统问题：当认证方式从人能够记忆和转移的秘密，变成由软件与硬件共同管理的密码学凭据时，用户是否仍然拥有足够的控制能力？</p>
+<h3 id="安全目标差异"><a href="#安全目标差异" class="headerlink" title="安全目标差异"></a>安全目标差异</h3><p>传统密码认证与 Passkey 的差异，不仅在于用户是否需要输入字符，还在于服务端验证身份的依据发生了变化。</p>
+<table>
+<thead>
+<tr>
+<th>维度</th>
+<th>密码认证</th>
+<th>Passkey 认证</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>验证依据</td>
+<td>用户掌握的共享秘密</td>
+<td>对私钥的控制及符合策略的验证操作</td>
+</tr>
+<tr>
+<td>服务端存储</td>
+<td>通常为带盐的密码哈希</td>
+<td>公钥及凭据相关元数据</td>
+</tr>
+<tr>
+<td>跨站钓鱼</td>
+<td>可能诱导用户提交密码</td>
+<td>依靠站点绑定抵抗常规凭据钓鱼</td>
+</tr>
+<tr>
+<td>设备更换</td>
+<td>可重新输入或导入密码</td>
+<td>依赖同步、迁移或重新登记</td>
+</tr>
+<tr>
+<td>长期恢复</td>
+<td>依赖秘密副本与恢复策略</td>
+<td>依赖可用认证器与恢复策略</td>
+</tr>
+</tbody></table>
+<p>这并不意味着密码在整体上更可靠。人类选择的密码可能过弱、重复使用或遭受钓鱼，独立保存的密码副本也可能泄露。Passkey 改善了正常认证路径中的重要安全性质，只是账户可恢复性并不会随之自动改善。</p>
+<p><strong>本质一句话：认证机制的升级改变了风险的分布，却不能替代对整个账户生命周期的设计。</strong></p>
+<h2 id="二、公钥认证机制"><a href="#二、公钥认证机制" class="headerlink" title="二、公钥认证机制"></a>二、公钥认证机制</h2><h3 id="注册验证过程"><a href="#注册验证过程" class="headerlink" title="注册验证过程"></a>注册验证过程</h3><p>Passkey 基于 FIDO2 体系。Web Authentication（WebAuthn）规定 Web 应用访问公钥凭据的接口，客户端到认证器协议（Client to Authenticator Protocol，CTAP）则支持客户端与外部认证器之间的交互。</p>
+<p>网站作为依赖方（Relying Party，RP），在注册过程中提供随机挑战及注册参数；认证器创建密钥对，服务端保存公钥、凭据标识及相关元数据。私钥由认证器或凭据提供方管理，并不作为登录秘密提交给网站。</p>
+<p>在后续登录中，网站生成新的挑战（Challenge）。客户端与认证器共同完成与站点绑定的签名操作，服务端检查挑战、来源（Origin）、RP ID、认证标志及签名等内容。指纹、人脸或 PIN 可以用于本地用户验证，但网站通常不接收生物识别原始数据。<br><svg viewBox="0 0 680 338" width="100%" font-family="system-ui, sans-serif" role="img" aria-label="Passkey 注册与认证简化流程"><br>  <rect x="0" y="0" width="680" height="338" rx="12" fill="#f7f9fc"/><br>  <rect x="20" y="18" width="300" height="49" rx="7" fill="#dbeafe" stroke="#93b4df"/><br>  <rect x="360" y="18" width="300" height="49" rx="7" fill="#dcfce7" stroke="#9ac6aa"/><br>  <g font-size="16" font-weight="600" text-anchor="middle" fill="#1f2933"><text x="170" y="38">客户端与认证器</text><text x="510" y="38">网站服务端</text></g><br>  <g font-size="12" text-anchor="middle" fill="#475569"><text x="170" y="55">管理私钥与用户验证</text><text x="510" y="55">管理公钥与账户关联</text></g><br>  <path d="M170 67 V313 M510 67 V313" fill="none" stroke="#94a3b8" stroke-dasharray="5 5"/><br>  <rect x="20" y="78" width="64" height="24" rx="4" fill="#e2e8f0"/><text x="52" y="95" text-anchor="middle" font-size="12" fill="#334155">注册</text><br>  <g stroke="#64748b" stroke-width="1.6" fill="none"><path d="M510 110 H170 l8 -5 m-8 5 l8 5"/><path d="M170 158 H510 l-8 -5 m8 5 l-8 5"/><path d="M510 221 H170 l8 -5 m-8 5 l8 5"/><path d="M170 272 H510 l-8 -5 m8 5 l-8 5"/></g><br>  <g font-size="13" text-anchor="middle" fill="#1f2933"><text x="340" y="104">注册挑战与参数</text><text x="340" y="152">公钥及注册响应</text><text x="340" y="215">新的认证挑战</text><text x="340" y="266">签名与认证响应</text></g><br>  <rect x="25" y="121" width="132" height="29" rx="5" fill="#dbeafe"/><text x="91" y="140" font-size="12" text-anchor="middle" fill="#1e3a5f">创建密钥对</text><br>  <rect x="523" y="164" width="132" height="29" rx="5" fill="#dcfce7"/><text x="589" y="183" font-size="12" text-anchor="middle" fill="#28543b">登记公钥</text><br>  <rect x="20" y="190" width="64" height="24" rx="4" fill="#e2e8f0"/><text x="52" y="207" text-anchor="middle" font-size="12" fill="#334155">登录</text><br>  <rect x="25" y="232" width="132" height="29" rx="5" fill="#dbeafe"/><text x="91" y="251" font-size="12" text-anchor="middle" fill="#1e3a5f">用户验证与签名</text><br>  <rect x="523" y="282" width="132" height="29" rx="5" fill="#dcfce7"/><text x="589" y="301" font-size="12" text-anchor="middle" fill="#28543b">校验认证响应</text><br>  <text x="340" y="326" font-size="11" text-anchor="middle" fill="#475569">概念示意：省略具体 WebAuthn 字段、客户端处理及异常分支</text><br></svg></p>
+<h3 id="信任范围边界"><a href="#信任范围边界" class="headerlink" title="信任范围边界"></a>信任范围边界</h3><p>站点绑定是 Passkey 抵抗常规钓鱼的重要原因。即使用户打开外观相似的伪造网站，该网站通常也无法请求对真实目标站点有效的认证响应。服务端泄露的公钥也不能直接用于伪造签名。</p>
+<p>不过，认证成功不等于用户的全部操作都是可信的。会话令牌被窃取、终端受控、账户恢复流程被滥用等情况，仍可能造成账户失陷。Passkey 本身并不解决所有这些问题。</p>
+<p>原文担心网站继续保留密码会削弱 Passkey 的安全收益。我认为这一判断有必要区分两种情形：若密码能够单独取得相同权限，攻击者确实可以绕开 Passkey；若密码登录受到额外验证与权限约束，Passkey 在日常登录中的抗钓鱼收益仍然存在。认证系统的整体保证取决于所有能够取得账户控制权的路径，而不只是其中最强的一条。</p>
+<p><strong>本质一句话：公钥认证提高了特定验证路径的安全性，账户整体安全仍由全部有效访问路径共同决定。</strong></p>
+<h2 id="三、凭据控制边界"><a href="#三、凭据控制边界" class="headerlink" title="三、凭据控制边界"></a>三、凭据控制边界</h2><h3 id="同步备份差异"><a href="#同步备份差异" class="headerlink" title="同步备份差异"></a>同步备份差异</h3><p>FIDO Alliance 将 Passkey 区分为同步型（Synced Passkey）和设备绑定型（Device-bound Passkey）。前者可以通过凭据提供方在受支持的设备间同步；后者的私钥不能离开其所属认证器，例如某些硬件安全密钥。</p>
+<p>同步、独立备份、跨平台迁移与账户恢复是四个不同的能力。</p>
+<table>
+<thead>
+<tr>
+<th>能力</th>
+<th>所解决的问题</th>
+<th>不一定解决的问题</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>凭据同步</td>
+<td>单台终端损坏或更换</td>
+<td>提供方账户不可访问</td>
+</tr>
+<tr>
+<td>独立备份</td>
+<td>在原保存环境失效后恢复凭据</td>
+<td>备份自身的泄露与失效</td>
+</tr>
+<tr>
+<td>跨平台迁移</td>
+<td>更换凭据提供方</td>
+<td>原提供方已不可访问时的恢复</td>
+</tr>
+<tr>
+<td>多凭据登记</td>
+<td>某个认证器不可用时继续登录</td>
+<td>网站拒绝其他认证路径</td>
+</tr>
+<tr>
+<td>账户恢复</td>
+<td>所有原有凭据不可用时重新获得控制</td>
+<td>恢复身份核验不足造成的接管</td>
+</tr>
+</tbody></table>
+<p>原文对备份的定义实际上更接近独立恢复能力。这种定义有价值，但不宜据此断言所有 Passkey 都无法备份或迁移。不同认证器与提供方有不同的导出约束，FIDO 的凭据交换格式（Credential Exchange Format，CXF）和凭据交换协议（Credential Exchange Protocol，CXP）也在针对提供方之间的安全转移建立规范。CXF 已有 Proposed Standard 版本，CXP 则可查阅其工作草案。规范的存在并不意味着任意产品、任意凭据都已具备互操作能力。</p>
+<h3 id="共同失效风险"><a href="#共同失效风险" class="headerlink" title="共同失效风险"></a>共同失效风险</h3><p>假设一个网站允许用户登记多个 Passkey。用户将其中一份同步到三台设备，另行登记一个物理安全密钥。以下是抽象的故障域示意，不对应特定产品的实测结果。<br><svg viewBox="0 0 680 290" width="100%" font-family="system-ui, sans-serif" role="img" aria-label="同步副本与独立认证器的故障域"><br>  <rect x="0" y="0" width="680" height="290" rx="12" fill="#f7f9fc"/><br>  <rect x="20" y="16" width="640" height="43" rx="7" fill="#e2e8f0" stroke="#b8c2cf"/><br>  <text x="340" y="43" font-size="15" font-weight="600" text-anchor="middle" fill="#1f2933">同一网站账户：登记两份独立凭据</text><br>  <path d="M340 59 V77 H217 V94 M340 77 H544 V94" fill="none" stroke="#64748b" stroke-width="1.6"/><br>  <rect x="20" y="94" width="400" height="149" rx="9" fill="#eff6ff" stroke="#93b4df" stroke-dasharray="5 4"/><br>  <rect x="440" y="94" width="220" height="149" rx="9" fill="#f0fdf4" stroke="#9ac6aa" stroke-dasharray="5 4"/><br>  <text x="220" y="116" font-size="14" font-weight="600" text-anchor="middle" fill="#1e3a5f">故障域 A：同一凭据提供方</text><br>  <text x="550" y="116" font-size="14" font-weight="600" text-anchor="middle" fill="#28543b">故障域 B：独立认证器</text><br>  <rect x="101" y="129" width="238" height="35" rx="6" fill="#dbeafe"/><text x="220" y="151" font-size="13" text-anchor="middle" fill="#1e3a5f">凭据 A · 同步管理</text><br>  <path d="M220 164 V177 H88 V186 M220 177 V186 M220 177 H352 V186" fill="none" stroke="#64748b" stroke-width="1.5"/><br>  <g fill="#ffffff" stroke="#b8cce8"><rect x="35" y="186" width="106" height="35" rx="5"/><rect x="167" y="186" width="106" height="35" rx="5"/><rect x="299" y="186" width="106" height="35" rx="5"/></g><br>  <g font-size="12" text-anchor="middle" fill="#334155"><text x="88" y="208">手机</text><text x="220" y="208">平板</text><text x="352" y="208">电脑</text></g><br>  <rect x="458" y="145" width="184" height="58" rx="6" fill="#dcfce7"/><g font-size="13" text-anchor="middle" fill="#28543b"><text x="550" y="168">凭据 B</text><text x="550" y="187">物理安全密钥</text></g><br>  <text x="340" y="271" font-size="12" text-anchor="middle" fill="#475569">设备副本数量不等于独立恢复路径数量</text><br></svg></p>
+<p>如果手机损坏，其他同步设备可能仍然可以登录；如果提供方账户无法恢复，所有同步设备的可用性则取决于其本地状态与提供方实现。不能假定平台账户失效会立即删除全部本地凭据，也不能假定本地凭据永远可用。</p>
+<p>独立登记的硬件安全密钥能够降低对该提供方的依赖，前提是安全密钥仍可用、网站仍认可该凭据，并且用户能够完成所需的验证。它与同步型凭据也仍共享网站账户这一上游依赖。</p>
+<p>因此，我更关心的是故障相关性，而不是单纯计算凭据副本的数量。多个副本可能只增加了设备层面的冗余，并没有增加平台层面的独立性。</p>
+<p><strong>本质一句话：凭据冗余的价值取决于它们能否跨越需要防范的共同故障域。</strong></p>
+<h2 id="四、恢复路径设计"><a href="#四、恢复路径设计" class="headerlink" title="四、恢复路径设计"></a>四、恢复路径设计</h2><h3 id="恢复安全取舍"><a href="#恢复安全取舍" class="headerlink" title="恢复安全取舍"></a>恢复安全取舍</h3><p>认证系统既要拒绝非法访问，也要允许合法用户在设备丢失、凭据损坏等情况下重新获得访问权。这两类目标并不总是同时改善。</p>
+<p>若账户恢复只依赖电子邮件，那么邮件账户被接管就可能转化为目标账户的接管风险；若网站完全禁止恢复，而用户又没有其他可用凭据，合法用户也可能永久丧失访问能力。</p>
+<p>原文还讨论了凭据管理器将密码、一次性验证码与 Passkey 集中保存的问题。集中管理能够改善使用体验，但可能造成多个认证要素共享同一保护边界。需要注意的是，登录时未再次弹出生物识别窗口，并不足以证明协议没有完成用户验证，也不足以断言所有管理器都只提供单因素认证。具体保证取决于认证器的用户验证策略、凭据提供方的解锁与恢复机制，以及依赖方对认证结果的校验要求。</p>
+<p>我更倾向于按照账户的重要程度设计恢复策略，而不是要求所有账户统一采用某一种凭据。普通消费账户与企业高权限账户的风险、恢复成本及管理能力并不相同。</p>
+<h3 id="凭据生命周期"><a href="#凭据生命周期" class="headerlink" title="凭据生命周期"></a>凭据生命周期</h3><p>从系统设计角度，Passkey 的登记只是凭据生命周期的起点。网站还需要处理凭据命名、查询、追加、替换、撤销以及恢复后的会话处置。</p>
+<p>原文提到某些网站不能合理支持多个 Passkey，或者无法为安全密钥设置清晰名称。这些看似细小的交互问题，会直接影响用户能否识别丢失的认证器并准确撤销其权限。网站显示的凭据名称应当服务于管理，但不能把用户填写的名称误当成经过验证的硬件身份。</p>
+<p>一套较完整的凭据管理界面，应当允许用户区分不同登记项，了解可获得的创建时间、最近使用时间及相关状态，并能够在经过适当身份验证后撤销指定凭据。同步型凭据的多个设备副本可能对应同一个服务端登记项，因此也不能承诺总是能够通过网站单独撤销其中一台设备。</p>
+<p>长期使用还要求用户能够在旧认证器仍然可用时登记新认证器、验证新路径并撤销旧凭据。硬件的物理寿命、接口变化、软件兼容性和提供方业务延续都存在不确定性，不能把购买一个安全密钥等同于获得永久可用的恢复方式。</p>
+<p><strong>本质一句话：可靠的身份系统必须把凭据失效、替换和恢复作为正常生命周期的一部分。</strong></p>
+<h2 id="五、工程验收判据"><a href="#五、工程验收判据" class="headerlink" title="五、工程验收判据"></a>五、工程验收判据</h2><h3 id="异常场景验证"><a href="#异常场景验证" class="headerlink" title="异常场景验证"></a>异常场景验证</h3><p>如果我负责验收一个支持 Passkey 的网站，我不会只检查正常的注册与登录是否成功。更重要的是验证凭据发生变化时，系统能否维持预先定义的安全和可用性保证。</p>
+<p>下表是设计层面的测试建议，并非对具体网站的测试报告。</p>
+<table>
+<thead>
+<tr>
+<th>测试场景</th>
+<th>预期判据</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>登记第二份独立凭据</td>
+<td>按账户策略追加，不意外覆盖原凭据</td>
+</tr>
+<tr>
+<td>更换同步设备</td>
+<td>在受支持的条件下验证同步或迁移路径</td>
+</tr>
+<tr>
+<td>原提供方不可访问</td>
+<td>预先登记的独立凭据仍可按策略使用</td>
+</tr>
+<tr>
+<td>丢失单个认证器</td>
+<td>能识别并撤销对应登记项</td>
+</tr>
+<tr>
+<td>重放旧认证响应</td>
+<td>拒绝已失效或已使用的挑战</td>
+</tr>
+<tr>
+<td>来源或 RP ID 不匹配</td>
+<td>拒绝不符合预期站点约束的认证响应</td>
+</tr>
+<tr>
+<td>账户恢复申请</td>
+<td>根据风险执行身份核验并限制未授权恢复</td>
+</tr>
+<tr>
+<td>恢复后的凭据变更</td>
+<td>按策略撤销失陷凭据、处理旧会话并通知用户</td>
+</tr>
+</tbody></table>
+<h3 id="用户控制能力"><a href="#用户控制能力" class="headerlink" title="用户控制能力"></a>用户控制能力</h3><p>我读完这篇文章后，更关注的不是 Passkey 与密码谁将最终取代谁，而是认证系统能否把安全收益与用户的长期控制能力同时交付。</p>
+<p>密码可以被用户独立记录，这是可携带性的优势，也是共享秘密容易被复制和窃取的原因。Passkey 将日常认证从共享秘密转向公钥凭据，减少了一类重要风险，同时使凭据管理软件、硬件认证器及其恢复机制承担更多责任。</p>
+<p>这种变化并非必然导致平台锁定。开放协议、独立认证器和安全的凭据交换都可以降低依赖，但它们需要网站和提供方真正支持，并以可理解的方式呈现给用户。</p>
+<p>评价一种认证方案时，我会同时检查三个条件：攻击者能否绕过正常认证，合法用户能否在预期故障下恢复访问，以及用户能否在不失去账户的情况下更换凭据管理环境。这三个条件分别对应安全性、可恢复性和可迁移性，不能只用登录步骤的数量衡量。</p>
+<p><strong>本质一句话：无密码认证的最终价值不只是减少输入密码的次数，而是在抵抗非法访问的同时维持合法用户对账户的长期控制。</strong></p>
+<hr>
+<p><strong>参考资料</strong>：</p>
+<ul>
+<li>Sedat Kapanoğlu, <a target="_blank" rel="noopener external nofollow noreferrer" href="https://ssg.dev/passkey-blues/">Passkey blues</a>。</li>
+<li>W3C, <a target="_blank" rel="noopener external nofollow noreferrer" href="https://www.w3.org/TR/webauthn-3/">Web Authentication: An API for accessing Public Key Credentials — Level 3</a>。</li>
+<li>FIDO Alliance, <a target="_blank" rel="noopener external nofollow noreferrer" href="https://fidoalliance.org/passkeys/">Passkeys</a>。</li>
+<li>FIDO Alliance, <a target="_blank" rel="noopener external nofollow noreferrer" href="https://fidoalliance.org/specs/cx/cxf-v1.0-ps-20250814.html">Credential Exchange Format</a>。</li>
+<li>FIDO Alliance, <a target="_blank" rel="noopener external nofollow noreferrer" href="https://fidoalliance.org/specs/cx/cxp-v1.0-wd-20241003.html">Credential Exchange Protocol</a>。</li>
+<li>OWASP, <a target="_blank" rel="noopener external nofollow noreferrer" href="https://cheatsheetseries.owasp.org/cheatsheets/Passkey_Security_Cheat_Sheet.html">Passkey Security Cheat Sheet</a>。</li>
+</ul>
+</article><div class="post-copyright"><div class="post-copyright__author"><span class="post-copyright-meta"><i class="fas fa-circle-user fa-fw"></i>文章作者: </span><span class="post-copyright-info"><a href="https://Hespethorn.github.io/">Hespethorn</a></span></div><div class="post-copyright__type"><span class="post-copyright-meta"><i class="fas fa-square-arrow-up-right fa-fw"></i>文章链接: </span><span class="post-copyright-info"><a href="https://hespethorn.github.io/posts/passkey-blues-20261215/">https://hespethorn.github.io/posts/passkey-blues-20261215/</a></span></div><div class="post-copyright__notice"><span class="post-copyright-meta"><i class="fas fa-circle-exclamation fa-fw"></i>版权声明: </span><span class="post-copyright-info">本博客所有文章除特别声明外，均采用 <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/" rel="external nofollow noreferrer" target="_blank">CC BY-NC-SA 4.0</a> 许可协议。转载请注明来源 <a href="https://Hespethorn.github.io" target="_blank">HespethornのBlog</a>！</span></div></div><div class="tag_share"><div class="post-meta__tag-list"><a class="post-meta__tags" href="/tags/%E7%BD%91%E7%BB%9C%E5%8D%8F%E8%AE%AE/">网络协议</a><a class="post-meta__tags" href="/tags/%E7%B3%BB%E7%BB%9F%E8%AE%BE%E8%AE%A1/">系统设计</a><a class="post-meta__tags" href="/tags/%E6%9E%B6%E6%9E%84%E8%AE%BE%E8%AE%A1/">架构设计</a><a class="post-meta__tags" href="/tags/%E5%B7%A5%E7%A8%8B%E5%AE%9E%E8%B7%B5/">工程实践</a><a class="post-meta__tags" href="/tags/%E8%BA%AB%E4%BB%BD%E8%AE%A4%E8%AF%81/">身份认证</a></div><div class="post-share"><div class="social-share" data-image="https://hespethorn.github.io/img/butterfly-icon.png" data-sites="facebook,twitter,wechat,weibo,qq"></div><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/butterfly-extsrc@1.1.4/sharejs/dist/css/share.min.css" media="print" onload="this.media='all'"><script src="https://cdn.jsdelivr.net/npm/butterfly-extsrc@1.1.4/sharejs/dist/js/social-share.min.js" defer></script></div></div><nav class="pagination-post" id="pagination"><a class="pagination-related is-prev" href="/posts/rn-note-04/" title="如何科学地评价一个软件系统"><img class="pagination-art" src="/img/prev-chibi.png" alt="" loading='lazy'><div class="info"><div class="info-1"><div class="info-item-1">上一篇</div><div class="info-item-2">如何科学地评价一个软件系统</div></div><div class="info-2"><div class="info-item-1">当我们完成一个软件系统的设计和实现后，通常需要回答一个问题： 这个系统究竟表现如何？ 在工程实践中，我们可能通过功能测试、性能测试和长期运行测试判断系统是否满足需求。 但是，当我们希望进一步提出具有科学意义的结论时，仅仅证明软件能够正常运行，或者某次测试的性能表现更加优秀，通常是不够的。 我们还需要理解：  测试...</div></div></div></a><a class="pagination-related is-next" href="/posts/lang-choice-20261215/" title="从性能理由到工程收益：一次重写方案的选型审视"><img class="pagination-art" src="/img/next-chibi.png" alt="" loading='lazy'><div class="info"><div class="info-1"><div class="info-item-1">下一篇</div><div class="info-item-2">从性能理由到工程收益：一次重写方案的选型审视</div></div><div class="info-2"><div class="info-item-1">一、重写论证的起点最近在审视一份重写方案：把一个已经在运行的 C++ 控制进程迁移到 Rust，理由栏写的是&quot;性能&quot;。这个进程负责外部数据接入、协议解析、周期性决策和状态上报，部署在四核大核加四核小核的嵌入式平台上。 我并不反对用 Rust 重写 C++ 服务。我反对的是把&quot;性能&q...</div></div></div></a></nav><div class="relatedPosts"><div class="headline"><i class="fas fa-thumbs-up fa-fw"></i><span>相关推荐</span></div><div class="relatedPosts-list"><a class="pagination-related" href="/posts/lang-choice-20261215/" title="从性能理由到工程收益：一次重写方案的选型审视"><div class="cover" style="background: var(--default-bg-color)"></div><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2026-12-15</div><div class="info-item-2">从性能理由到工程收益：一次重写方案的选型审视</div></div><div class="info-2"><div class="info-item-1">一、重写论证的起点最近在审视一份重写方案：把一个已经在运行的 C++ 控制进程迁移到 Rust，理由栏写的是&quot;性能&quot;。这个进程负责外部数据接入、协议解析、周期性决策和状态上报，部署在四核大核加四核小核的嵌入式平台上。 我并不反对用 Rust 重写 C++ 服务。我反对的是把&quot;性能&q...</div></div></div></a><a class="pagination-related" href="/posts/classic-engineering-01/" title="从红色警戒的队形跟随谈多设备遥控系统设计"><div class="cover" style="background: var(--default-bg-color)"></div><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2026-12-14</div><div class="info-item-2">从红色警戒的队形跟随谈多设备遥控系统设计</div></div><div class="info-2"><div class="info-item-1">一、经典游戏中的操作抽象游戏技术考据1996 年发行的初代《红色警戒》提供了单位编组与队形模式。玩家可以选中多个单位，将它们组织成一个逻辑编组，并对整个编组进行操作。 在 EA 公开的红色警戒原始代码中，可以找到 Toggle_Formation 函数，以及 XFormOffset、TeamSpeed、TeamM...</div></div></div></a><a class="pagination-related" href="/posts/princ-chapter-05/" title="计算机原则五讲（五）：规模一上来，系数说了算"><div class="cover" style="background: var(--default-bg-color)"></div><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2026-10-02</div><div class="info-item-2">计算机原则五讲（五）：规模一上来，系数说了算</div></div><div class="info-2"><div class="info-item-1">这五条原则常被当成格言引用，但它们真正的价值在于都能算。  康威定律：架构是沟通结构的投影，改架构先改沟通路径； 墨菲定律：非零错误率在足够多次重复下必然兑现，1 - (1-p)^n； 帕金森定律：额度会被需求侧填满，多给的时间不会变成更多的价值； 布鲁克斯定律：沟通线是 n(n-1)/2，加人先增成本； 梅特卡...</div></div></div></a></div></div></div><div class="aside-content" id="aside-content"><div class="post-rail"><div class="card-widget card-info text-center"><div class="avatar-img"><img src="https://hespethorn.github.io/img/butterfly-icon.png" onerror="this.onerror=null;this.src='/img/avatar-chibi.png'" alt="avatar"/ loading='lazy'></div><div class="author-info-name">Hespethorn</div><div class="site-data"><a href="/archives/"><div class="headline">文章</div><div class="length-num">845</div></a><a href="/tags/"><div class="headline">标签</div><div class="length-num">1103</div></a><a href="/categories/"><div class="headline">分类</div><div class="length-num">45</div></a></div><a id="card-info-btn" target="_blank" rel="noopener external nofollow noreferrer" href="https://github.com/Hespethorn"><i class="fab fa-github"></i><span>GitHub</span></a><div class="card-info-social-icons"><a class="social-icon" href="https://github.com/Hespethorn" rel="external nofollow noreferrer" target="_blank" title="Github"><i class="fa-brands fa-github" style="color: #24292e;"></i></a><a class="social-icon" href="mailto:17362995493@163.com" rel="external nofollow noreferrer" target="_blank" title="Email"><i class="fas fa-envelope" style="color: #007bff;"></i></a><a class="social-icon" href="#wechat" target="_blank" title="微信"><i class="fa-brands fa-weixin" style="color: #07C160;"></i></a><a class="social-icon" href="https://www.zhihu.com/people/96-40-70-62-86" rel="external nofollow noreferrer" target="_blank" title="知乎"><i class="fa-brands fa-zhihu" style="color: #0084FF;"></i></a><a class="social-icon" href="/portfolio/" target="_blank" title="主页"><i class="fas fa-house" style="color: #2f7d6d;"></i></a><a class="social-icon" href="/atom.xml" target="_blank" title="RSS"><i class="fas fa-rss" style="color: #f26522;"></i></a></div></div><div class="card-widget card-announcement"><div class="footer-other" style="display: flex; justify-content: center; align-items: center; gap: 20px;"><a href="/portfolio/" title="周成昕的个人主页"><img class="footer-image" src="/img/fox.jpg" alt="fox" style="border-radius: 50%; transition: transform 0.3s ease; width: 50px; height: 50px;" onmouseover="this.style.transform='scale(1.18)'" onmouseout="this.style.transform='scale(1)'"/ loading='lazy'></a><div class="ecg-icon"><i class="fa-solid fa-heart-pulse"></i></div><script>document.addEventListener('DOMContentLoaded', function() {
+  const heartIcon = document.querySelector('.ecg-icon .fa-heart-pulse');
+  let intervalId;
+
+  // 初始设置为每秒 70 次跳动
+  function setHeartRate(bpm) {
+    const interval = 60000 / bpm;
+    clearInterval(intervalId);
+    heartIcon.style.animation = `pulse ${interval}ms infinite`;
+    intervalId = setInterval(() => {
+      heartIcon.classList.toggle('pulse');
+    }, interval / 2);
+  }
+
+  // 初始心率 80 次/分钟
+  setHeartRate(80);
+
+  // 鼠标移入事件，设置为 100 次/分钟
+  heartIcon.parentElement.addEventListener('mouseover', function() {
+    setHeartRate(100);
+  });
+
+  // 鼠标移出事件，恢复为 70 次/分钟
+  heartIcon.parentElement.addEventListener('mouseout', function() {
+    setHeartRate(80);
+  });
+});
+// 添加关键帧动画
+const style = document.createElement('style');
+style.textContent = `
+  @keyframes pulse {
+    0% { transform: scale(1.5); }
+    50% { transform: scale(1.8); }
+    100% { transform: scale(1.5); }
+  }
+  .fa-heart-pulse {
+    color: red; /* 设置心图标为红色 */
+  }
+  .fa-heart-pulse.pulse {
+    animation: pulse;
+  }
+`;
+document.head.appendChild(style);</script><img class="footer-image" src="/img/ciwei.jpg" alt="ciwei" style="border-radius: 50%; transition: transform 0.3s ease; width: 50px; height: 50px;" onmouseover="this.style.transform='scale(1.18)'" onmouseout="this.style.transform='scale(1)'"/ loading='lazy'></div><!-- 确保显示相爱时间元素--><div class="footer-other" style="display: flex; justify-content: center; align-items: center; gap: 15px;"><div id="love-time" style="text-align: center;" data-love-since="2021-08-08T00:00:00"></div><script>// 起点统一读 _config.butterfly.yml 的 love_since，避免与首页侧栏漂移
+const loveTimeElement = document.getElementById('love-time');
+const startDate = new Date(loveTimeElement.dataset.loveSince || '2021-08-08T00:00:00');
+
+function updateLoveTime() {
+  const now = new Date();
+  const diff = now - startDate;
+
+  const seconds = Math.floor(diff / 1000) % 60;
+  const minutes = Math.floor(diff / (1000 * 60)) % 60;
+  const hours = Math.floor(diff / (1000 * 60 * 60)) % 24;
+  const days = Math.floor(diff / (1000 * 60 * 60 * 24));
+  // 使用 innerHTML 结合 <br> 实现换行
+  loveTimeElement.innerHTML = `情丝初系，相思始长<br>${days} 天 ${hours} 时 ${minutes} 分 ${seconds} 秒`;
+}
+
+// 初始调用
+updateLoveTime();
+// 每秒更新一次
+setInterval(updateLoveTime, 1000);</script></div></div><div class="sticky_layout"><div class="card-widget" id="card-toc"><div class="item-headline"><i class="fas fa-stream"></i><span>目录</span><span class="toc-percentage"></span></div><div class="toc-content is-expand"><ol class="toc"><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%B8%80%E3%80%81%E8%AE%A4%E8%AF%81%E9%97%AE%E9%A2%98%E8%BD%AC%E7%A7%BB"><span class="toc-number">1.</span> <span class="toc-text">一、认证问题转移</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#%E5%8E%9F%E6%96%87%E6%A0%B8%E5%BF%83%E8%A7%82%E7%82%B9"><span class="toc-number">1.1.</span> <span class="toc-text">原文核心观点</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#%E5%AE%89%E5%85%A8%E7%9B%AE%E6%A0%87%E5%B7%AE%E5%BC%82"><span class="toc-number">1.2.</span> <span class="toc-text">安全目标差异</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%BA%8C%E3%80%81%E5%85%AC%E9%92%A5%E8%AE%A4%E8%AF%81%E6%9C%BA%E5%88%B6"><span class="toc-number">2.</span> <span class="toc-text">二、公钥认证机制</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#%E6%B3%A8%E5%86%8C%E9%AA%8C%E8%AF%81%E8%BF%87%E7%A8%8B"><span class="toc-number">2.1.</span> <span class="toc-text">注册验证过程</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#%E4%BF%A1%E4%BB%BB%E8%8C%83%E5%9B%B4%E8%BE%B9%E7%95%8C"><span class="toc-number">2.2.</span> <span class="toc-text">信任范围边界</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%B8%89%E3%80%81%E5%87%AD%E6%8D%AE%E6%8E%A7%E5%88%B6%E8%BE%B9%E7%95%8C"><span class="toc-number">3.</span> <span class="toc-text">三、凭据控制边界</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#%E5%90%8C%E6%AD%A5%E5%A4%87%E4%BB%BD%E5%B7%AE%E5%BC%82"><span class="toc-number">3.1.</span> <span class="toc-text">同步备份差异</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#%E5%85%B1%E5%90%8C%E5%A4%B1%E6%95%88%E9%A3%8E%E9%99%A9"><span class="toc-number">3.2.</span> <span class="toc-text">共同失效风险</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E5%9B%9B%E3%80%81%E6%81%A2%E5%A4%8D%E8%B7%AF%E5%BE%84%E8%AE%BE%E8%AE%A1"><span class="toc-number">4.</span> <span class="toc-text">四、恢复路径设计</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#%E6%81%A2%E5%A4%8D%E5%AE%89%E5%85%A8%E5%8F%96%E8%88%8D"><span class="toc-number">4.1.</span> <span class="toc-text">恢复安全取舍</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#%E5%87%AD%E6%8D%AE%E7%94%9F%E5%91%BD%E5%91%A8%E6%9C%9F"><span class="toc-number">4.2.</span> <span class="toc-text">凭据生命周期</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%BA%94%E3%80%81%E5%B7%A5%E7%A8%8B%E9%AA%8C%E6%94%B6%E5%88%A4%E6%8D%AE"><span class="toc-number">5.</span> <span class="toc-text">五、工程验收判据</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#%E5%BC%82%E5%B8%B8%E5%9C%BA%E6%99%AF%E9%AA%8C%E8%AF%81"><span class="toc-number">5.1.</span> <span class="toc-text">异常场景验证</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#%E7%94%A8%E6%88%B7%E6%8E%A7%E5%88%B6%E8%83%BD%E5%8A%9B"><span class="toc-number">5.2.</span> <span class="toc-text">用户控制能力</span></a></li></ol></li></ol></div></div><div class="card-widget card-post-series"><div class="item-headline"><i class="fa-solid fa-layer-group"></i><span>系列文章</span></div><div class="aside-list"><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/passkey-blues-20261215/" title="无密码不等于无依赖：读 Passkey Blues">无密码不等于无依赖：读 Passkey Blues</a><time datetime="2026-12-14T16:00:00.000Z" title="发表于 2026-12-15 00:00:00">2026-12-15</time></div></div></div></div><div class="card-widget card-recent-post"><div class="item-headline"><i class="fas fa-history"></i><span>最新文章</span></div><div class="aside-list"><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/classic-engineering-04/" title="从异星工厂谈工业系统的休眠唤醒机制">从异星工厂谈工业系统的休眠唤醒机制</a><time datetime="2026-12-23T16:00:00.000Z" title="发表于 2026-12-24 00:00:00">2026-12-24</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/classic-engineering-03/" title="从吃豆人的行为逻辑谈智能体状态决策">从吃豆人的行为逻辑谈智能体状态决策</a><time datetime="2026-12-20T16:00:00.000Z" title="发表于 2026-12-21 00:00:00">2026-12-21</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/classic-engineering-02/" title="从银行家算法谈厂区移动机器人的资源竞争">从银行家算法谈厂区移动机器人的资源竞争</a><time datetime="2026-12-16T16:00:00.000Z" title="发表于 2026-12-17 00:00:00">2026-12-17</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/rn-note-04/" title="如何科学地评价一个软件系统">如何科学地评价一个软件系统</a><time datetime="2026-12-14T16:00:00.000Z" title="发表于 2026-12-15 00:00:00">2026-12-15</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/passkey-blues-20261215/" title="无密码不等于无依赖：读 Passkey Blues">无密码不等于无依赖：读 Passkey Blues</a><time datetime="2026-12-14T16:00:00.000Z" title="发表于 2026-12-15 00:00:00">2026-12-15</time></div></div></div></div></div></div></div></main><footer id="footer"><div id="footer-wrap"><div class="footer-code-wrap"><div class="footer-elegant-code elegant-code" data-elegant-code="data-elegant-code"></div></div></div></footer></div><div id="rightside"><div id="rightside-config-hide"><button id="readmode" type="button" title="阅读模式"><i class="fas fa-book-open"></i></button><button id="darkmode" type="button" title="日间和夜间模式切换"><i class="fas fa-adjust"></i></button><button id="hide-aside-btn" type="button" title="单栏和双栏切换"><i class="fas fa-arrows-alt-h"></i></button></div><div id="rightside-config-show"><button id="rightside-config" type="button" title="设置"><i class="fas fa-cog fa-spin"></i></button><button class="close" id="mobile-toc-button" type="button" title="目录"><i class="fas fa-list-ul"></i></button><a id="to_footer" href="#footer-wrap" title="直达页脚" aria-label="直达页脚"><i class="fas fa-arrow-down"></i></a><button id="go-up" type="button" title="回到顶部"><span class="scroll-percent"></span><i class="fas fa-arrow-up"></i></button></div></div><div><script src="https://cdn.jsdelivr.net/npm/hexo-theme-butterfly@5.3.4/source/js/utils.min.js"></script><script src="https://cdn.jsdelivr.net/npm/hexo-theme-butterfly@5.3.4/source/js/main.min.js"></script><script src="https://cdn.jsdelivr.net/npm/medium-zoom@1.1.0/dist/medium-zoom.min.js"></script><script src="https://cdn.jsdelivr.net/npm/instant.page@5.2.0/instantpage.min.js" type="module"></script><div class="js-pjax"><script>(async () => {
+  const showKatex = () => {
+    document.querySelectorAll('#article-container .katex').forEach(el => el.classList.add('katex-show'))
+  }
+
+  if (!window.katex_js_css) {
+    window.katex_js_css = true
+    await btf.getCSS('https://cdn.jsdelivr.net/npm/katex@0.16.21/dist/katex.min.css')
+    if (false) {
+      await btf.getScript('https://cdn.jsdelivr.net/npm/katex@0.16.21/dist/contrib/copy-tex.min.js')
+    }
+  }
+
+  showKatex()
+})()</script><script>(() => {
+  const runMermaid = ele => {
+    window.loadMermaid = true
+    const theme = document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'default'
+
+    ele.forEach((item, index) => {
+      const mermaidSrc = item.firstElementChild
+      const mermaidThemeConfig = `%%{init:{ 'theme':'${theme}'}}%%\n`
+      const mermaidID = `mermaid-${index}`
+      const mermaidDefinition = mermaidThemeConfig + mermaidSrc.textContent
+
+      const renderFn = mermaid.render(mermaidID, mermaidDefinition)
+      const renderMermaid = svg => {
+        mermaidSrc.insertAdjacentHTML('afterend', svg)
+      }
+
+      // mermaid v9 and v10 compatibility
+      typeof renderFn === 'string' ? renderMermaid(renderFn) : renderFn.then(({ svg }) => renderMermaid(svg))
+    })
+  }
+
+  const codeToMermaid = () => {
+    const codeMermaidEle = document.querySelectorAll('pre > code.mermaid')
+    if (codeMermaidEle.length === 0) return
+
+    codeMermaidEle.forEach(ele => {
+      const preEle = document.createElement('pre')
+      preEle.className = 'mermaid-src'
+      preEle.hidden = true
+      preEle.textContent = ele.textContent
+      const newEle = document.createElement('div')
+      newEle.className = 'mermaid-wrap'
+      newEle.appendChild(preEle)
+      ele.parentNode.replaceWith(newEle)
+    })
+  }
+
+  const loadMermaid = () => {
+    if (true) codeToMermaid()
+    const $mermaid = document.querySelectorAll('#article-container .mermaid-wrap')
+    if ($mermaid.length === 0) return
+
+    const runMermaidFn = () => runMermaid($mermaid)
+    btf.addGlobalFn('themeChange', runMermaidFn, 'mermaid')
+    window.loadMermaid ? runMermaidFn() : btf.getScript('https://cdn.jsdelivr.net/npm/mermaid@11.4.1/dist/mermaid.min.js').then(runMermaidFn)
+  }
+
+  btf.addGlobalFn('encrypt', loadMermaid, 'mermaid')
+  window.pjax ? loadMermaid() : document.addEventListener('DOMContentLoaded', loadMermaid)
+})()</script><script>(() => {
+  const applyThemeDefaultsConfig = theme => {
+    if (theme === 'dark-mode') {
+      Chart.defaults.color = "rgba(255, 255, 255, 0.8)"
+      Chart.defaults.borderColor = "rgba(255, 255, 255, 0.2)"
+      Chart.defaults.scale.ticks.backdropColor = "transparent"
+    } else {
+      Chart.defaults.color = "rgba(0, 0, 0, 0.8)"
+      Chart.defaults.borderColor = "rgba(0, 0, 0, 0.1)"
+      Chart.defaults.scale.ticks.backdropColor = "transparent"
+    }
+  }
+
+  // Recursively traverse the config object and automatically apply theme-specific color schemes
+  const applyThemeConfig = (obj, theme) => {
+    if (typeof obj !== 'object' || obj === null) return
+
+    Object.keys(obj).forEach(key => {
+      const value = obj[key]
+      // If the property is an object and has theme-specific options, apply them
+      if (typeof value === 'object' && value !== null) {
+        if (value[theme]) {
+          obj[key] = value[theme] // Apply the value for the current theme
+        } else {
+          // Recursively process child objects
+          applyThemeConfig(value, theme)
+        }
+      }
+    })
+  }
+
+  const runChartJS = ele => {
+    window.loadChartJS = true
+
+    Array.from(ele).forEach((item, index) => {
+      const chartSrc = item.firstElementChild
+      const chartID = item.getAttribute('data-chartjs-id') || ('chartjs-' + index) // Use custom ID or default ID
+      const width = item.getAttribute('data-width')
+      const existingCanvas = document.getElementById(chartID)
+
+      // If a canvas already exists, remove it to avoid rendering duplicates
+      if (existingCanvas) {
+          existingCanvas.parentNode.remove()
+      }
+
+      const chartDefinition = chartSrc.textContent
+      const canvas = document.createElement('canvas')
+      canvas.id = chartID
+
+      const div = document.createElement('div')
+      div.className = 'chartjs-wrap'
+
+      if (width) {
+        div.style.width = width
+      }
+
+      div.appendChild(canvas)
+      chartSrc.insertAdjacentElement('afterend', div)
+
+      const ctx = document.getElementById(chartID).getContext('2d')
+
+      const config = JSON.parse(chartDefinition)
+
+      const theme = document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark-mode' : 'light-mode'
+
+      // Set default styles (initial setup)
+      applyThemeDefaultsConfig(theme)
+
+      // Automatically traverse the config and apply dual-mode color schemes
+      applyThemeConfig(config, theme)
+
+      new Chart(ctx, config)
+    })
+  }
+
+  const loadChartJS = () => {
+    const chartJSEle = document.querySelectorAll('#article-container .chartjs-container')
+    if (chartJSEle.length === 0) return
+
+    window.loadChartJS ? runChartJS(chartJSEle) : btf.getScript('https://cdn.jsdelivr.net/npm/chart.js@4.4.8/dist/chart.umd.min.js').then(() => runChartJS(chartJSEle))
+  }
+
+  // Listen for theme change events
+  btf.addGlobalFn('themeChange', loadChartJS, 'chartjs')
+  btf.addGlobalFn('encrypt', loadChartJS, 'chartjs')
+
+  window.pjax ? loadChartJS() : document.addEventListener('DOMContentLoaded', loadChartJS)
+})()</script></div><script data-pjax src="/self/link-loader.js"></script><script data-pjax src="/self/bubble-animation.js"></script><script data-pjax src="/self/contact-popup.js"></script><script data-pjax src="/self/elegant-code.js"></script><script data-pjax src="/self/footer-jump.js"></script><script data-pjax src="/self/home-rail-love.js"></script><script data-pjax src="/self/post-rail.js"></script><script src="https://cdn.jsdelivr.net/npm/butterfly-extsrc@1.1.4/dist/activate-power-mode.min.js"></script><script>POWERMODE.colorful = false;
+POWERMODE.shake = false;
+POWERMODE.mobile = false;
+document.body.addEventListener('input', POWERMODE);
+</script><script src="https://cdn.jsdelivr.net/npm/pjax@0.2.8/pjax.min.js"></script><script>(() => {
+  const pjaxSelectors = ["head > title","#config-diff","#body-wrap","#rightside-config-hide","#rightside-config-show",".js-pjax"]
+
+  window.pjax = new Pjax({
+    elements: 'a:not([target="_blank"]):not([href="/portfolio/"])',
+    selectors: pjaxSelectors,
+    cacheBust: false,
+    analytics: true,
+    scrollRestoration: false
+  })
+
+  const triggerPjaxFn = (val) => {
+    if (!val) return
+    Object.values(val).forEach(fn => fn())
+  }
+
+  document.addEventListener('pjax:send', () => {
+    // removeEventListener
+    btf.removeGlobalFnEvent('pjaxSendOnce')
+    btf.removeGlobalFnEvent('themeChange')
+
+    // reset readmode
+    const $bodyClassList = document.body.classList
+    if ($bodyClassList.contains('read-mode')) $bodyClassList.remove('read-mode')
+
+    triggerPjaxFn(window.globalFn.pjaxSend)
+  })
+
+  document.addEventListener('pjax:complete', () => {
+    btf.removeGlobalFnEvent('pjaxCompleteOnce')
+    document.querySelectorAll('script[data-pjax]').forEach(item => {
+      const newScript = document.createElement('script')
+      const content = item.text || item.textContent || item.innerHTML || ""
+      Array.from(item.attributes).forEach(attr => newScript.setAttribute(attr.name, attr.value))
+      newScript.appendChild(document.createTextNode(content))
+      item.parentNode.replaceChild(newScript, item)
+    })
+
+    triggerPjaxFn(window.globalFn.pjaxComplete)
+  })
+
+  document.addEventListener('pjax:error', e => {
+    if (e.request.status === 404) {
+      const usePjax = true
+      true 
+        ? (usePjax ? pjax.loadUrl('/404') : window.location.href = '/404')
+        : window.location.href = e.request.responseURL
+    }
+  })
+})()</script><div id="local-search"><div class="search-dialog"><nav class="search-nav"><span class="search-dialog-title">搜索</span><span id="loading-status"></span><button class="search-close-button"><i class="fas fa-times"></i></button></nav><div class="text-center" id="loading-database"><i class="fas fa-spinner fa-pulse"></i><span>  数据加载中</span></div><div class="search-wrap"><div id="local-search-input"><div class="local-search-box"><input class="local-search-box--input" placeholder="搜索文章" type="text"/></div></div><hr/><div id="local-search-results"></div><div id="local-search-stats-wrap"></div></div></div><div id="search-mask"></div><script src="/js/search/local-search.js"></script></div></div></body></html>
