@@ -42,6 +42,7 @@ Passkey 基于 FIDO2 体系。Web Authentication（WebAuthn）规定 Web 应用�
 网站作为依赖方（Relying Party，RP），在注册过程中提供随机挑战及注册参数；认证器创建密钥对，服务端保存公钥、凭据标识及相关元数据。私钥由认证器或凭据提供方管理，并不作为登录秘密提交给网站。
 
 在后续登录中，网站生成新的挑战（Challenge）。客户端与认证器共同完成与站点绑定的签名操作，服务端检查挑战、来源（Origin）、RP ID、认证标志及签名等内容。指纹、人脸或 PIN 可以用于本地用户验证，但网站通常不接收生物识别原始数据。
+
 <svg viewBox="0 0 680 338" width="100%" font-family="system-ui, sans-serif" role="img" aria-label="Passkey 注册与认证简化流程">
   <rect x="0" y="0" width="680" height="338" rx="12" fill="#f7f9fc"/>
   <rect x="20" y="18" width="300" height="49" rx="7" fill="#dbeafe" stroke="#93b4df"/>
@@ -91,6 +92,7 @@ FIDO Alliance 将 Passkey 区分为同步型（Synced Passkey）和设备绑定�
 ### 共同失效风险
 
 假设一个网站允许用户登记多个 Passkey。用户将其中一份同步到三台设备，另行登记一个物理安全密钥。以下是抽象的故障域示意，不对应特定产品的实测结果。
+
 <svg viewBox="0 0 680 290" width="100%" font-family="system-ui, sans-serif" role="img" aria-label="同步副本与独立认证器的故障域">
   <rect x="0" y="0" width="680" height="290" rx="12" fill="#f7f9fc"/>
   <rect x="20" y="16" width="640" height="43" rx="7" fill="#e2e8f0" stroke="#b8c2cf"/>
