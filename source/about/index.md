@@ -13,7 +13,7 @@ aside: false
 
 后端工程师 / CS 学习者。
 
-这个站主要写四件事：**CS 基础**、**系统与工程**、**科研笔记**、**AI 观察**；也留了一小块地方，放写给家人和她的家书。
+这个站主要写四件事：**CS Learning**、**Algorithms**、**Systems**、**Research Notes**；另写 **AI 观察** 与专题专栏，也留了一小块地方，放写给家人和她的家书。
 
 - GitHub：<https://github.com/Hespethorn>
 - Email：<17362995493@163.com>

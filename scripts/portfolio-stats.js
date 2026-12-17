@@ -8,10 +8,10 @@
  * 新增或删除文章后无需手工改数字或改链接。
  *
  * 筛选口径与主题里的栏目页保持一致：
- *   CS 学习线 = CS-Fundamentals + CS-Principles
- *   算法与数据结构 = Algorithms
- *   系统与工程 = Systems
- *   科研笔记 = Research-Notes
+ *   CS Learning = CS-Fundamentals + CS-Principles
+ *   Algorithms = Algorithms
+ *   Systems = Systems
+ *   Research Notes = Research-Notes
  * 每个栏目只保留按发布日期倒序的最新若干篇。
  */
 

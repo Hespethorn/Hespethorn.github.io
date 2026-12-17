@@ -10,7 +10,7 @@ column:
   slug: egar-notes
   category: EGAR-Notes
   rail:
-    no: '05'
+    no: '04'
     kicker: 'EVIDENCE / 2026'
     title: EGAR 笔记
     countLabel: 篇笔记
@@ -19,6 +19,7 @@ column:
     mascot: /img/deepseek/pair.png
     quote: '“先写判据，<br>再看结果。”'
     back: /categories/
+    backLabel: 全部分类
   dossier:
     kicker: THE EVIDENCE
     title: '先留证据|再谈结论。'

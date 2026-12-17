@@ -1,5 +1,5 @@
 ---
-title: 科研笔记
+title: Research Notes
 date: 2026-12-03 15:00:00
 type: research
 layout: research
@@ -12,7 +12,7 @@ column:
   rail:
     no: '04'
     kicker: 'RESEARCH / 2026'
-    title: 科研笔记
+    title: Research Notes
     countLabel: 篇笔记
     sectionsLabel: 4 个范围
     monthFallback: '2026.12'
