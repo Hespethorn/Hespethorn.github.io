@@ -19,7 +19,7 @@ column:
     mascot: /img/deepseek/pair.png
     quote: '“先写判据，<br>再看结果。”'
     back: /categories/
-    backLabel: 全部分类
+    backLabel: 目录
   dossier:
     kicker: THE EVIDENCE
     title: '先留证据|再谈结论。'
@@ -87,4 +87,3 @@ column:
     nextTitle: 下一批 · 授权范围内的新增机制
     nextText: 只在 EGAR 已公开版本里补写，不按固定周期硬凑篇数。
 ---
-
