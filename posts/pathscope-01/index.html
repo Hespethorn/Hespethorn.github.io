@@ -1,0 +1,657 @@
+<!DOCTYPE html><html lang="zh-CN" data-theme="light"><head><meta charset="UTF-8"><meta http-equiv="X-UA-Compatible" content="IE=edge"><meta name="viewport" content="width=device-width, initial-scale=1.0,viewport-fit=cover"><title>PathScope：从火焰图分析到调用路径级性能检测 | HespethornのBlog</title><meta name="author" content="Hespethorn"><meta name="copyright" content="Hespethorn"><meta name="format-detection" content="telephone=no"><meta name="theme-color" content="#F4F7F4"><meta name="description" content="一、原始工程问题指标检测盲区性能测试（Performance Testing）通常从进程 CPU 占用率、内存使用量、请求吞吐量和响应延迟等指标入手。这些指标适合描述系统整体的运行状态，也适合用于版本间的性能回归检测（Performance Regression Testing）。但它们并不直接回答一个更细粒度的问题：系统内部的某条调用路径，是否已经发生了性能退化？ 例如，一个服务在完成相同业务任">
+<meta property="og:type" content="article">
+<meta property="og:title" content="PathScope：从火焰图分析到调用路径级性能检测">
+<meta property="og:url" content="https://hespethorn.github.io/posts/pathscope-01/">
+<meta property="og:site_name" content="HespethornのBlog">
+<meta property="og:description" content="一、原始工程问题指标检测盲区性能测试（Performance Testing）通常从进程 CPU 占用率、内存使用量、请求吞吐量和响应延迟等指标入手。这些指标适合描述系统整体的运行状态，也适合用于版本间的性能回归检测（Performance Regression Testing）。但它们并不直接回答一个更细粒度的问题：系统内部的某条调用路径，是否已经发生了性能退化？ 例如，一个服务在完成相同业务任">
+<meta property="og:locale" content="zh_CN">
+<meta property="og:image" content="https://hespethorn.github.io/img/butterfly-icon.png">
+<meta property="article:published_time" content="2026-12-16T16:00:00.000Z">
+<meta property="article:modified_time" content="2026-12-17T08:17:44.601Z">
+<meta property="article:author" content="Hespethorn">
+<meta property="article:tag" content="性能优化">
+<meta property="article:tag" content="工程实践">
+<meta property="article:tag" content="C++">
+<meta property="article:tag" content="调试">
+<meta property="article:tag" content="Linux">
+<meta name="twitter:card" content="summary">
+<meta name="twitter:image" content="https://hespethorn.github.io/img/butterfly-icon.png"><script type="application/ld+json">{
+  "@context": "https://schema.org",
+  "@type": "BlogPosting",
+  "headline": "PathScope：从火焰图分析到调用路径级性能检测",
+  "url": "https://hespethorn.github.io/posts/pathscope-01/",
+  "image": "https://hespethorn.github.io/img/butterfly-icon.png",
+  "datePublished": "2026-12-16T16:00:00.000Z",
+  "dateModified": "2026-12-17T08:17:44.601Z",
+  "author": [
+    {
+      "@type": "Person",
+      "name": "Hespethorn",
+      "url": "https://Hespethorn.github.io/"
+    }
+  ]
+}</script><link rel="shortcut icon" href="/img/favicon.png"><link rel="canonical" href="https://hespethorn.github.io/posts/pathscope-01/"><link rel="preconnect" href="//cdn.jsdelivr.net"/><link rel="preconnect" href="//www.google-analytics.com" crossorigin=""/><meta/><meta/><meta/><!-- 引入 ECharts 库--><script src="https://cdn.jsdelivr.net/npm/echarts@5.4.3/dist/echarts.min.js"></script><link rel="stylesheet" href="/css/index.css?v=5.3.4"><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fortawesome/fontawesome-free@6.7.2/css/all.min.css"><script>
+    (() => {
+      
+    const saveToLocal = {
+      set: (key, value, ttl) => {
+        if (!ttl) return
+        const expiry = Date.now() + ttl * 86400000
+        localStorage.setItem(key, JSON.stringify({ value, expiry }))
+      },
+      get: key => {
+        const itemStr = localStorage.getItem(key)
+        if (!itemStr) return undefined
+        const { value, expiry } = JSON.parse(itemStr)
+        if (Date.now() > expiry) {
+          localStorage.removeItem(key)
+          return undefined
+        }
+        return value
+      }
+    }
+
+    window.btf = {
+      saveToLocal,
+      getScript: (url, attr = {}) => new Promise((resolve, reject) => {
+        const script = document.createElement('script')
+        script.src = url
+        script.async = true
+        Object.entries(attr).forEach(([key, val]) => script.setAttribute(key, val))
+        script.onload = script.onreadystatechange = () => {
+          if (!script.readyState || /loaded|complete/.test(script.readyState)) resolve()
+        }
+        script.onerror = reject
+        document.head.appendChild(script)
+      }),
+      getCSS: (url, id) => new Promise((resolve, reject) => {
+        const link = document.createElement('link')
+        link.rel = 'stylesheet'
+        link.href = url
+        if (id) link.id = id
+        link.onload = link.onreadystatechange = () => {
+          if (!link.readyState || /loaded|complete/.test(link.readyState)) resolve()
+        }
+        link.onerror = reject
+        document.head.appendChild(link)
+      }),
+      addGlobalFn: (key, fn, name = false, parent = window) => {
+        if (!true && key.startsWith('pjax')) return
+        const globalFn = parent.globalFn || {}
+        globalFn[key] = globalFn[key] || {}
+        globalFn[key][name || Object.keys(globalFn[key]).length] = fn
+        parent.globalFn = globalFn
+      }
+    }
+  
+      
+      const activateDarkMode = () => {
+        document.documentElement.setAttribute('data-theme', 'dark')
+        if (document.querySelector('meta[name="theme-color"]') !== null) {
+          document.querySelector('meta[name="theme-color"]').setAttribute('content', '#1E3A33')
+        }
+      }
+      const activateLightMode = () => {
+        document.documentElement.setAttribute('data-theme', 'light')
+        if (document.querySelector('meta[name="theme-color"]') !== null) {
+          document.querySelector('meta[name="theme-color"]').setAttribute('content', '#F4F7F4')
+        }
+      }
+
+      btf.activateDarkMode = activateDarkMode
+      btf.activateLightMode = activateLightMode
+
+      const theme = saveToLocal.get('theme')
+    
+          const mediaQueryDark = window.matchMedia('(prefers-color-scheme: dark)')
+          const mediaQueryLight = window.matchMedia('(prefers-color-scheme: light)')
+
+          if (theme === undefined) {
+            if (mediaQueryLight.matches) activateLightMode()
+            else if (mediaQueryDark.matches) activateDarkMode()
+            else {
+              const hour = new Date().getHours()
+              const isNight = hour <= 8 || hour >= 22
+              isNight ? activateDarkMode() : activateLightMode()
+            }
+            mediaQueryDark.addEventListener('change', () => {
+              if (saveToLocal.get('theme') === undefined) {
+                e.matches ? activateDarkMode() : activateLightMode()
+              }
+            })
+          } else {
+            theme === 'light' ? activateLightMode() : activateDarkMode()
+          }
+        
+      
+      const asideStatus = saveToLocal.get('aside-status')
+      if (asideStatus !== undefined) {
+        document.documentElement.classList.toggle('hide-aside', asideStatus === 'hide')
+      }
+    
+      
+    const detectApple = () => {
+      if (/iPad|iPhone|iPod|Macintosh/.test(navigator.userAgent)) {
+        document.documentElement.classList.add('apple')
+      }
+    }
+    detectApple()
+  
+    })()
+  </script><script async="async" src="https://www.googletagmanager.com/gtag/js?id=G-3GPB0TM8JH"></script><script>window.dataLayer = window.dataLayer || []
+function gtag(){dataLayer.push(arguments)}
+gtag('js', new Date())
+gtag('config', 'G-3GPB0TM8JH')
+btf.addGlobalFn('pjaxComplete', () => {
+  gtag('config', 'G-3GPB0TM8JH', {'page_path': window.location.pathname})
+}, 'google_analytics')
+</script><script>const GLOBAL_CONFIG = {
+  root: '/',
+  algolia: undefined,
+  localSearch: {"path":"/search.xml","preload":false,"top_n_per_article":1,"unescape":false,"languages":{"hits_empty":"未找到符合您查询的内容：${query}","hits_stats":"共找到 ${hits} 篇文章"}},
+  translate: undefined,
+  highlight: {"plugin":"highlight.js","highlightCopy":true,"highlightLang":true,"highlightHeightLimit":null,"highlightFullpage":true,"highlightMacStyle":true},
+  copy: {
+    success: '复制成功',
+    error: '复制失败',
+    noSupport: '浏览器不支持'
+  },
+  relativeDate: {
+    homepage: false,
+    post: false
+  },
+  runtime: '天',
+  dateSuffix: {
+    just: '刚刚',
+    min: '分钟前',
+    hour: '小时前',
+    day: '天前',
+    month: '个月前'
+  },
+  copyright: undefined,
+  lightbox: 'medium_zoom',
+  Snackbar: undefined,
+  infinitegrid: {
+    js: 'https://cdn.jsdelivr.net/npm/@egjs/infinitegrid@4.12.0/dist/infinitegrid.min.js',
+    buttonText: '加载更多'
+  },
+  isPhotoFigcaption: false,
+  islazyloadPlugin: false,
+  isAnchor: false,
+  percent: {
+    toc: true,
+    rightside: true,
+  },
+  autoDarkmode: true
+}</script><script id="config-diff">var GLOBAL_CONFIG_SITE = {
+  title: 'PathScope：从火焰图分析到调用路径级性能检测',
+  isHighlightShrink: false,
+  isToc: true,
+  pageType: 'post'
+}</script><link href="/self/btf.css" rel="stylesheet"><link href="/self/base.css" rel="stylesheet"><link href="/self/redesign.css" rel="stylesheet"><link href="/self/contact-popup.css" rel="stylesheet"><link href="/self/elegant-code.css" rel="stylesheet"><link href="/self/line-pages.css" rel="stylesheet"><script src="https://cdn.jsdelivr.net/npm/jquery@3.6.0/dist/jquery.min.js"></script><link rel="alternate" href="/atom.xml" title="HespethornのBlog" type="application/atom+xml">
+</head><body><div id="web_bg" style="background-color: #edf2ec;"></div><div id="sidebar"><div id="menu-mask"></div><div id="sidebar-menus"><div class="avatar-img text-center"><img src="https://hespethorn.github.io/img/butterfly-icon.png" onerror="this.onerror=null;this.src='/img/avatar-chibi.png'" alt="avatar"/ loading='lazy'></div><div class="site-data text-center"><a href="/archives/"><div class="headline">文章</div><div class="length-num">849</div></a><a href="/tags/"><div class="headline">标签</div><div class="length-num">1105</div></a><a href="/categories/"><div class="headline">分类</div><div class="length-num">48</div></a></div><div class="menus_items"><div class="menus_item"><a class="site-page" href="/"><i class="fa-fw fas fa-home"></i><span> 首页</span></a></div><div class="menus_item"><a class="site-page" href="/categories/"><i class="fa-fw fas fa-layer-group"></i><span> 主线</span></a></div><div class="menus_item"><a class="site-page" href="/archives/"><i class="fa-fw fas fa-file-lines"></i><span> 归档</span></a></div><div class="menus_item"><a class="site-page" href="/tags/"><i class="fa-fw fas fa-tags"></i><span> 标签</span></a></div><div class="menus_item"><a class="site-page" href="/about/"><i class="fa-fw fas fa-user"></i><span> 关于</span></a></div><div class="menus_item"><a class="site-page" href="/portfolio/"><i class="fa-fw fas fa-id-card"></i><span> 个人主页</span></a></div><div class="menus_item"><span class="site-page group"><i class="fa-fw fas fa-envelope"></i><span> 家书</span><i class="fas fa-chevron-down"></i></span><ul class="menus_item_child"><li><a class="site-page child" href="/posts/FamilyProse/"><i class="fa-fw fas fa-book"></i><span> 父亲的与子书</span></a></li><li><a class="site-page child" href="/posts/LoveDays/"><i class="fa-fw fas fa-heart"></i><span> 给女友的情书</span></a></li></ul></div></div></div></div><div class="post" id="body-wrap"><header class="post-bg" id="page-header" style="background-image: url(/img/hero-fuhua.jpg);"><nav id="nav"><span id="blog-info"><a class="nav-site-title" href="/"><img class="site-icon" src="/img/chibi-2.png" alt="Logo" loading='lazy'><span class="site-name">HespethornのBlog</span></a><a class="nav-page-title" href="/"><span class="site-name">PathScope：从火焰图分析到调用路径级性能检测</span></a></span><div id="menus"><div id="search-button"><span class="site-page social-icon search"><i class="fas fa-search fa-fw"></i><span> 搜索</span></span></div><div class="menus_items"><div class="menus_item"><a class="site-page" href="/"><i class="fa-fw fas fa-home"></i><span> 首页</span></a></div><div class="menus_item"><a class="site-page" href="/categories/"><i class="fa-fw fas fa-layer-group"></i><span> 主线</span></a></div><div class="menus_item"><a class="site-page" href="/archives/"><i class="fa-fw fas fa-file-lines"></i><span> 归档</span></a></div><div class="menus_item"><a class="site-page" href="/tags/"><i class="fa-fw fas fa-tags"></i><span> 标签</span></a></div><div class="menus_item"><a class="site-page" href="/about/"><i class="fa-fw fas fa-user"></i><span> 关于</span></a></div><div class="menus_item"><a class="site-page" href="/portfolio/"><i class="fa-fw fas fa-id-card"></i><span> 个人主页</span></a></div><div class="menus_item"><span class="site-page group"><i class="fa-fw fas fa-envelope"></i><span> 家书</span><i class="fas fa-chevron-down"></i></span><ul class="menus_item_child"><li><a class="site-page child" href="/posts/FamilyProse/"><i class="fa-fw fas fa-book"></i><span> 父亲的与子书</span></a></li><li><a class="site-page child" href="/posts/LoveDays/"><i class="fa-fw fas fa-heart"></i><span> 给女友的情书</span></a></li></ul></div></div><div id="toggle-menu"><span class="site-page"><i class="fas fa-bars fa-fw"></i></span></div></div></nav><div class="hero-corner-mask"></div><div id="post-info"><h1 class="post-title">PathScope：从火焰图分析到调用路径级性能检测</h1><div id="post-meta"><div class="meta-firstline"><span class="post-meta-date"><i class="fa-fw post-meta-icon far fa-calendar-alt"></i><span class="post-meta-label">发表于</span><time datetime="2026-12-16T16:00:00.000Z" title="发表于 2026-12-17 00:00:00">2026-12-17</time></span><span class="post-meta-categories"><span class="post-meta-separator">|</span><i class="fas fa-inbox fa-fw post-meta-icon"></i><a class="post-meta-categories" href="/categories/Systems/">Systems</a><i class="fas fa-angle-right post-meta-separator"></i><i class="fas fa-inbox fa-fw post-meta-icon"></i><a class="post-meta-categories" href="/categories/Systems/PathScope/">PathScope</a></span></div><div class="meta-secondline"><span class="post-meta-separator">|</span><span class="post-meta-wordcount"><i class="far fa-file-word fa-fw post-meta-icon"></i><span class="post-meta-label">总字数:</span><span class="word-count">3.7k</span><span class="post-meta-separator">|</span><i class="far fa-clock fa-fw post-meta-icon"></i><span class="post-meta-label">阅读时长:</span><span>11分钟</span></span></div></div></div></header><main class="layout" id="content-inner"><div id="post"><article class="container post-content" id="article-container"><h2 id="一、原始工程问题"><a href="#一、原始工程问题" class="headerlink" title="一、原始工程问题"></a>一、原始工程问题</h2><h3 id="指标检测盲区"><a href="#指标检测盲区" class="headerlink" title="指标检测盲区"></a>指标检测盲区</h3><p>性能测试（Performance Testing）通常从进程 CPU 占用率、内存使用量、请求吞吐量和响应延迟等指标入手。这些指标适合描述系统整体的运行状态，也适合用于版本间的性能回归检测（Performance Regression Testing）。但它们并不直接回答一个更细粒度的问题：系统内部的某条调用路径，是否已经发生了性能退化？</p>
+<p>例如，一个服务在完成相同业务任务时，某个数据处理模块的计算成本增加了，而另一个模块的计算成本恰好下降。如果只比较进程总 CPU 消耗，两次测试可能得到相近的结果。整体指标没有明显恶化，并不意味着每个模块都保持了原来的性能水平。</p>
+<p>我关注这个问题，是因为性能测试的判定对象与程序实际执行的结构之间存在差异。程序由函数、调用关系和业务处理流程构成，而常规监控往往将这些结构压缩成少量时间序列。聚合有利于监控，却会丢失局部变化的信息。</p>
+<h3 id="检测对象粒度"><a href="#检测对象粒度" class="headerlink" title="检测对象粒度"></a>检测对象粒度</h3><p>性能问题至少可以从三个层次观察：</p>
+<table>
+<thead>
+<tr>
+<th>观察层次</th>
+<th>典型指标</th>
+<th>主要回答的问题</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>系统与进程</td>
+<td>CPU 占用率、内存、吞吐量</td>
+<td>整体资源消耗是否变化</td>
+</tr>
+<tr>
+<td>业务请求</td>
+<td>响应延迟、完成量、错误率</td>
+<td>对外服务质量是否变化</td>
+</tr>
+<tr>
+<td>程序调用路径</td>
+<td>调用栈样本、路径资源消耗</td>
+<td>资源消耗集中于哪些执行路径</td>
+</tr>
+</tbody></table>
+<p>三者并不互相替代。进程指标出现异常，需要进一步定位；进程指标正常，也不能单独作为所有调用路径均正常的证据。调用路径层面的观察价值，在于保留整体统计所忽略的程序执行结构。</p>
+<p>这构成了 PathScope 最初的工程动机——从系统整体性能的观察，延伸到调用路径级的性能变化检测。</p>
+<p><strong>本质一句话：整体性能指标描述的是聚合结果，不足以独立判定程序内部各条调用路径的性能状态。</strong></p>
+<h2 id="二、资源掩盖现象"><a href="#二、资源掩盖现象" class="headerlink" title="二、资源掩盖现象"></a>二、资源掩盖现象</h2><h3 id="聚合信息损失"><a href="#聚合信息损失" class="headerlink" title="聚合信息损失"></a>聚合信息损失</h3><p>这里将局部资源成本的变化未能在整体指标中充分体现的现象称为资源掩盖（Resource Masking）。这是本文对工程现象的描述性命名，而不是一种已经建立了统一定义的性能检测算法。</p>
+<p>考虑一个简化的 CPU 时间记账示例。假设在同一统计窗口内，两次运行均完成相同数量、相同语义的业务操作，三个互不重叠的执行部分消耗了如下 CPU 时间。</p>
+<table>
+<thead>
+<tr>
+<th>执行部分</th>
+<th align="right">基线版本</th>
+<th align="right">变化版本</th>
+<th align="right">变化量</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>路径 A</td>
+<td align="right">40 ms</td>
+<td align="right">60 ms</td>
+<td align="right">+20 ms</td>
+</tr>
+<tr>
+<td>路径 B</td>
+<td align="right">40 ms</td>
+<td align="right">20 ms</td>
+<td align="right">-20 ms</td>
+</tr>
+<tr>
+<td>其他部分</td>
+<td align="right">20 ms</td>
+<td align="right">20 ms</td>
+<td align="right">0 ms</td>
+</tr>
+<tr>
+<td>合计</td>
+<td align="right">100 ms</td>
+<td align="right">100 ms</td>
+<td align="right">0 ms</td>
+</tr>
+</tbody></table>
+<p>以上数据为模拟示例，不是 PathScope 的实测结果。各部分使用互斥的 CPU 时间归属，避免将调用栈中的父函数和子函数重复计入总量。</p>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 680 235" width="100%" font-family="system-ui, sans-serif" role="img" aria-label="模拟示例：两次运行总 CPU 时间均为100毫秒，内部资源分布发生变化">
+  <rect x="0" y="0" width="680" height="235" rx="12" fill="#f7f9fc"/>
+  <text x="24" y="28" font-size="15" font-weight="600" fill="#1f2933">CPU 时间分布（模拟，单位：ms）</text>
+  <text x="24" y="70" font-size="13" fill="#1f2933">基线</text>
+  <rect x="100" y="45" width="200" height="40" fill="#b9d4eb"/>
+  <rect x="300" y="45" width="200" height="40" fill="#b9ddd0"/>
+  <rect x="500" y="45" width="100" height="40" fill="#dce1e8"/>
+  <text x="200" y="70" text-anchor="middle" font-size="13" fill="#1f2933">A：40</text>
+  <text x="400" y="70" text-anchor="middle" font-size="13" fill="#1f2933">B：40</text>
+  <text x="550" y="70" text-anchor="middle" font-size="13" fill="#1f2933">其他：20</text>
+  <text x="24" y="132" font-size="13" fill="#1f2933">变化</text>
+  <rect x="100" y="107" width="300" height="40" fill="#b9d4eb"/>
+  <rect x="400" y="107" width="100" height="40" fill="#b9ddd0"/>
+  <rect x="500" y="107" width="100" height="40" fill="#dce1e8"/>
+  <text x="250" y="132" text-anchor="middle" font-size="13" fill="#1f2933">A：60</text>
+  <text x="450" y="132" text-anchor="middle" font-size="13" fill="#1f2933">B：20</text>
+  <text x="550" y="132" text-anchor="middle" font-size="13" fill="#1f2933">其他：20</text>
+  <line x1="100" y1="166" x2="600" y2="166" stroke="#7b8794" stroke-width="1" fill="none"/>
+  <line x1="100" y1="162" x2="100" y2="170" stroke="#7b8794" fill="none"/>
+  <line x1="600" y1="162" x2="600" y2="170" stroke="#7b8794" fill="none"/>
+  <text x="100" y="186" text-anchor="middle" font-size="12" fill="#52606d">0</text>
+  <text x="600" y="186" text-anchor="middle" font-size="12" fill="#52606d">100</text>
+  <text x="340" y="215" text-anchor="middle" font-size="13" font-weight="600" fill="#1f2933">整体消耗不变，内部资源分布已改变</text>
+</svg>
+
+<p>整体消耗没有变化，但是路径 A 的 CPU 时间增加了 50%。如果测试只设置进程级资源告警，就可能无法发现这一局部变化。这个例子仅说明聚合指标的信息局限，不意味着路径 A 的变化一定构成缺陷：业务语义、输入数据、调用次数及实现差异仍然需要核查。</p>
+<h3 id="资源指标边界"><a href="#资源指标边界" class="headerlink" title="资源指标边界"></a>资源指标边界</h3><p>类似的信息损失不仅存在于 CPU 指标。内存峰值可能无法反映短生命周期的分配开销，平均延迟可能无法体现尾延迟的变化，吞吐量也可能在系统尚有资源余量时保持稳定。</p>
+<p>不同资源指标具有不同的物理含义和聚合方式。CPU 时间、内存峰值和响应延迟不能直接相加，也不能假定它们遵循同一种变化规律。本文的模拟示例及开源实验均不构成针对所有资源类型的验证。</p>
+<p><strong>本质一句话：资源聚合是一种信息压缩，整体指标稳定与局部资源成本稳定是两个不同的命题。</strong></p>
+<h2 id="三、火焰图的边界"><a href="#三、火焰图的边界" class="headerlink" title="三、火焰图的边界"></a>三、火焰图的边界</h2><h3 id="调用栈可视化"><a href="#调用栈可视化" class="headerlink" title="调用栈可视化"></a>调用栈可视化</h3><p>火焰图（Flame Graph）为观察程序内部执行结构提供了一种成熟的方法。以 CPU 火焰图为例，采样器在程序运行期间记录调用栈（Call Stack），再将具有共同调用前缀的样本聚合成可视化结果。</p>
+<p>纵向表示调用栈的层级关系，横向宽度对应采样频次。常规 CPU 火焰图的横轴不是执行时间线，颜色通常也不代表性能异常等级。父层矩形包含后代路径对应的样本，因此不能直接将所有矩形的宽度相加作为 CPU 消耗。</p>
+<p>这些性质决定了火焰图适合回答资源消耗集中在哪里。相比只观察进程 CPU 占用率，它保留了函数与调用上下文之间的关系，同一个函数在不同调用路径中的出现也可以分别观察。</p>
+<h3 id="相对占比局限"><a href="#相对占比局限" class="headerlink" title="相对占比局限"></a>相对占比局限</h3><p>需要注意的是，独立归一化的火焰图主要呈现某次采样中的相对分布。某条路径在基线图中占 20%，在变化图中占 40%，并不能据此断言该路径的绝对 CPU 消耗翻倍。</p>
+<p>假设第一次测量总 CPU 时间为 100 ms，第二次为 50 ms，并且采样比例能够充分代表 CPU 时间分布，那么两次测量中这条路径的估计 CPU 时间均为 20 ms。相对占比发生了变化，但估计的绝对消耗没有变化。这同样是模拟示例，不是实际采样结果。</p>
+<p>成熟的性能分析工具已经提供差分火焰图（Differential Flame Graph）等版本比较方式。PathScope 的探索不是要重新发明调用栈可视化，而是关注一个更具体的测试问题：在具备可比测量条件之前，调用路径的变化是否有足够证据被解释为性能退化？</p>
+<p><strong>本质一句话：火焰图提供调用路径的观测证据，但采样分布本身不等于经过验证的性能异常结论。</strong></p>
+<h2 id="四、性能测量实验"><a href="#四、性能测量实验" class="headerlink" title="四、性能测量实验"></a>四、性能测量实验</h2><h3 id="测量基础验证"><a href="#测量基础验证" class="headerlink" title="测量基础验证"></a>测量基础验证</h3><p>在探索调用路径级检测之前，我先关注了一个更基础的问题：即使工作负载是可控的，CPU 测量能否在不同运行阶段保持足够的一致性？</p>
+<p>PathScope 公开仓库保留的是这一阶段的合成 CPU 测量诊断程序。它面向 Linux 和 WSL，使用确定性的合成计算负载（Synthetic Workload），记录线程 CPU 时间，并配置用于观察测量稳定性的哨兵测量（Sentinel Measurement）。在环境允许的情况下，也可以尝试读取 Linux 硬件性能计数器（Hardware Performance Counter）。</p>
+<p>确定性的计算负载有助于减少业务逻辑变化带来的干扰，但不等于每次执行都具有相同的资源成本。处理器频率、缓存状态、系统调度以及虚拟化环境等因素都可能影响测量结果。这些是可能的影响因素，不能仅凭本实验将偏差归因于其中某一个。</p>
+<h3 id="实验准入结果"><a href="#实验准入结果" class="headerlink" title="实验准入结果"></a>实验准入结果</h3><p>公开仓库的 README 记录了原实验的准入规则：所有留出测量（Held-out Measurement）均须落在冻结拟合中位数的正负 8% 范围内，哨兵测量也须满足预设的稳定性要求。</p>
+<p>这里的 8% 是该次实验预先采用的准入阈值，不是工具的准确率、测量误差保证或通用工程标准。</p>
+<table>
+<thead>
+<tr>
+<th>实验环境</th>
+<th align="right">原始测量达标数</th>
+<th align="right">归一化测量达标数</th>
+<th>原准入规则</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>容器归档实验</td>
+<td align="right">65&#x2F;108</td>
+<td align="right">74&#x2F;108</td>
+<td>未通过</td>
+</tr>
+<tr>
+<td>WSL 报告实验</td>
+<td align="right">101&#x2F;108</td>
+<td align="right">99&#x2F;108</td>
+<td>未通过</td>
+</tr>
+</tbody></table>
+<p>表中数字来自公开仓库的实验结果摘要，并非重新运行所得。WSL 的原始运行回执未经过独立审计，因此只将其视为报告结果。两种环境的硬件性能计数器均不可用。</p>
+<p>容器实验中，归一化后的达标数量有所增加；WSL 报告实验则出现相反的变化。现有结果不足以支持归一化能够稳定改善测量质量的判断。两次实验均未满足原始准入条件，也没有形成经过验证的路径级异常检测能力。</p>
+<h3 id="实验复现边界"><a href="#实验复现边界" class="headerlink" title="实验复现边界"></a>实验复现边界</h3><p>仓库提供合成测量源码、实验协议、文件校验清单和复现脚本。运行环境需要支持 C++17 的 GCC、Python 3、Bash 和 GNU coreutils。</p>
+<p><code>sha256sum -c SHA256SUMS.txt</code> 用于核对文件完整性；<code>bash reproduce.sh</code> 用于执行新的合成测量。文件完整性校验不证明实验结论正确，而重新执行实验也不保证产生与历史运行相同的数值。</p>
+<p>公开工件不包含历史私有原始数据，因而不能仅凭该仓库逐条独立复算全部历史测量。其复现能力主要体现为重新执行公开的合成测量流程。</p>
+<p><strong>本质一句话：测量实验没有通过原定准入规则，现有证据只能支持环境诊断与局限分析，不能支持检测准确性主张。</strong></p>
+<h2 id="五、失败与反思"><a href="#五、失败与反思" class="headerlink" title="五、失败与反思"></a>五、失败与反思</h2><h3 id="测量先于判定"><a href="#测量先于判定" class="headerlink" title="测量先于判定"></a>测量先于判定</h3><p>技术探索中最重要的收获之一，是重新理解了测量与检测之间的依赖关系。</p>
+<p>检测器通常需要将观测量与某种基准比较。如果基准本身不稳定，那么观测量与基准之间的差异既可能来自程序变化，也可能来自测量条件变化。即使检测逻辑在形式上完整，其输出也未必具有明确的工程含义。</p>
+<p>对于 PathScope，合成负载实验的失败说明，尚不能以既定测量条件为基础，进一步主张具备可靠的自动化性能异常判定能力。提高实验通过率与证明真实系统中的检测有效性也是不同的任务——前者只是后者的基础条件之一。</p>
+<h3 id="负面证据价值"><a href="#负面证据价值" class="headerlink" title="负面证据价值"></a>负面证据价值</h3><p>一种容易出现的研究偏差，是实验失败以后不断修改参数，直至获得符合预期的结果。如果新的参数是在观察结果之后选出的，那么它们仍需要新的独立证据支持。</p>
+<p>公开版本保留了未通过的实验结果，而没有将较好的局部数据解释为整体成功。硬件计数器不可用、WSL 原始回执未经过独立审计等限制，也应当与测量结果共同呈现。</p>
+<p>这些负面证据划定了当前结论能够到达的位置。它们没有证明调用路径级性能检测不可行，也没有证明所探索的某一种方法在其他环境下一定失败，只说明本阶段实验尚未建立预期的测量基础。</p>
+<h3 id="观测因果区别"><a href="#观测因果区别" class="headerlink" title="观测因果区别"></a>观测因果区别</h3><p>即使将来可以获得稳定的调用路径测量，也仍然存在从观测变化到缺陷归因的问题。例如，一条路径消耗更多资源，可能源于实现效率下降，也可能是因为它承担了更多合理的业务工作。</p>
+<p>工程上有必要同时核对功能正确性、工作负载、业务完成量、服务延迟和资源消耗。不能仅凭局部热点扩大就认定性能退化，更不能将定位候选路径直接解释为定位根因。</p>
+<p><strong>本质一句话：当测量基础尚未建立时，缩小技术结论的适用范围，比扩大检测功能更符合证据。</strong></p>
+<h2 id="六、开源工具定位"><a href="#六、开源工具定位" class="headerlink" title="六、开源工具定位"></a>六、开源工具定位</h2><h3 id="公开工件范围"><a href="#公开工件范围" class="headerlink" title="公开工件范围"></a>公开工件范围</h3><p>PathScope 最终以一个小型研究工件（Research Artifact）的形式开源，采用 MIT 许可证。当前公开版本的定位是合成 CPU 测量环境诊断，而不是完整的调用路径级性能检测平台。</p>
+<p>项目地址：<a target="_blank" rel="noopener external nofollow noreferrer" href="https://github.com/Hespethorn/PathScope">Hespethorn&#x2F;PathScope</a>。</p>
+<table>
+<thead>
+<tr>
+<th>能力或主张</th>
+<th>当前公开版本</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>确定性合成计算负载</td>
+<td>已提供</td>
+</tr>
+<tr>
+<td>线程 CPU 时间测量</td>
+<td>已提供</td>
+</tr>
+<tr>
+<td>环境稳定性诊断</td>
+<td>已提供诊断程序</td>
+</tr>
+<tr>
+<td>可选硬件性能计数器</td>
+<td>提供相关测量能力，历史实验环境不可用</td>
+</tr>
+<tr>
+<td>完整调用栈采集</td>
+<td>未提供</td>
+</tr>
+<tr>
+<td>火焰图采集与生成</td>
+<td>未提供</td>
+</tr>
+<tr>
+<td>调用路径级异常自动检测</td>
+<td>未提供</td>
+</tr>
+<tr>
+<td>生产环境有效性</td>
+<td>未建立</td>
+</tr>
+</tbody></table>
+<p>仓库不包含生产业务代码或私有历史实验原始数据。它既不是 <code>perf</code> 或 FlameGraph 的替代品，也不应直接用作生产系统的性能回归判定器。</p>
+<h3 id="工具工程价值"><a href="#工具工程价值" class="headerlink" title="工具工程价值"></a>工具工程价值</h3><p>对我而言，PathScope 的公开价值主要在于把一个性能工程问题落实为可以检查的测量工件：读者可以审阅源码和协议，核对文件完整性，尝试在自己的环境中执行合成测量，并观察结果是否满足既定条件。</p>
+<p>开源的对象是已经形成的测量诊断程序及其公开实验限制，而不是对更广泛研究设想的实现承诺。从火焰图分析到调用路径级性能检测，描述的是项目的探索方向；从这一方向收敛到环境诊断工件，描述的则是现有证据所支持的工程结果。</p>
+<p>性能工程不仅需要寻找异常，也需要确认用于寻找异常的观测手段是否可靠。PathScope 将这一问题保留为一个可被审阅和重新检验的技术对象。</p>
+<p><strong>本质一句话：PathScope 的当前开源价值是暴露并检验性能测量的基础条件，而不是宣称已经解决调用路径级性能异常检测。</strong></p>
+<hr>
+<p><strong>参考资料</strong>：</p>
+<ul>
+<li><a target="_blank" rel="noopener external nofollow noreferrer" href="https://github.com/Hespethorn/PathScope">PathScope：公开源码、实验摘要与复现说明</a></li>
+<li><a target="_blank" rel="noopener external nofollow noreferrer" href="https://www.brendangregg.com/FlameGraphs/">Brendan Gregg：Flame Graphs</a></li>
+<li><a target="_blank" rel="noopener external nofollow noreferrer" href="https://www.brendangregg.com/FlameGraphs/cpuflamegraphs.html">Brendan Gregg：CPU Flame Graphs</a></li>
+<li><a target="_blank" rel="noopener external nofollow noreferrer" href="https://github.com/brendangregg/FlameGraph">FlameGraph：开源调用栈可视化工具</a></li>
+</ul>
+</article><div class="post-copyright"><div class="post-copyright__author"><span class="post-copyright-meta"><i class="fas fa-circle-user fa-fw"></i>文章作者: </span><span class="post-copyright-info"><a href="https://Hespethorn.github.io/">Hespethorn</a></span></div><div class="post-copyright__type"><span class="post-copyright-meta"><i class="fas fa-square-arrow-up-right fa-fw"></i>文章链接: </span><span class="post-copyright-info"><a href="https://hespethorn.github.io/posts/pathscope-01/">https://hespethorn.github.io/posts/pathscope-01/</a></span></div><div class="post-copyright__notice"><span class="post-copyright-meta"><i class="fas fa-circle-exclamation fa-fw"></i>版权声明: </span><span class="post-copyright-info">本博客所有文章除特别声明外，均采用 <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/" rel="external nofollow noreferrer" target="_blank">CC BY-NC-SA 4.0</a> 许可协议。转载请注明来源 <a href="https://Hespethorn.github.io" target="_blank">HespethornのBlog</a>！</span></div></div><div class="tag_share"><div class="post-meta__tag-list"><a class="post-meta__tags" href="/tags/%E6%80%A7%E8%83%BD%E4%BC%98%E5%8C%96/">性能优化</a><a class="post-meta__tags" href="/tags/%E5%B7%A5%E7%A8%8B%E5%AE%9E%E8%B7%B5/">工程实践</a><a class="post-meta__tags" href="/tags/C/">C++</a><a class="post-meta__tags" href="/tags/%E8%B0%83%E8%AF%95/">调试</a><a class="post-meta__tags" href="/tags/Linux/">Linux</a></div><div class="post-share"><div class="social-share" data-image="https://hespethorn.github.io/img/butterfly-icon.png" data-sites="facebook,twitter,wechat,weibo,qq"></div><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/butterfly-extsrc@1.1.4/sharejs/dist/css/share.min.css" media="print" onload="this.media='all'"><script src="https://cdn.jsdelivr.net/npm/butterfly-extsrc@1.1.4/sharejs/dist/js/social-share.min.js" defer></script></div></div><nav class="pagination-post" id="pagination"><a class="pagination-related is-prev" href="/posts/rn-note-05/" title="从工程项目到学术论文：独立研究中的第一次反思"><img class="pagination-art" src="/img/prev-chibi.png" alt="" loading='lazy'><div class="info"><div class="info-1"><div class="info-item-1">上一篇</div><div class="info-item-2">从工程项目到学术论文：独立研究中的第一次反思</div></div><div class="info-2"><div class="info-item-1">在开始软件系统研究之前，我对学术论文的理解比较直接。 如果能够发现一个实际工程问题，设计一种新的解决方案，并通过实验验证这种方案具有一定的优势，那么似乎就可以将整个过程整理为一篇论文。 然而，在真正尝试完成一篇学术论文之后，我逐渐认识到，事情并没有这么简单。 一个具有实际价值的工程项目，不一定天然具有足够的学术研...</div></div></div></a><a class="pagination-related is-next" href="/posts/classic-engineering-03/" title="从吃豆人的行为逻辑谈智能体状态决策"><img class="pagination-art" src="/img/next-chibi.png" alt="" loading='lazy'><div class="info"><div class="info-1"><div class="info-item-1">下一篇</div><div class="info-item-2">从吃豆人的行为逻辑谈智能体状态决策</div></div><div class="info-2"><div class="info-item-1">一、有限规则产生复杂行为经典游戏考据1980 年发行的《吃豆人》并没有使用现代深度学习模型，但游戏中的角色表现出了具有差异性的行为。 角色有时表现得十分主动，有时突然改变行为方向，有时又进入完全不同的活动模式。 根据 Jamey Pittman 对原版游戏程序的分析资料 The Pac-Man Dossier，游...</div></div></div></a></nav><div class="relatedPosts"><div class="headline"><i class="fas fa-thumbs-up fa-fw"></i><span>相关推荐</span></div><div class="relatedPosts-list"><a class="pagination-related" href="/posts/lang-choice-20261215/" title="从性能理由到工程收益：一次重写方案的选型审视"><div class="cover" style="background: var(--default-bg-color)"></div><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2026-12-15</div><div class="info-item-2">从性能理由到工程收益：一次重写方案的选型审视</div></div><div class="info-2"><div class="info-item-1">一、重写论证的起点最近在审视一份重写方案：把一个已经在运行的 C++ 控制进程迁移到 Rust，理由栏写的是&quot;性能&quot;。这个进程负责外部数据接入、协议解析、周期性决策和状态上报，部署在四核大核加四核小核的嵌入式平台上。 我并不反对用 Rust 重写 C++ 服务。我反对的是把&quot;性能&q...</div></div></div></a><a class="pagination-related" href="/posts/ai-assisted-debugging-misconception/" title="AI 辅助调试的误区：为什么让 AI 直接修 bug 是低效的"><div class="cover" style="background: var(--default-bg-color)"></div><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2026-06-11</div><div class="info-item-2">AI 辅助调试的误区：为什么让 AI 直接修 bug 是低效的</div></div><div class="info-2"><div class="info-item-1"> 说明：本文案例来自一次真实的多线程 C++ 服务排查。为遵守保密约定，火焰图中的函数符号与代码中的类名均已替换为中性示意名（如 BusClient &#x2F; LogSink &#x2F; NodeLoop），采样占比与调用链结构为真实数据。  一、你可能用错了 AI过去两周，我修复了一个 C++ 多线程服务...</div></div></div></a><a class="pagination-related" href="/posts/design-problem-01/" title="经典程序设计与架构 01：重试风暴与故障恢复"><div class="cover" style="background: var(--default-bg-color)"></div><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2026-12-17</div><div class="info-item-2">经典程序设计与架构 01：重试风暴与故障恢复</div></div><div class="info-2"><div class="info-item-1">一、故障放大现象局部故障传播在开发需要跨进程通信的软件时，重试（Retry）往往是处理通信异常最先想到的办法。设备暂时离线、网络连接中断、服务启动尚未完成，都可能通过再次请求恢复正常。 但当调用方由一个增加到多个时，原本合理的局部行为可能产生完全不同的系统结果。假设一组客户端同时访问同一个服务，服务短暂不可用，客...</div></div></div></a></div></div></div><div class="aside-content" id="aside-content"><div class="post-rail"><div class="card-widget card-info text-center"><div class="avatar-img"><img src="https://hespethorn.github.io/img/butterfly-icon.png" onerror="this.onerror=null;this.src='/img/avatar-chibi.png'" alt="avatar"/ loading='lazy'></div><div class="author-info-name">Hespethorn</div><div class="site-data"><a href="/archives/"><div class="headline">文章</div><div class="length-num">849</div></a><a href="/tags/"><div class="headline">标签</div><div class="length-num">1105</div></a><a href="/categories/"><div class="headline">分类</div><div class="length-num">48</div></a></div><a id="card-info-btn" target="_blank" rel="noopener external nofollow noreferrer" href="https://github.com/Hespethorn"><i class="fab fa-github"></i><span>GitHub</span></a><div class="card-info-social-icons"><a class="social-icon" href="https://github.com/Hespethorn" rel="external nofollow noreferrer" target="_blank" title="Github"><i class="fa-brands fa-github" style="color: #24292e;"></i></a><a class="social-icon" href="mailto:17362995493@163.com" rel="external nofollow noreferrer" target="_blank" title="Email"><i class="fas fa-envelope" style="color: #007bff;"></i></a><a class="social-icon" href="#wechat" target="_blank" title="微信"><i class="fa-brands fa-weixin" style="color: #07C160;"></i></a><a class="social-icon" href="https://www.zhihu.com/people/96-40-70-62-86" rel="external nofollow noreferrer" target="_blank" title="知乎"><i class="fa-brands fa-zhihu" style="color: #0084FF;"></i></a><a class="social-icon" href="/portfolio/" target="_blank" title="主页"><i class="fas fa-house" style="color: #2f7d6d;"></i></a><a class="social-icon" href="/atom.xml" target="_blank" title="RSS"><i class="fas fa-rss" style="color: #f26522;"></i></a></div></div><div class="card-widget card-announcement"><div class="footer-other" style="display: flex; justify-content: center; align-items: center; gap: 20px;"><a href="/portfolio/" title="周成昕的个人主页"><img class="footer-image" src="/img/fox.jpg" alt="fox" style="border-radius: 50%; transition: transform 0.3s ease; width: 50px; height: 50px;" onmouseover="this.style.transform='scale(1.18)'" onmouseout="this.style.transform='scale(1)'"/ loading='lazy'></a><div class="ecg-icon"><i class="fa-solid fa-heart-pulse"></i></div><script>document.addEventListener('DOMContentLoaded', function() {
+  const heartIcon = document.querySelector('.ecg-icon .fa-heart-pulse');
+  let intervalId;
+
+  // 初始设置为每秒 70 次跳动
+  function setHeartRate(bpm) {
+    const interval = 60000 / bpm;
+    clearInterval(intervalId);
+    heartIcon.style.animation = `pulse ${interval}ms infinite`;
+    intervalId = setInterval(() => {
+      heartIcon.classList.toggle('pulse');
+    }, interval / 2);
+  }
+
+  // 初始心率 80 次/分钟
+  setHeartRate(80);
+
+  // 鼠标移入事件，设置为 100 次/分钟
+  heartIcon.parentElement.addEventListener('mouseover', function() {
+    setHeartRate(100);
+  });
+
+  // 鼠标移出事件，恢复为 70 次/分钟
+  heartIcon.parentElement.addEventListener('mouseout', function() {
+    setHeartRate(80);
+  });
+});
+// 添加关键帧动画
+const style = document.createElement('style');
+style.textContent = `
+  @keyframes pulse {
+    0% { transform: scale(1.5); }
+    50% { transform: scale(1.8); }
+    100% { transform: scale(1.5); }
+  }
+  .fa-heart-pulse {
+    color: red; /* 设置心图标为红色 */
+  }
+  .fa-heart-pulse.pulse {
+    animation: pulse;
+  }
+`;
+document.head.appendChild(style);</script><img class="footer-image" src="/img/ciwei.jpg" alt="ciwei" style="border-radius: 50%; transition: transform 0.3s ease; width: 50px; height: 50px;" onmouseover="this.style.transform='scale(1.18)'" onmouseout="this.style.transform='scale(1)'"/ loading='lazy'></div><!-- 确保显示相爱时间元素--><div class="footer-other" style="display: flex; justify-content: center; align-items: center; gap: 15px;"><div id="love-time" style="text-align: center;" data-love-since="2021-08-08T00:00:00"></div><script>// 起点统一读 _config.butterfly.yml 的 love_since，避免与首页侧栏漂移
+const loveTimeElement = document.getElementById('love-time');
+const startDate = new Date(loveTimeElement.dataset.loveSince || '2021-08-08T00:00:00');
+
+function updateLoveTime() {
+  const now = new Date();
+  const diff = now - startDate;
+
+  const seconds = Math.floor(diff / 1000) % 60;
+  const minutes = Math.floor(diff / (1000 * 60)) % 60;
+  const hours = Math.floor(diff / (1000 * 60 * 60)) % 24;
+  const days = Math.floor(diff / (1000 * 60 * 60 * 24));
+  // 使用 innerHTML 结合 <br> 实现换行
+  loveTimeElement.innerHTML = `情丝初系，相思始长<br>${days} 天 ${hours} 时 ${minutes} 分 ${seconds} 秒`;
+}
+
+// 初始调用
+updateLoveTime();
+// 每秒更新一次
+setInterval(updateLoveTime, 1000);</script></div></div><div class="sticky_layout"><div class="card-widget" id="card-toc"><div class="item-headline"><i class="fas fa-stream"></i><span>目录</span><span class="toc-percentage"></span></div><div class="toc-content is-expand"><ol class="toc"><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%B8%80%E3%80%81%E5%8E%9F%E5%A7%8B%E5%B7%A5%E7%A8%8B%E9%97%AE%E9%A2%98"><span class="toc-number">1.</span> <span class="toc-text">一、原始工程问题</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#%E6%8C%87%E6%A0%87%E6%A3%80%E6%B5%8B%E7%9B%B2%E5%8C%BA"><span class="toc-number">1.1.</span> <span class="toc-text">指标检测盲区</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#%E6%A3%80%E6%B5%8B%E5%AF%B9%E8%B1%A1%E7%B2%92%E5%BA%A6"><span class="toc-number">1.2.</span> <span class="toc-text">检测对象粒度</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%BA%8C%E3%80%81%E8%B5%84%E6%BA%90%E6%8E%A9%E7%9B%96%E7%8E%B0%E8%B1%A1"><span class="toc-number">2.</span> <span class="toc-text">二、资源掩盖现象</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#%E8%81%9A%E5%90%88%E4%BF%A1%E6%81%AF%E6%8D%9F%E5%A4%B1"><span class="toc-number">2.1.</span> <span class="toc-text">聚合信息损失</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#%E8%B5%84%E6%BA%90%E6%8C%87%E6%A0%87%E8%BE%B9%E7%95%8C"><span class="toc-number">2.2.</span> <span class="toc-text">资源指标边界</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%B8%89%E3%80%81%E7%81%AB%E7%84%B0%E5%9B%BE%E7%9A%84%E8%BE%B9%E7%95%8C"><span class="toc-number">3.</span> <span class="toc-text">三、火焰图的边界</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#%E8%B0%83%E7%94%A8%E6%A0%88%E5%8F%AF%E8%A7%86%E5%8C%96"><span class="toc-number">3.1.</span> <span class="toc-text">调用栈可视化</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#%E7%9B%B8%E5%AF%B9%E5%8D%A0%E6%AF%94%E5%B1%80%E9%99%90"><span class="toc-number">3.2.</span> <span class="toc-text">相对占比局限</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E5%9B%9B%E3%80%81%E6%80%A7%E8%83%BD%E6%B5%8B%E9%87%8F%E5%AE%9E%E9%AA%8C"><span class="toc-number">4.</span> <span class="toc-text">四、性能测量实验</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#%E6%B5%8B%E9%87%8F%E5%9F%BA%E7%A1%80%E9%AA%8C%E8%AF%81"><span class="toc-number">4.1.</span> <span class="toc-text">测量基础验证</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#%E5%AE%9E%E9%AA%8C%E5%87%86%E5%85%A5%E7%BB%93%E6%9E%9C"><span class="toc-number">4.2.</span> <span class="toc-text">实验准入结果</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#%E5%AE%9E%E9%AA%8C%E5%A4%8D%E7%8E%B0%E8%BE%B9%E7%95%8C"><span class="toc-number">4.3.</span> <span class="toc-text">实验复现边界</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%BA%94%E3%80%81%E5%A4%B1%E8%B4%A5%E4%B8%8E%E5%8F%8D%E6%80%9D"><span class="toc-number">5.</span> <span class="toc-text">五、失败与反思</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#%E6%B5%8B%E9%87%8F%E5%85%88%E4%BA%8E%E5%88%A4%E5%AE%9A"><span class="toc-number">5.1.</span> <span class="toc-text">测量先于判定</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#%E8%B4%9F%E9%9D%A2%E8%AF%81%E6%8D%AE%E4%BB%B7%E5%80%BC"><span class="toc-number">5.2.</span> <span class="toc-text">负面证据价值</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#%E8%A7%82%E6%B5%8B%E5%9B%A0%E6%9E%9C%E5%8C%BA%E5%88%AB"><span class="toc-number">5.3.</span> <span class="toc-text">观测因果区别</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E5%85%AD%E3%80%81%E5%BC%80%E6%BA%90%E5%B7%A5%E5%85%B7%E5%AE%9A%E4%BD%8D"><span class="toc-number">6.</span> <span class="toc-text">六、开源工具定位</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#%E5%85%AC%E5%BC%80%E5%B7%A5%E4%BB%B6%E8%8C%83%E5%9B%B4"><span class="toc-number">6.1.</span> <span class="toc-text">公开工件范围</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#%E5%B7%A5%E5%85%B7%E5%B7%A5%E7%A8%8B%E4%BB%B7%E5%80%BC"><span class="toc-number">6.2.</span> <span class="toc-text">工具工程价值</span></a></li></ol></li></ol></div></div><div class="card-widget card-post-series"><div class="item-headline"><i class="fa-solid fa-layer-group"></i><span>系列文章</span></div><div class="aside-list"><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/pathscope-01/" title="PathScope：从火焰图分析到调用路径级性能检测">PathScope：从火焰图分析到调用路径级性能检测</a><time datetime="2026-12-16T16:00:00.000Z" title="发表于 2026-12-17 00:00:00">2026-12-17</time></div></div></div></div><div class="card-widget card-recent-post"><div class="item-headline"><i class="fas fa-history"></i><span>最新文章</span></div><div class="aside-list"><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/classic-engineering-04/" title="从异星工厂谈工业系统的休眠唤醒机制">从异星工厂谈工业系统的休眠唤醒机制</a><time datetime="2026-12-23T16:00:00.000Z" title="发表于 2026-12-24 00:00:00">2026-12-24</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/classic-engineering-03/" title="从吃豆人的行为逻辑谈智能体状态决策">从吃豆人的行为逻辑谈智能体状态决策</a><time datetime="2026-12-20T16:00:00.000Z" title="发表于 2026-12-21 00:00:00">2026-12-21</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/classic-engineering-02/" title="从银行家算法谈厂区移动机器人的资源竞争">从银行家算法谈厂区移动机器人的资源竞争</a><time datetime="2026-12-16T16:00:00.000Z" title="发表于 2026-12-17 00:00:00">2026-12-17</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/cde-01/" title="跨域软件设计 01：声明式编程与目标状态">跨域软件设计 01：声明式编程与目标状态</a><time datetime="2026-12-16T16:00:00.000Z" title="发表于 2026-12-17 00:00:00">2026-12-17</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/design-problem-01/" title="经典程序设计与架构 01：重试风暴与故障恢复">经典程序设计与架构 01：重试风暴与故障恢复</a><time datetime="2026-12-16T16:00:00.000Z" title="发表于 2026-12-17 00:00:00">2026-12-17</time></div></div></div></div></div></div></div></main><footer id="footer"><div id="footer-wrap"><div class="footer-code-wrap"><div class="footer-elegant-code elegant-code" data-elegant-code="data-elegant-code"></div></div></div></footer></div><div id="rightside"><div id="rightside-config-hide"><button id="readmode" type="button" title="阅读模式"><i class="fas fa-book-open"></i></button><button id="darkmode" type="button" title="日间和夜间模式切换"><i class="fas fa-adjust"></i></button><button id="hide-aside-btn" type="button" title="单栏和双栏切换"><i class="fas fa-arrows-alt-h"></i></button></div><div id="rightside-config-show"><button id="rightside-config" type="button" title="设置"><i class="fas fa-cog fa-spin"></i></button><button class="close" id="mobile-toc-button" type="button" title="目录"><i class="fas fa-list-ul"></i></button><a id="to_footer" href="#footer-wrap" title="直达页脚" aria-label="直达页脚"><i class="fas fa-arrow-down"></i></a><button id="go-up" type="button" title="回到顶部"><span class="scroll-percent"></span><i class="fas fa-arrow-up"></i></button></div></div><div><script src="https://cdn.jsdelivr.net/npm/hexo-theme-butterfly@5.3.4/source/js/utils.min.js"></script><script src="https://cdn.jsdelivr.net/npm/hexo-theme-butterfly@5.3.4/source/js/main.min.js"></script><script src="https://cdn.jsdelivr.net/npm/medium-zoom@1.1.0/dist/medium-zoom.min.js"></script><script src="https://cdn.jsdelivr.net/npm/instant.page@5.2.0/instantpage.min.js" type="module"></script><div class="js-pjax"><script>(async () => {
+  const showKatex = () => {
+    document.querySelectorAll('#article-container .katex').forEach(el => el.classList.add('katex-show'))
+  }
+
+  if (!window.katex_js_css) {
+    window.katex_js_css = true
+    await btf.getCSS('https://cdn.jsdelivr.net/npm/katex@0.16.21/dist/katex.min.css')
+    if (false) {
+      await btf.getScript('https://cdn.jsdelivr.net/npm/katex@0.16.21/dist/contrib/copy-tex.min.js')
+    }
+  }
+
+  showKatex()
+})()</script><script>(() => {
+  const runMermaid = ele => {
+    window.loadMermaid = true
+    const theme = document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'default'
+
+    ele.forEach((item, index) => {
+      const mermaidSrc = item.firstElementChild
+      const mermaidThemeConfig = `%%{init:{ 'theme':'${theme}'}}%%\n`
+      const mermaidID = `mermaid-${index}`
+      const mermaidDefinition = mermaidThemeConfig + mermaidSrc.textContent
+
+      const renderFn = mermaid.render(mermaidID, mermaidDefinition)
+      const renderMermaid = svg => {
+        mermaidSrc.insertAdjacentHTML('afterend', svg)
+      }
+
+      // mermaid v9 and v10 compatibility
+      typeof renderFn === 'string' ? renderMermaid(renderFn) : renderFn.then(({ svg }) => renderMermaid(svg))
+    })
+  }
+
+  const codeToMermaid = () => {
+    const codeMermaidEle = document.querySelectorAll('pre > code.mermaid')
+    if (codeMermaidEle.length === 0) return
+
+    codeMermaidEle.forEach(ele => {
+      const preEle = document.createElement('pre')
+      preEle.className = 'mermaid-src'
+      preEle.hidden = true
+      preEle.textContent = ele.textContent
+      const newEle = document.createElement('div')
+      newEle.className = 'mermaid-wrap'
+      newEle.appendChild(preEle)
+      ele.parentNode.replaceWith(newEle)
+    })
+  }
+
+  const loadMermaid = () => {
+    if (true) codeToMermaid()
+    const $mermaid = document.querySelectorAll('#article-container .mermaid-wrap')
+    if ($mermaid.length === 0) return
+
+    const runMermaidFn = () => runMermaid($mermaid)
+    btf.addGlobalFn('themeChange', runMermaidFn, 'mermaid')
+    window.loadMermaid ? runMermaidFn() : btf.getScript('https://cdn.jsdelivr.net/npm/mermaid@11.4.1/dist/mermaid.min.js').then(runMermaidFn)
+  }
+
+  btf.addGlobalFn('encrypt', loadMermaid, 'mermaid')
+  window.pjax ? loadMermaid() : document.addEventListener('DOMContentLoaded', loadMermaid)
+})()</script><script>(() => {
+  const applyThemeDefaultsConfig = theme => {
+    if (theme === 'dark-mode') {
+      Chart.defaults.color = "rgba(255, 255, 255, 0.8)"
+      Chart.defaults.borderColor = "rgba(255, 255, 255, 0.2)"
+      Chart.defaults.scale.ticks.backdropColor = "transparent"
+    } else {
+      Chart.defaults.color = "rgba(0, 0, 0, 0.8)"
+      Chart.defaults.borderColor = "rgba(0, 0, 0, 0.1)"
+      Chart.defaults.scale.ticks.backdropColor = "transparent"
+    }
+  }
+
+  // Recursively traverse the config object and automatically apply theme-specific color schemes
+  const applyThemeConfig = (obj, theme) => {
+    if (typeof obj !== 'object' || obj === null) return
+
+    Object.keys(obj).forEach(key => {
+      const value = obj[key]
+      // If the property is an object and has theme-specific options, apply them
+      if (typeof value === 'object' && value !== null) {
+        if (value[theme]) {
+          obj[key] = value[theme] // Apply the value for the current theme
+        } else {
+          // Recursively process child objects
+          applyThemeConfig(value, theme)
+        }
+      }
+    })
+  }
+
+  const runChartJS = ele => {
+    window.loadChartJS = true
+
+    Array.from(ele).forEach((item, index) => {
+      const chartSrc = item.firstElementChild
+      const chartID = item.getAttribute('data-chartjs-id') || ('chartjs-' + index) // Use custom ID or default ID
+      const width = item.getAttribute('data-width')
+      const existingCanvas = document.getElementById(chartID)
+
+      // If a canvas already exists, remove it to avoid rendering duplicates
+      if (existingCanvas) {
+          existingCanvas.parentNode.remove()
+      }
+
+      const chartDefinition = chartSrc.textContent
+      const canvas = document.createElement('canvas')
+      canvas.id = chartID
+
+      const div = document.createElement('div')
+      div.className = 'chartjs-wrap'
+
+      if (width) {
+        div.style.width = width
+      }
+
+      div.appendChild(canvas)
+      chartSrc.insertAdjacentElement('afterend', div)
+
+      const ctx = document.getElementById(chartID).getContext('2d')
+
+      const config = JSON.parse(chartDefinition)
+
+      const theme = document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark-mode' : 'light-mode'
+
+      // Set default styles (initial setup)
+      applyThemeDefaultsConfig(theme)
+
+      // Automatically traverse the config and apply dual-mode color schemes
+      applyThemeConfig(config, theme)
+
+      new Chart(ctx, config)
+    })
+  }
+
+  const loadChartJS = () => {
+    const chartJSEle = document.querySelectorAll('#article-container .chartjs-container')
+    if (chartJSEle.length === 0) return
+
+    window.loadChartJS ? runChartJS(chartJSEle) : btf.getScript('https://cdn.jsdelivr.net/npm/chart.js@4.4.8/dist/chart.umd.min.js').then(() => runChartJS(chartJSEle))
+  }
+
+  // Listen for theme change events
+  btf.addGlobalFn('themeChange', loadChartJS, 'chartjs')
+  btf.addGlobalFn('encrypt', loadChartJS, 'chartjs')
+
+  window.pjax ? loadChartJS() : document.addEventListener('DOMContentLoaded', loadChartJS)
+})()</script></div><script data-pjax src="/self/link-loader.js"></script><script data-pjax src="/self/bubble-animation.js"></script><script data-pjax src="/self/contact-popup.js"></script><script data-pjax src="/self/elegant-code.js"></script><script data-pjax src="/self/footer-jump.js"></script><script data-pjax src="/self/home-rail-love.js"></script><script data-pjax src="/self/post-rail.js"></script><script src="https://cdn.jsdelivr.net/npm/butterfly-extsrc@1.1.4/dist/activate-power-mode.min.js"></script><script>POWERMODE.colorful = false;
+POWERMODE.shake = false;
+POWERMODE.mobile = false;
+document.body.addEventListener('input', POWERMODE);
+</script><script src="https://cdn.jsdelivr.net/npm/pjax@0.2.8/pjax.min.js"></script><script>(() => {
+  const pjaxSelectors = ["head > title","#config-diff","#body-wrap","#rightside-config-hide","#rightside-config-show",".js-pjax"]
+
+  window.pjax = new Pjax({
+    elements: 'a:not([target="_blank"]):not([href="/portfolio/"])',
+    selectors: pjaxSelectors,
+    cacheBust: false,
+    analytics: true,
+    scrollRestoration: false
+  })
+
+  const triggerPjaxFn = (val) => {
+    if (!val) return
+    Object.values(val).forEach(fn => fn())
+  }
+
+  document.addEventListener('pjax:send', () => {
+    // removeEventListener
+    btf.removeGlobalFnEvent('pjaxSendOnce')
+    btf.removeGlobalFnEvent('themeChange')
+
+    // reset readmode
+    const $bodyClassList = document.body.classList
+    if ($bodyClassList.contains('read-mode')) $bodyClassList.remove('read-mode')
+
+    triggerPjaxFn(window.globalFn.pjaxSend)
+  })
+
+  document.addEventListener('pjax:complete', () => {
+    btf.removeGlobalFnEvent('pjaxCompleteOnce')
+    document.querySelectorAll('script[data-pjax]').forEach(item => {
+      const newScript = document.createElement('script')
+      const content = item.text || item.textContent || item.innerHTML || ""
+      Array.from(item.attributes).forEach(attr => newScript.setAttribute(attr.name, attr.value))
+      newScript.appendChild(document.createTextNode(content))
+      item.parentNode.replaceChild(newScript, item)
+    })
+
+    triggerPjaxFn(window.globalFn.pjaxComplete)
+  })
+
+  document.addEventListener('pjax:error', e => {
+    if (e.request.status === 404) {
+      const usePjax = true
+      true 
+        ? (usePjax ? pjax.loadUrl('/404') : window.location.href = '/404')
+        : window.location.href = e.request.responseURL
+    }
+  })
+})()</script><div id="local-search"><div class="search-dialog"><nav class="search-nav"><span class="search-dialog-title">搜索</span><span id="loading-status"></span><button class="search-close-button"><i class="fas fa-times"></i></button></nav><div class="text-center" id="loading-database"><i class="fas fa-spinner fa-pulse"></i><span>  数据加载中</span></div><div class="search-wrap"><div id="local-search-input"><div class="local-search-box"><input class="local-search-box--input" placeholder="搜索文章" type="text"/></div></div><hr/><div id="local-search-results"></div><div id="local-search-stats-wrap"></div></div></div><div id="search-mask"></div><script src="/js/search/local-search.js"></script></div></div></body></html>
