@@ -1,0 +1,950 @@
+<!DOCTYPE html><html lang="zh-CN" data-theme="light"><head><meta charset="UTF-8"><meta http-equiv="X-UA-Compatible" content="IE=edge"><meta name="viewport" content="width=device-width, initial-scale=1.0,viewport-fit=cover"><title>计算机原则五讲（十六）：算到哪一步就该停 | HespethornのBlog</title><meta name="author" content="Hespethorn"><meta name="copyright" content="Hespethorn"><meta name="format-detection" content="telephone=no"><meta name="theme-color" content="#F4F7F4"><meta name="description" content="熔断、降级、限流，拜占庭将军，短路求值，贪心，动态规划。前两组处理的是系统在压力与恶意下的行为，中间一个属于语言运行时，后两个是算法课里的老面孔。把它们摆在一起，是因为它们回答的是同一个问题：算到哪一步，就该停下来。  熔断、降级、限流管要不要发：过载时在门口拒掉一批、对病重的下游停掉调用，用主动放弃一部分换整体仍然可用； 拜占庭将军管票够不够：有节点会说谎时，停手之前要凑够 3f+1 张票，用更">
+<meta property="og:type" content="article">
+<meta property="og:title" content="计算机原则五讲（十六）：算到哪一步就该停">
+<meta property="og:url" content="https://hespethorn.github.io/posts/princ-chapter-16/">
+<meta property="og:site_name" content="HespethornのBlog">
+<meta property="og:description" content="熔断、降级、限流，拜占庭将军，短路求值，贪心，动态规划。前两组处理的是系统在压力与恶意下的行为，中间一个属于语言运行时，后两个是算法课里的老面孔。把它们摆在一起，是因为它们回答的是同一个问题：算到哪一步，就该停下来。  熔断、降级、限流管要不要发：过载时在门口拒掉一批、对病重的下游停掉调用，用主动放弃一部分换整体仍然可用； 拜占庭将军管票够不够：有节点会说谎时，停手之前要凑够 3f+1 张票，用更">
+<meta property="og:locale" content="zh_CN">
+<meta property="og:image" content="https://hespethorn.github.io/img/butterfly-icon.png">
+<meta property="article:published_time" content="2026-12-17T16:00:00.000Z">
+<meta property="article:modified_time" content="2026-12-18T05:14:33.680Z">
+<meta property="article:author" content="Hespethorn">
+<meta property="article:tag" content="性能优化">
+<meta property="article:tag" content="算法">
+<meta property="article:tag" content="分布式系统">
+<meta property="article:tag" content="限流">
+<meta property="article:tag" content="高并发">
+<meta name="twitter:card" content="summary">
+<meta name="twitter:image" content="https://hespethorn.github.io/img/butterfly-icon.png"><script type="application/ld+json">{
+  "@context": "https://schema.org",
+  "@type": "BlogPosting",
+  "headline": "计算机原则五讲（十六）：算到哪一步就该停",
+  "url": "https://hespethorn.github.io/posts/princ-chapter-16/",
+  "image": "https://hespethorn.github.io/img/butterfly-icon.png",
+  "datePublished": "2026-12-17T16:00:00.000Z",
+  "dateModified": "2026-12-18T05:14:33.680Z",
+  "author": [
+    {
+      "@type": "Person",
+      "name": "Hespethorn",
+      "url": "https://Hespethorn.github.io/"
+    }
+  ]
+}</script><link rel="shortcut icon" href="/img/favicon.png"><link rel="canonical" href="https://hespethorn.github.io/posts/princ-chapter-16/"><link rel="preconnect" href="//cdn.jsdelivr.net"/><link rel="preconnect" href="//www.google-analytics.com" crossorigin=""/><meta/><meta/><meta/><!-- 引入 ECharts 库--><script src="https://cdn.jsdelivr.net/npm/echarts@5.4.3/dist/echarts.min.js"></script><link rel="stylesheet" href="/css/index.css?v=5.3.4"><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fortawesome/fontawesome-free@6.7.2/css/all.min.css"><script>
+    (() => {
+      
+    const saveToLocal = {
+      set: (key, value, ttl) => {
+        if (!ttl) return
+        const expiry = Date.now() + ttl * 86400000
+        localStorage.setItem(key, JSON.stringify({ value, expiry }))
+      },
+      get: key => {
+        const itemStr = localStorage.getItem(key)
+        if (!itemStr) return undefined
+        const { value, expiry } = JSON.parse(itemStr)
+        if (Date.now() > expiry) {
+          localStorage.removeItem(key)
+          return undefined
+        }
+        return value
+      }
+    }
+
+    window.btf = {
+      saveToLocal,
+      getScript: (url, attr = {}) => new Promise((resolve, reject) => {
+        const script = document.createElement('script')
+        script.src = url
+        script.async = true
+        Object.entries(attr).forEach(([key, val]) => script.setAttribute(key, val))
+        script.onload = script.onreadystatechange = () => {
+          if (!script.readyState || /loaded|complete/.test(script.readyState)) resolve()
+        }
+        script.onerror = reject
+        document.head.appendChild(script)
+      }),
+      getCSS: (url, id) => new Promise((resolve, reject) => {
+        const link = document.createElement('link')
+        link.rel = 'stylesheet'
+        link.href = url
+        if (id) link.id = id
+        link.onload = link.onreadystatechange = () => {
+          if (!link.readyState || /loaded|complete/.test(link.readyState)) resolve()
+        }
+        link.onerror = reject
+        document.head.appendChild(link)
+      }),
+      addGlobalFn: (key, fn, name = false, parent = window) => {
+        if (!true && key.startsWith('pjax')) return
+        const globalFn = parent.globalFn || {}
+        globalFn[key] = globalFn[key] || {}
+        globalFn[key][name || Object.keys(globalFn[key]).length] = fn
+        parent.globalFn = globalFn
+      }
+    }
+  
+      
+      const activateDarkMode = () => {
+        document.documentElement.setAttribute('data-theme', 'dark')
+        if (document.querySelector('meta[name="theme-color"]') !== null) {
+          document.querySelector('meta[name="theme-color"]').setAttribute('content', '#1E3A33')
+        }
+      }
+      const activateLightMode = () => {
+        document.documentElement.setAttribute('data-theme', 'light')
+        if (document.querySelector('meta[name="theme-color"]') !== null) {
+          document.querySelector('meta[name="theme-color"]').setAttribute('content', '#F4F7F4')
+        }
+      }
+
+      btf.activateDarkMode = activateDarkMode
+      btf.activateLightMode = activateLightMode
+
+      const theme = saveToLocal.get('theme')
+    
+          const mediaQueryDark = window.matchMedia('(prefers-color-scheme: dark)')
+          const mediaQueryLight = window.matchMedia('(prefers-color-scheme: light)')
+
+          if (theme === undefined) {
+            if (mediaQueryLight.matches) activateLightMode()
+            else if (mediaQueryDark.matches) activateDarkMode()
+            else {
+              const hour = new Date().getHours()
+              const isNight = hour <= 8 || hour >= 22
+              isNight ? activateDarkMode() : activateLightMode()
+            }
+            mediaQueryDark.addEventListener('change', () => {
+              if (saveToLocal.get('theme') === undefined) {
+                e.matches ? activateDarkMode() : activateLightMode()
+              }
+            })
+          } else {
+            theme === 'light' ? activateLightMode() : activateDarkMode()
+          }
+        
+      
+      const asideStatus = saveToLocal.get('aside-status')
+      if (asideStatus !== undefined) {
+        document.documentElement.classList.toggle('hide-aside', asideStatus === 'hide')
+      }
+    
+      
+    const detectApple = () => {
+      if (/iPad|iPhone|iPod|Macintosh/.test(navigator.userAgent)) {
+        document.documentElement.classList.add('apple')
+      }
+    }
+    detectApple()
+  
+    })()
+  </script><script async="async" src="https://www.googletagmanager.com/gtag/js?id=G-3GPB0TM8JH"></script><script>window.dataLayer = window.dataLayer || []
+function gtag(){dataLayer.push(arguments)}
+gtag('js', new Date())
+gtag('config', 'G-3GPB0TM8JH')
+btf.addGlobalFn('pjaxComplete', () => {
+  gtag('config', 'G-3GPB0TM8JH', {'page_path': window.location.pathname})
+}, 'google_analytics')
+</script><script>const GLOBAL_CONFIG = {
+  root: '/',
+  algolia: undefined,
+  localSearch: {"path":"/search.xml","preload":false,"top_n_per_article":1,"unescape":false,"languages":{"hits_empty":"未找到符合您查询的内容：${query}","hits_stats":"共找到 ${hits} 篇文章"}},
+  translate: undefined,
+  highlight: {"plugin":"highlight.js","highlightCopy":true,"highlightLang":true,"highlightHeightLimit":null,"highlightFullpage":true,"highlightMacStyle":true},
+  copy: {
+    success: '复制成功',
+    error: '复制失败',
+    noSupport: '浏览器不支持'
+  },
+  relativeDate: {
+    homepage: false,
+    post: false
+  },
+  runtime: '天',
+  dateSuffix: {
+    just: '刚刚',
+    min: '分钟前',
+    hour: '小时前',
+    day: '天前',
+    month: '个月前'
+  },
+  copyright: undefined,
+  lightbox: 'medium_zoom',
+  Snackbar: undefined,
+  infinitegrid: {
+    js: 'https://cdn.jsdelivr.net/npm/@egjs/infinitegrid@4.12.0/dist/infinitegrid.min.js',
+    buttonText: '加载更多'
+  },
+  isPhotoFigcaption: false,
+  islazyloadPlugin: false,
+  isAnchor: false,
+  percent: {
+    toc: true,
+    rightside: true,
+  },
+  autoDarkmode: true
+}</script><script id="config-diff">var GLOBAL_CONFIG_SITE = {
+  title: '计算机原则五讲（十六）：算到哪一步就该停',
+  isHighlightShrink: false,
+  isToc: true,
+  pageType: 'post'
+}</script><link href="/self/btf.css" rel="stylesheet"><link href="/self/base.css" rel="stylesheet"><link href="/self/redesign.css" rel="stylesheet"><link href="/self/contact-popup.css" rel="stylesheet"><link href="/self/elegant-code.css" rel="stylesheet"><link href="/self/line-pages.css" rel="stylesheet"><script src="https://cdn.jsdelivr.net/npm/jquery@3.6.0/dist/jquery.min.js"></script><link rel="alternate" href="/atom.xml" title="HespethornのBlog" type="application/atom+xml">
+</head><body><div id="web_bg" style="background-color: #edf2ec;"></div><div id="sidebar"><div id="menu-mask"></div><div id="sidebar-menus"><div class="avatar-img text-center"><img src="https://hespethorn.github.io/img/butterfly-icon.png" onerror="this.onerror=null;this.src='/img/avatar-chibi.png'" alt="avatar"/ loading='lazy'></div><div class="site-data text-center"><a href="/archives/"><div class="headline">文章</div><div class="length-num">851</div></a><a href="/tags/"><div class="headline">标签</div><div class="length-num">1105</div></a><a href="/categories/"><div class="headline">分类</div><div class="length-num">48</div></a></div><div class="menus_items"><div class="menus_item"><a class="site-page" href="/"><i class="fa-fw fas fa-home"></i><span> 首页</span></a></div><div class="menus_item"><a class="site-page" href="/categories/"><i class="fa-fw fas fa-layer-group"></i><span> 目录</span></a></div><div class="menus_item"><a class="site-page" href="/archives/"><i class="fa-fw fas fa-file-lines"></i><span> 归档</span></a></div><div class="menus_item"><a class="site-page" href="/tags/"><i class="fa-fw fas fa-tags"></i><span> 标签</span></a></div><div class="menus_item"><a class="site-page" href="/about/"><i class="fa-fw fas fa-user"></i><span> 关于</span></a></div><div class="menus_item"><a class="site-page" href="/portfolio/"><i class="fa-fw fas fa-id-card"></i><span> 个人主页</span></a></div><div class="menus_item"><span class="site-page group"><i class="fa-fw fas fa-envelope"></i><span> 家书</span><i class="fas fa-chevron-down"></i></span><ul class="menus_item_child"><li><a class="site-page child" href="/posts/FamilyProse/"><i class="fa-fw fas fa-book"></i><span> 父亲的与子书</span></a></li><li><a class="site-page child" href="/posts/LoveDays/"><i class="fa-fw fas fa-heart"></i><span> 给女友的情书</span></a></li></ul></div></div></div></div><div class="post" id="body-wrap"><header class="post-bg" id="page-header" style="background-image: url(/img/hero-fuhua.jpg);"><nav id="nav"><span id="blog-info"><a class="nav-site-title" href="/"><img class="site-icon" src="/img/chibi-2.png" alt="Logo" loading='lazy'><span class="site-name">HespethornのBlog</span></a><a class="nav-page-title" href="/"><span class="site-name">计算机原则五讲（十六）：算到哪一步就该停</span></a></span><div id="menus"><div id="search-button"><span class="site-page social-icon search"><i class="fas fa-search fa-fw"></i><span> 搜索</span></span></div><div class="menus_items"><div class="menus_item"><a class="site-page" href="/"><i class="fa-fw fas fa-home"></i><span> 首页</span></a></div><div class="menus_item"><a class="site-page" href="/categories/"><i class="fa-fw fas fa-layer-group"></i><span> 目录</span></a></div><div class="menus_item"><a class="site-page" href="/archives/"><i class="fa-fw fas fa-file-lines"></i><span> 归档</span></a></div><div class="menus_item"><a class="site-page" href="/tags/"><i class="fa-fw fas fa-tags"></i><span> 标签</span></a></div><div class="menus_item"><a class="site-page" href="/about/"><i class="fa-fw fas fa-user"></i><span> 关于</span></a></div><div class="menus_item"><a class="site-page" href="/portfolio/"><i class="fa-fw fas fa-id-card"></i><span> 个人主页</span></a></div><div class="menus_item"><span class="site-page group"><i class="fa-fw fas fa-envelope"></i><span> 家书</span><i class="fas fa-chevron-down"></i></span><ul class="menus_item_child"><li><a class="site-page child" href="/posts/FamilyProse/"><i class="fa-fw fas fa-book"></i><span> 父亲的与子书</span></a></li><li><a class="site-page child" href="/posts/LoveDays/"><i class="fa-fw fas fa-heart"></i><span> 给女友的情书</span></a></li></ul></div></div><div id="toggle-menu"><span class="site-page"><i class="fas fa-bars fa-fw"></i></span></div></div></nav><div class="hero-corner-mask"></div><div id="post-info"><h1 class="post-title">计算机原则五讲（十六）：算到哪一步就该停</h1><div id="post-meta"><div class="meta-firstline"><span class="post-meta-date"><i class="fa-fw post-meta-icon far fa-calendar-alt"></i><span class="post-meta-label">发表于</span><time datetime="2026-12-17T16:00:00.000Z" title="发表于 2026-12-18 00:00:00">2026-12-18</time></span><span class="post-meta-categories"><span class="post-meta-separator">|</span><i class="fas fa-inbox fa-fw post-meta-icon"></i><a class="post-meta-categories" href="/categories/CS-Principles/">CS-Principles</a></span></div><div class="meta-secondline"><span class="post-meta-separator">|</span><span class="post-meta-wordcount"><i class="far fa-file-word fa-fw post-meta-icon"></i><span class="post-meta-label">总字数:</span><span class="word-count">9.9k</span><span class="post-meta-separator">|</span><i class="far fa-clock fa-fw post-meta-icon"></i><span class="post-meta-label">阅读时长:</span><span>32分钟</span></span></div></div></div></header><main class="layout" id="content-inner"><div id="post"><article class="container post-content" id="article-container"><p>熔断、降级、限流，拜占庭将军，短路求值，贪心，动态规划。前两组处理的是系统在压力与恶意下的行为，中间一个属于语言运行时，后两个是算法课里的老面孔。把它们摆在一起，是因为它们回答的是同一个问题：算到哪一步，就该停下来。</p>
+<ul>
+<li><strong>熔断、降级、限流</strong>管要不要发：过载时在门口拒掉一批、对病重的下游停掉调用，用主动放弃一部分换整体仍然可用；</li>
+<li><strong>拜占庭将军</strong>管票够不够：有节点会说谎时，停手之前要凑够 3f+1 张票，用更多节点与通信换裁决可信；</li>
+<li><strong>短路求值</strong>管要不要算：前一半已经定了结果，后一半根本不执行，用一条执行捷径换掉多余的求值与副作用；</li>
+<li><strong>贪心</strong>管要不要回头：每一步只认眼前最优，选定就不再看，用放弃全局保证换一次排序加一遍扫描；</li>
+<li><strong>动态规划</strong>管要不要重算：算过的子问题记下来，第二次遇到直接停手，用一张表换指数级递归折叠成多项式。</li>
+</ul>
+<p>五条原则停下来的位置各不相同：限流停在门口，熔断停在调用之前，拜占庭停在票数不够时，短路停在表达式中间，贪心停在当前这一步，动态规划停在已解的子问题。停下来的账单也各不相同：限流付的是被拒请求的体验，熔断付的是误判与冷却期的等待，拜占庭付的是 3f+1 个节点与平方级消息，短路付的是副作用的顺序依赖，贪心付的是偶尔不是最优，动态规划付的是表格的空间。</p>
+<div align="center">
+<svg width="100%" viewBox="0 0 680 262" xmlns="http://www.w3.org/2000/svg">
+  <rect x="0" y="0" width="680" height="262" fill="#f8f9fa"/>
+  <text x="340" y="26" text-anchor="middle" font-size="14" font-weight="bold" fill="#1a1a1a">五个原则都在回答：算到哪一步就该停</text>
+  <rect x="250" y="40" width="180" height="48" rx="8" fill="#e8f0fe" stroke="#3367d6" stroke-width="1.4"/>
+  <text x="340" y="60" text-anchor="middle" font-size="12" font-weight="bold" fill="#3367d6">算到哪一步</text>
+  <text x="340" y="78" text-anchor="middle" font-size="11" fill="#1a1a1a">就该停</text>
+  <line x1="340" y1="88" x2="76" y2="132" stroke="#9aa0a6" stroke-width="1"/>
+  <line x1="340" y1="88" x2="208" y2="132" stroke="#9aa0a6" stroke-width="1"/>
+  <line x1="340" y1="88" x2="340" y2="132" stroke="#9aa0a6" stroke-width="1"/>
+  <line x1="340" y1="88" x2="472" y2="132" stroke="#9aa0a6" stroke-width="1"/>
+  <line x1="340" y1="88" x2="604" y2="132" stroke="#9aa0a6" stroke-width="1"/>
+  <rect x="16" y="132" width="120" height="112" rx="6" fill="#ffffff" stroke="#5f6368" stroke-width="1.1"/>
+  <text x="76" y="152" text-anchor="middle" font-size="13" font-weight="bold" fill="#1a1a1a">熔断限流</text>
+  <text x="76" y="170" text-anchor="middle" font-size="11" fill="#5f6368">停在门口</text>
+  <text x="76" y="190" text-anchor="middle" font-size="11" fill="#1a1a1a">限流拒掉一批</text>
+  <text x="76" y="205" text-anchor="middle" font-size="11" fill="#1a1a1a">熔断停掉调用</text>
+  <text x="76" y="228" text-anchor="middle" font-size="11" fill="#137333">换整体不雪崩</text>
+  <rect x="148" y="132" width="120" height="112" rx="6" fill="#ffffff" stroke="#5f6368" stroke-width="1.1"/>
+  <text x="208" y="152" text-anchor="middle" font-size="13" font-weight="bold" fill="#1a1a1a">拜占庭</text>
+  <text x="208" y="170" text-anchor="middle" font-size="11" fill="#5f6368">停在票数</text>
+  <text x="208" y="190" text-anchor="middle" font-size="11" fill="#1a1a1a">有节点会撒谎</text>
+  <text x="208" y="205" text-anchor="middle" font-size="11" fill="#1a1a1a">凑够 3f+1</text>
+  <text x="208" y="228" text-anchor="middle" font-size="11" fill="#137333">换裁决可信</text>
+  <rect x="280" y="132" width="120" height="112" rx="6" fill="#ffffff" stroke="#5f6368" stroke-width="1.1"/>
+  <text x="340" y="152" text-anchor="middle" font-size="13" font-weight="bold" fill="#1a1a1a">短路求值</text>
+  <text x="340" y="170" text-anchor="middle" font-size="11" fill="#5f6368">停在顺序</text>
+  <text x="340" y="190" text-anchor="middle" font-size="11" fill="#1a1a1a">前一半已定</text>
+  <text x="340" y="205" text-anchor="middle" font-size="11" fill="#1a1a1a">后一半不执行</text>
+  <text x="340" y="228" text-anchor="middle" font-size="11" fill="#137333">换后半不算</text>
+  <rect x="412" y="132" width="120" height="112" rx="6" fill="#ffffff" stroke="#5f6368" stroke-width="1.1"/>
+  <text x="472" y="152" text-anchor="middle" font-size="13" font-weight="bold" fill="#1a1a1a">贪心</text>
+  <text x="472" y="170" text-anchor="middle" font-size="11" fill="#5f6368">停在眼前</text>
+  <text x="472" y="190" text-anchor="middle" font-size="11" fill="#1a1a1a">每步只认最优</text>
+  <text x="472" y="205" text-anchor="middle" font-size="11" fill="#1a1a1a">选了不回头</text>
+  <text x="472" y="228" text-anchor="middle" font-size="11" fill="#137333">换一次扫描</text>
+  <rect x="544" y="132" width="120" height="112" rx="6" fill="#ffffff" stroke="#5f6368" stroke-width="1.1"/>
+  <text x="604" y="152" text-anchor="middle" font-size="13" font-weight="bold" fill="#1a1a1a">动态规划</text>
+  <text x="604" y="170" text-anchor="middle" font-size="11" fill="#5f6368">停在账本</text>
+  <text x="604" y="190" text-anchor="middle" font-size="11" fill="#1a1a1a">算过的子问题</text>
+  <text x="604" y="205" text-anchor="middle" font-size="11" fill="#1a1a1a">记下来不重算</text>
+  <text x="604" y="228" text-anchor="middle" font-size="11" fill="#137333">换多项式</text>
+</svg>
+</div>
+
+<p>五组数字都是本机实跑，Python 3.13.14。第一组是 30 秒的确定性过载模拟；第二组把 3 到 5 个节点的口头消息协议与签名消息全部枚举；第三组统计表达式、守卫与生成器里被跳过的那一半；第四组在找零、背包与区间选择上把贪心与最优解逐个对照；第五组统计斐波那契、编辑距离与归并排序的调用次数。脚本与固化输出在 <code>.workbuddy/_tmp_princ16/</code>。</p>
+<h2 id="一、过载的闸门"><a href="#一、过载的闸门" class="headerlink" title="一、过载的闸门"></a>一、过载的闸门</h2><p>1980 年代，令牌桶与漏桶在通信网络的流量整形里成型：请求先换成令牌，没有令牌就排队或丢弃，出口速率被桶的容量与补充速度钉死。2007 年，Michael Nygard 在《Release It!》里把生产系统反复出现的失效方式整理成一组稳定性模式——超时、熔断、舱壁、快速失败。熔断器的名字来自电路：电流过大时保险丝断开，过一会儿再接上试探。降级出现得更早：功能分核心与非核心，非核心依赖失效时返回缓存、默认值或空结果。</p>
+<p>一个下游容量 100 次&#x2F;秒的服务，上游打来 120 次&#x2F;秒，多出来的 20 次不会消失，它们会进队列。队列一长，每个请求的等待时间跟着涨，超过客户端 2 秒的等待上限后连接被放弃；客户端看到了超时，下游却还在为已经离开的请求消耗处理能力，新请求继续排进来。故障解除之后积压要慢慢消化，而上游速率本来就高于下游容量时，队列永远排不空——这一章的模拟里，第 20 秒故障解除后不设防的做法仍在超时，一直超到第 29.95 秒。</p>
+<p>三种做法对应三个停止位置。限流在门口停：令牌桶只放 60 次&#x2F;秒进去，其余请求立刻收到拒绝，不让它们变成两秒后的超时。熔断在调用前停：用 1 秒滚动窗口统计完成结果，窗口里完成次数不少于 10 且失败过半，就把闸门打开，5 秒内不再调用下游；到期进入半开，每 0.25 秒放一个探测，连续 2 次成功就闭合，失败则重新打开。降级在放弃时改答案：闸门开着时返回缓存或默认值，而不是让调用方等满两秒再拿到错误。</p>
+<p><strong>本质一句话：过载时最先被耗尽的不是处理能力，是等待预算；在门口限流、在调用前熔断、在放弃时降级，都是用明确放弃一部分，换剩下的请求还能在超时前拿到一个确定结果。</strong></p>
+<div align="center">
+<svg width="100%" viewBox="0 0 680 336" xmlns="http://www.w3.org/2000/svg">
+  <rect x="0" y="0" width="680" height="336" fill="#f8f9fa"/>
+  <text x="340" y="26" text-anchor="middle" font-size="13" font-weight="bold" fill="#1a1a1a">过载时的三道停止线：门口限流、调用前熔断、放弃时降级</text>
+  <rect x="60" y="44" width="125" height="52" rx="6" fill="#ffffff" stroke="#5f6368" stroke-width="1.2"/>
+  <text x="122" y="65" text-anchor="middle" font-size="12" font-weight="bold" fill="#1a1a1a">上游 120 次/秒</text>
+  <text x="122" y="83" text-anchor="middle" font-size="10" fill="#5f6368">30 秒共 3600 次</text>
+  <line x1="187" y1="70" x2="201" y2="70" stroke="#5f6368" stroke-width="1.2"/>
+  <polygon points="199,66 205,70 199,74" fill="#5f6368"/>
+  <rect x="205" y="44" width="125" height="52" rx="6" fill="#e8f0fe" stroke="#3367d6" stroke-width="1.2"/>
+  <text x="267" y="65" text-anchor="middle" font-size="12" font-weight="bold" fill="#3367d6">限流 60 次/秒</text>
+  <text x="267" y="83" text-anchor="middle" font-size="10" fill="#1a1a1a">超了立即拒绝</text>
+  <line x1="332" y1="70" x2="346" y2="70" stroke="#5f6368" stroke-width="1.2"/>
+  <polygon points="344,66 350,70 344,74" fill="#5f6368"/>
+  <rect x="350" y="44" width="125" height="52" rx="6" fill="#fef7e0" stroke="#b06000" stroke-width="1.2"/>
+  <text x="412" y="65" text-anchor="middle" font-size="12" font-weight="bold" fill="#b06000">熔断器</text>
+  <text x="412" y="83" text-anchor="middle" font-size="10" fill="#1a1a1a">失败过半就打开</text>
+  <line x1="477" y1="70" x2="491" y2="70" stroke="#5f6368" stroke-width="1.2"/>
+  <polygon points="489,66 495,70 489,74" fill="#5f6368"/>
+  <rect x="495" y="44" width="125" height="52" rx="6" fill="#ffffff" stroke="#5f6368" stroke-width="1.2"/>
+  <text x="557" y="65" text-anchor="middle" font-size="12" font-weight="bold" fill="#1a1a1a">下游</text>
+  <text x="557" y="83" text-anchor="middle" font-size="10" fill="#5f6368">正常 100 / 故障 20</text>
+  <rect x="50" y="108" width="180" height="28" rx="5" fill="#fce8e6" stroke="#c5221f" stroke-width="1"/>
+  <text x="140" y="126" text-anchor="middle" font-size="10.5" fill="#c5221f">立即拒绝 1771 次</text>
+  <rect x="250" y="108" width="180" height="28" rx="5" fill="#fef7e0" stroke="#b06000" stroke-width="1"/>
+  <text x="340" y="126" text-anchor="middle" font-size="10.5" fill="#b06000">降级返回 632 次</text>
+  <rect x="450" y="108" width="180" height="28" rx="5" fill="#ffffff" stroke="#5f6368" stroke-width="1"/>
+  <text x="540" y="126" text-anchor="middle" font-size="10.5" fill="#1a1a1a">放行后正常 1002 · 超时 192</text>
+  <text x="340" y="156" text-anchor="middle" font-size="10" fill="#5f6368">同样 3600 次请求：不设防超时 1484 次、故障解除后还超时 199 次；三道停止线把超时压到 192 次</text>
+  <text x="340" y="186" text-anchor="middle" font-size="12.5" font-weight="bold" fill="#1a1a1a">熔断器的三个状态</text>
+  <rect x="45" y="198" width="150" height="56" rx="6" fill="#e6f4ea" stroke="#137333" stroke-width="1.2"/>
+  <text x="120" y="220" text-anchor="middle" font-size="12" font-weight="bold" fill="#137333">闭合</text>
+  <text x="120" y="238" text-anchor="middle" font-size="10" fill="#1a1a1a">正常放行，记 1 秒窗口</text>
+  <rect x="265" y="198" width="150" height="56" rx="6" fill="#fce8e6" stroke="#c5221f" stroke-width="1.2"/>
+  <text x="340" y="220" text-anchor="middle" font-size="12" font-weight="bold" fill="#c5221f">打开 5 秒</text>
+  <text x="340" y="238" text-anchor="middle" font-size="10" fill="#1a1a1a">不调下游，直接降级</text>
+  <rect x="485" y="198" width="150" height="56" rx="6" fill="#fef7e0" stroke="#b06000" stroke-width="1.2"/>
+  <text x="560" y="220" text-anchor="middle" font-size="12" font-weight="bold" fill="#b06000">半开</text>
+  <text x="560" y="238" text-anchor="middle" font-size="10" fill="#1a1a1a">放探测，2 次成功即闭合</text>
+  <line x1="199" y1="226" x2="259" y2="226" stroke="#5f6368" stroke-width="1.2"/>
+  <polygon points="257,222 265,226 257,230" fill="#5f6368"/>
+  <text x="232" y="217" text-anchor="middle" font-size="10" fill="#5f6368">失败过半</text>
+  <line x1="419" y1="226" x2="479" y2="226" stroke="#5f6368" stroke-width="1.2"/>
+  <polygon points="477,222 485,226 477,230" fill="#5f6368"/>
+  <text x="452" y="217" text-anchor="middle" font-size="10" fill="#5f6368">5 秒到期</text>
+  <line x1="560" y1="254" x2="560" y2="292" stroke="#5f6368" stroke-width="1.2"/>
+  <line x1="560" y1="292" x2="120" y2="292" stroke="#5f6368" stroke-width="1.2"/>
+  <line x1="120" y1="292" x2="120" y2="262" stroke="#5f6368" stroke-width="1.2"/>
+  <polygon points="116,266 120,258 124,266" fill="#5f6368"/>
+  <text x="340" y="284" text-anchor="middle" font-size="10" fill="#1a1a1a">2 次探测成功 → 闭合；探测失败 → 重新打开 5 秒</text>
+  <text x="340" y="322" text-anchor="middle" font-size="10" fill="#5f6368">时间线：9.45 秒打开 → 14.45 秒半开 → 14.75 秒闭合 → 18.25 秒再打开 → 23.55 秒闭合</text>
+</svg>
+</div>
+
+<p>模拟的设定与结果如下。上游 120 次&#x2F;秒恒定到达，第 6 秒到第 20 秒下游容量从 100 降到 20，之后恢复：</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br></pre></td><td class="code"><pre><span class="line">== 一、30 秒过载实验的设定 ==</span><br><span class="line">  上游 120 次/秒，下游正常 100 次/秒，等待上限 2.0 秒</span><br><span class="line">  第 6~20 秒下游容量降到 20 次/秒，第 20 秒后恢复</span><br><span class="line">  共 3600 次请求，步长 0.05 秒</span><br><span class="line"></span><br><span class="line">== 二、三种做法的结果 ==</span><br><span class="line">                做法 正常返回 降级返回 立即拒绝   超时 期末在队 队列峰值</span><br><span class="line">  A 不设防               1875        0        0   1484      241      245</span><br><span class="line">  B 仅限流               1383        0     1771    443        3      122</span><br><span class="line">  C 限流+熔断+降级       1002      632     1771    192        3      122</span><br></pre></td></tr></table></figure>
+
+<p>不设防的 A 没能在 30 秒内恢复：故障解除后队列里还压着两百多个请求，上游每秒仍比下游多 20 次，超时一直持续到窗口末尾。只加限流的 B 把 1771 次请求当场拒掉，超时从 1484 降到 443，故障一解除就不再超时——它挡住了门口的洪峰，但故障期间下游容量只剩 20 次&#x2F;秒时，被放行的 60 次&#x2F;秒仍然有三分之二在排队后超时。加上熔断与降级的 C 再做一步：闸门在故障期间打开两次，每次关 5 秒，其间请求不进入下游队列而是立刻返回降级值，超时进一步降到 192 次，另有 632 次拿到了确定的降级返回。</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br></pre></td><td class="code"><pre><span class="line">== 三、做法 C 的熔断时间线 ==</span><br><span class="line">  第  9.45 秒  打开    40 次完成里 20 次失败</span><br><span class="line">  第 14.45 秒  半开    放行探测，间隔 0.25 秒</span><br><span class="line">  第 14.75 秒  闭合    第 2 次探测成功</span><br><span class="line">  第 18.25 秒  打开    40 次完成里 20 次失败</span><br><span class="line">  第 23.25 秒  半开    放行探测，间隔 0.25 秒</span><br><span class="line">  第 23.55 秒  闭合    第 2 次探测成功</span><br></pre></td></tr></table></figure>
+
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br></pre></td><td class="code"><pre><span class="line">== 四、恢复与放弃 ==</span><br><span class="line">  A 不设防           超时 1484 次（第 20 秒后 199 次），第 20 秒后降级 0 次，末次超时第 29.95 秒，熔断打开 0 次，放行探测 0 次</span><br><span class="line">  B 仅限流           超时 443 次（第 20 秒后 0 次），第 20 秒后降级 0 次，末次超时第 20.00 秒，熔断打开 0 次，放行探测 0 次</span><br><span class="line">  C 限流+熔断+降级   超时 192 次（第 20 秒后 0 次），第 20 秒后降级 208 次，末次超时第 20.00 秒，熔断打开 2 次，放行探测 4 次</span><br></pre></td></tr></table></figure>
+
+<p>C 也留下了它的账单：第 18.25 秒打开的闸门按固定 5 秒冷却，第 20 秒故障已经解除，它却要等到第 23.25 秒才放探测，第 20 秒之后仍有 208 次请求拿到降级返回。冷却期是熔断器为了避免「刚恢复又被压垮」付出的固定代价，机制越简单，这段时间越不聪明。</p>
+<p><strong>边界与反例</strong></p>
+<ul>
+<li><strong>阈值定太紧，熔断器会误判。</strong> 只按「失败过半」判断，低流量时十次调用里五次抖动就会断闸；常见补丁是最小请求数再加滑窗分段，或者对错误分类——参数错误不该触发熔断，超时与连接拒绝才该。</li>
+<li><strong>只加超时等于没有停止线。</strong> A 的结果说明：超时只能让客户端早点放弃，队列里的积压、下游被浪费的处理能力、故障解除后的恢复时间，一样都没省。</li>
+<li><strong>降级要标在返回里。</strong> 推荐流降级成缓存、价格服务降级成默认值，调用方必须能区分「实时结果」与「降级结果」，否则上游会把旧数据当新数据写库。支付、扣库存这类核心写入不能降级成「默认成功」。</li>
+<li><strong>限流挡不住重试风暴。</strong> 被拒的请求如果客户端立刻重试，到达速率反而更高；限流要和退避、重试预算、熔断配合使用，三者是对同一份过载预算的不同切法。</li>
+<li><strong>分布式限流要付一致性成本。</strong> 单机令牌桶精确但只保护单机；全局限流需要共享计数器或按节点均分配额，前者多一次远程调用，后者在流量倾斜时偏保守。</li>
+<li><strong>反例：把熔断阈值设成 1 次失败就打开、冷却 60 秒。</strong> 一次偶发超时就停掉下游一分钟，可用性比不熔断还低；熔断器拦住的是持续的坏，不是单次的坏。</li>
+</ul>
+<h2 id="二、票数的下限"><a href="#二、票数的下限" class="headerlink" title="二、票数的下限"></a>二、票数的下限</h2><p>1982 年，Leslie Lamport、Robert Shostak 与 Marshall Pease 在《The Byzantine Generals Problem》里把这个问题形式化：主帅要通过副将们下达进攻或撤退的命令，副将之间只能靠口头或书信传递；叛徒可以任意行动——不发、发错、对不同的副将说不同的话。他们要的保证有两条：所有忠诚的副将做出一致决定；主帅忠诚时，忠诚的副将以主帅的命令为准。论文给出两个界：口头消息下节点数 n ≥ 3m+1（m 为叛徒数），有不可伪造的签名时 n ≥ m+2。</p>
+<p>为什么多数派不够？在崩溃故障里，节点只会停，不会撒谎，所以两份过半的多数派一定相交，交集中至少有一个没停的节点。到了拜占庭故障，两份配额的相交部分可能正好由叛徒组成。设每份配额需要的最小节点数是 q &#x3D; n - f，两份配额的相交部分至少是 2q - n 个节点；要保证交集中至少有一个诚实节点，需要 2q - n ≥ f + 1，代入 q &#x3D; n - f 得 n ≥ 3f + 1。f &#x3D; 1 时就是 4 个节点，而不是 3 个。</p>
+<p><strong>本质一句话：多数派只挡「不说话的节点」，挡不住「说两套话的节点」；要让任意两份配额至少共享一个诚实节点，节点数要凑到 3f+1，或者给消息加上不可伪造的签名把门槛降到 f+2。</strong></p>
+<div align="center">
+<svg width="100%" viewBox="0 0 680 326" xmlns="http://www.w3.org/2000/svg">
+  <rect x="0" y="0" width="680" height="326" fill="#f8f9fa"/>
+  <line x1="340" y1="14" x2="340" y2="312" stroke="#dadce0" stroke-width="1"/>
+  <text x="165" y="26" text-anchor="middle" font-size="13" font-weight="bold" fill="#c5221f">A　口头消息：3 个节点，1 个叛徒</text>
+  <rect x="95" y="44" width="140" height="36" rx="5" fill="#fce8e6" stroke="#c5221f" stroke-width="1.2"/>
+  <text x="165" y="67" text-anchor="middle" font-size="11.5" font-weight="bold" fill="#c5221f">主帅（叛徒）</text>
+  <line x1="135" y1="80" x2="92" y2="128" stroke="#5f6368" stroke-width="1.1"/>
+  <line x1="195" y1="80" x2="238" y2="128" stroke="#5f6368" stroke-width="1.1"/>
+  <text x="82" y="106" text-anchor="middle" font-size="10.5" fill="#137333">进攻</text>
+  <text x="248" y="106" text-anchor="middle" font-size="10.5" fill="#c5221f">撤退</text>
+  <rect x="20" y="128" width="130" height="48" rx="5" fill="#e8f0fe" stroke="#3367d6" stroke-width="1.2"/>
+  <text x="85" y="147" text-anchor="middle" font-size="11" font-weight="bold" fill="#3367d6">副将 1（忠诚）</text>
+  <text x="85" y="164" text-anchor="middle" font-size="9.5" fill="#1a1a1a">看到 进攻、撤退</text>
+  <rect x="180" y="128" width="130" height="48" rx="5" fill="#e8f0fe" stroke="#3367d6" stroke-width="1.2"/>
+  <text x="245" y="147" text-anchor="middle" font-size="11" font-weight="bold" fill="#3367d6">副将 2（忠诚）</text>
+  <text x="245" y="164" text-anchor="middle" font-size="9.5" fill="#1a1a1a">看到 撤退、进攻</text>
+  <line x1="152" y1="144" x2="176" y2="144" stroke="#5f6368" stroke-width="1"/>
+  <polygon points="174,141 180,144 174,147" fill="#5f6368"/>
+  <line x1="178" y1="162" x2="154" y2="162" stroke="#5f6368" stroke-width="1"/>
+  <polygon points="156,159 150,162 156,165" fill="#5f6368"/>
+  <text x="22" y="204" font-size="10.5" fill="#1a1a1a">主帅叛变：两人各看到一正一反，平票取默认</text>
+  <text x="22" y="222" font-size="10.5" fill="#1a1a1a">主帅忠诚、副将撒谎：忠诚副将也被拖成平票</text>
+  <text x="22" y="244" font-size="10.5" fill="#137333">n=3 穷举 12 组：一致失败 0，服从失败 2</text>
+  <text x="22" y="262" font-size="10.5" fill="#137333">n=4 穷举 32 组：全部通过</text>
+  <text x="22" y="280" font-size="10.5" fill="#137333">n=5 穷举 80 组：全部通过</text>
+  <text x="505" y="26" text-anchor="middle" font-size="13" font-weight="bold" fill="#137333">B　配额交集：q = n - f</text>
+  <circle cx="465" cy="128" r="75" fill="#e8f0fe" fill-opacity="0.85" stroke="#3367d6" stroke-width="1.3"/>
+  <circle cx="555" cy="128" r="75" fill="#fef7e0" fill-opacity="0.65" stroke="#b06000" stroke-width="1.3"/>
+  <text x="428" y="124" text-anchor="middle" font-size="11" fill="#3367d6">配额 A</text>
+  <text x="594" y="124" text-anchor="middle" font-size="11" fill="#b06000">配额 B</text>
+  <text x="510" y="122" text-anchor="middle" font-size="11" font-weight="bold" fill="#1a1a1a">交集</text>
+  <text x="510" y="138" text-anchor="middle" font-size="10" fill="#1a1a1a">≥ f+1 ?</text>
+  <text x="360" y="224" font-size="10.5" fill="#1a1a1a">f=1  n=3（3f）　全坏 3 / 3 对</text>
+  <text x="360" y="242" font-size="10.5" fill="#137333">f=1  n=4（3f+1）全坏 0 / 6 对</text>
+  <text x="360" y="260" font-size="10.5" fill="#1a1a1a">f=2  n=6（3f）　全坏 45 / 105 对</text>
+  <text x="360" y="278" font-size="10.5" fill="#137333">f=2  n=7（3f+1）全坏 0 / 210 对</text>
+  <text x="360" y="296" font-size="10.5" fill="#1a1a1a">f=3  n=9（3f）　全坏 840 / 3486 对</text>
+  <text x="360" y="314" font-size="10.5" fill="#137333">　　 n=10（3f+1）全坏 0 / 7140 对</text>
+</svg>
+</div>
+
+<p>口头消息的 OM(1) 只有两轮：主帅把命令发给每个副将；每个副将再把收到的值转告给其他副将；每个副将对自己拿到的 n-1 个值取多数，平票取默认。这个协议在 3 到 5 个节点上的全部恶意行为都被枚举了一遍：</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br></pre></td><td class="code"><pre><span class="line">== 一、口头消息 OM(1) 穷举（主帅 + n-1 副将，1 个叛徒） ==</span><br><span class="line">  n=3  配置  12 组  一致失败 0 组  服从失败 2 组</span><br><span class="line">    反例：叛徒 [1]，命令 1，消息 [((1, 2), 0)] -&gt; 忠诚副将判定 &#123;2: 0&#125;</span><br><span class="line">  n=4  配置  32 组  一致失败 0 组  服从失败 0 组</span><br><span class="line">  n=5  配置  80 组  一致失败 0 组  服从失败 0 组</span><br></pre></td></tr></table></figure>
+
+<p>n&#x3D;3 的那 2 组服从失败值得看清：主帅忠诚地下令 1，副将 1 是叛徒，对副将 2 谎称自己收到 0；副将 2 手里只有两个值——主帅给的 1 与副将 1 转告的 0——平票取默认 0，于是偏离了主帅的命令。若主帅叛变，两位副将各收到一正一反，都会平票取默认，反而能一致；也就是说 3 个节点能凑出一致，却保不住服从，两条保证不能兼得。到 n&#x3D;4，每个忠诚副将看到 3 个值，一个谎话压不过另外两票，32 组全部通过。</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br></pre></td><td class="code"><pre><span class="line">== 二、签名消息穷举（n=3，1 个叛徒） ==</span><br><span class="line">  配置 12 组  一致失败 0 组  服从失败 0 组</span><br></pre></td></tr></table></figure>
+
+<p>签名改变了什么？叛将无法伪造主帅的签名，只能转发自己真收到的那一份，或者扣住不发。主帅若叛变，给两位副将各签一份相反的命令，两位副将互转之后都会看到「主帅签过两个相反的命令」，当场识别出主帅在说两套话，一起取默认；主帅若忠诚，任何人都造不出第二份签名命令。12 组配置全部通过，门槛从 4 个节点降到 3 个。</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br></pre></td><td class="code"><pre><span class="line">== 三、配额交集算术（每份配额 q = n - f） ==</span><br><span class="line">  f   n   q  最小交集  交集可能全是叛徒的配额对</span><br><span class="line">  1   3   2      1      3 / 3</span><br><span class="line">  1   4   3      2      0 / 6</span><br><span class="line">  2   6   4      2      45 / 105</span><br><span class="line">  2   7   5      3      0 / 210</span><br><span class="line">  3   9   6      3      840 / 3486</span><br><span class="line">  3  10   7      4      0 / 7140</span><br></pre></td></tr></table></figure>
+
+<p>配额表把「为什么偏偏是 3f+1」摆了出来：f&#x3D;1 时 3 个节点的三对配额交集全是 1 个节点，恰好可以全是那个叛徒；f&#x3D;2 时 6 个节点的 105 对配额里有 45 对相交于至多 2 个节点。多添一个节点，n&#x3D;3f+1，最小交集变成 f+1，坏配额对全部归零。</p>
+<p><strong>边界与反例</strong></p>
+<ul>
+<li><strong>3f+1 有前提。</strong> 这是口头消息、同步或部分同步网络下的经典界；纯异步网络里连只宕机的确定性共识都不可能（FLP 结果，1985），实用协议如 PBFT 依赖部分同步假设和视图切换。</li>
+<li><strong>签名防伪造，不防作恶。</strong> 叛徒仍可扣住消息、延迟发送、按不同节奏转发；实际系统仍按 3f+1 设计，一是要容忍 f 个不回应的节点才能保住活性，二是签名验证与通信轮次的成本很高。</li>
+<li><strong>节点数不是权力。</strong> 女巫攻击可以廉价伪造身份，把多出来的叛徒塞进网络；工作量证明、权益证明、联盟授权制解决的都是「谁有资格算一票」，而不是算法本身。</li>
+<li><strong>代价是指数级的。</strong> 口头消息协议 OM(m) 的消息量是 O(n 的 m+1 次方) 量级，随叛徒数迅速膨胀；PBFT 正常路径也要 O(n²) 条消息。f 从 1 涨到 2，节点从 4 个涨到 7 个，多出来的三台不是备份，是用来压住两个叛徒的票数。</li>
+<li><strong>反例：拿 3 台机器的 Raft 当拜占庭容错。</strong> 3 节点 Raft 容忍 1 台宕机，容不下 1 台机器改日志、对不同节点说不同的话；把数据正确性寄托在「多数派」上而不校验哈希链或签名，等于默认节点不会作恶。</li>
+<li><strong>反例：以为有了签名就万事大吉。</strong> 签名解决了不可伪造，密钥保管、重放、时钟与顺序仍是独立的攻击面。</li>
+</ul>
+<h2 id="三、没走的半边"><a href="#三、没走的半边" class="headerlink" title="三、没走的半边"></a>三、没走的半边</h2><p>短路求值也叫 McCarthy 求值，名字来自 John McCarthy。它的形态在两种语言传统里分岔：在 BCPL 与 B 里，<code>&amp;</code> 和 <code>|</code> 在 <code>if</code> 的条件上下文里按短路解释，在普通表达式里仍是按位运算；Dennis Ritchie 设计 C 语言时，在 Alan Snyder 的建议下引入 <code>&amp;&amp;</code> 与 <code>||</code>，把这种上下文相关的行为变成显式写出来的运算符。Pascal 坚持两边都算，Ada 于是在 <code>and</code>、<code>or</code> 之外加了 <code>and then</code>、<code>or else</code>，让短路变成要用就得明说的选择。Python 又走远一步：<code>and</code>、<code>or</code> 短路，并且返回操作数本身而不是布尔值。</p>
+<p>为什么不干脆总把两边都算完？最直接的理由是守卫：<code>if p is not None and p.value &gt; 0</code>，若右边无条件求值，<code>p</code> 为空时整段代码当场抛异常。另一个理由是白算：一串条件里前一个已经决定了答案，后一个可能是查一次数据库、走一次网络、遍历一整个列表。短路把「后一半算不算」写进了「前一半的值」里，让不可能发生的路径真的不发生，代价是副作用的先后顺序变成语言语义的一部分。</p>
+<p><strong>本质一句话：短路求值让前一半的值决定后一半存不存在；它用一条依赖顺序的执行捷径，换掉多余的求值，也换走了「每个分支都真的跑过」的确定性。</strong></p>
+<div align="center">
+<svg width="100%" viewBox="0 0 680 292" xmlns="http://www.w3.org/2000/svg">
+  <rect x="0" y="0" width="680" height="292" fill="#f8f9fa"/>
+  <line x1="340" y1="14" x2="340" y2="280" stroke="#dadce0" stroke-width="1"/>
+  <text x="170" y="26" text-anchor="middle" font-size="13" font-weight="bold" fill="#3367d6">A　A and B 的两条出口</text>
+  <rect x="100" y="46" width="110" height="34" rx="5" fill="#e8f0fe" stroke="#3367d6" stroke-width="1.2"/>
+  <text x="155" y="68" text-anchor="middle" font-size="11.5" font-weight="bold" fill="#3367d6">求值 A</text>
+  <line x1="155" y1="80" x2="155" y2="90" stroke="#5f6368" stroke-width="1.1"/>
+  <polygon points="155,90 207,112 155,134 103,112" fill="#ffffff" stroke="#3367d6" stroke-width="1.2"/>
+  <text x="155" y="116" text-anchor="middle" font-size="11" fill="#1a1a1a">A 为真？</text>
+  <polyline points="103,112 45,112 45,186" fill="none" stroke="#5f6368" stroke-width="1.1"/>
+  <polygon points="41,184 45,191 49,184" fill="#5f6368"/>
+  <text x="74" y="104" text-anchor="middle" font-size="10.5" fill="#5f6368">否</text>
+  <rect x="16" y="190" width="124" height="46" rx="5" fill="#fce8e6" stroke="#c5221f" stroke-width="1.2"/>
+  <text x="78" y="210" text-anchor="middle" font-size="11" font-weight="bold" fill="#c5221f">返回 A</text>
+  <text x="78" y="227" text-anchor="middle" font-size="10" fill="#1a1a1a">B 未执行</text>
+  <polyline points="207,112 287,112 287,150" fill="none" stroke="#5f6368" stroke-width="1.1"/>
+  <text x="228" y="104" text-anchor="middle" font-size="10.5" fill="#5f6368">是</text>
+  <rect x="245" y="150" width="85" height="34" rx="5" fill="#e8f0fe" stroke="#3367d6" stroke-width="1.2"/>
+  <text x="287" y="172" text-anchor="middle" font-size="11.5" font-weight="bold" fill="#3367d6">求值 B</text>
+  <line x1="287" y1="184" x2="287" y2="198" stroke="#5f6368" stroke-width="1.1"/>
+  <polygon points="283,194 287,201 291,194" fill="#5f6368"/>
+  <rect x="245" y="200" width="85" height="32" rx="5" fill="#e6f4ea" stroke="#137333" stroke-width="1.2"/>
+  <text x="287" y="221" text-anchor="middle" font-size="11" font-weight="bold" fill="#137333">返回 B</text>
+  <text x="170" y="260" text-anchor="middle" font-size="10.5" fill="#1a1a1a">or 反过来：A 为假才求值 B，为真直接返回 A</text>
+  <text x="170" y="278" text-anchor="middle" font-size="10.5" fill="#5f6368">C 的 &amp;&amp; / || 同样短路；&amp; / | 两边都算</text>
+  <text x="510" y="26" text-anchor="middle" font-size="13" font-weight="bold" fill="#c5221f">B　两半都要算的场合</text>
+  <rect x="358" y="44" width="304" height="42" rx="5" fill="#fce8e6" stroke="#c5221f" stroke-width="1.1"/>
+  <text x="510" y="62" text-anchor="middle" font-size="11" font-weight="bold" fill="#1a1a1a">位运算 &amp; 与 |</text>
+  <text x="510" y="79" text-anchor="middle" font-size="10" fill="#1a1a1a">两边都求值：False &amp; boom() 仍调用 boom 1 次</text>
+  <rect x="358" y="94" width="304" height="42" rx="5" fill="#ffffff" stroke="#5f6368" stroke-width="1.1"/>
+  <text x="510" y="112" text-anchor="middle" font-size="11" font-weight="bold" fill="#1a1a1a">函数实参 f(a, b)</text>
+  <text x="510" y="129" text-anchor="middle" font-size="10" fill="#1a1a1a">参数先算完，再进入函数体</text>
+  <rect x="358" y="144" width="304" height="42" rx="5" fill="#ffffff" stroke="#5f6368" stroke-width="1.1"/>
+  <text x="510" y="162" text-anchor="middle" font-size="11" font-weight="bold" fill="#1a1a1a">列表推导 [x for x in ...]</text>
+  <text x="510" y="179" text-anchor="middle" font-size="10" fill="#1a1a1a">2000 个元素全部消费，再交给 any</text>
+  <rect x="358" y="194" width="304" height="42" rx="5" fill="#ffffff" stroke="#5f6368" stroke-width="1.1"/>
+  <text x="510" y="212" text-anchor="middle" font-size="11" font-weight="bold" fill="#1a1a1a">SQL 的 WHERE</text>
+  <text x="510" y="229" text-anchor="middle" font-size="10" fill="#1a1a1a">不保证左右求值顺序，别靠它挡除零</text>
+  <text x="510" y="262" text-anchor="middle" font-size="10" fill="#5f6368">短路只在运算符处发生，换到实参或推导式就失效</text>
+</svg>
+</div>
+
+<p>用带计数器的 <code>boom()</code> 函数直接看后一半有没有被执行，再看 <code>and</code>、<code>or</code> 返回的是什么：</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br></pre></td><td class="code"><pre><span class="line">== 一、后一半有没有被调用 ==</span><br><span class="line">  False and boom(&#x27;A&#x27;, &#x27;boom&#x27;)  -&gt; False    调用 boom 0 次</span><br><span class="line">  True  and boom(&#x27;B&#x27;, &#x27;boom&#x27;)  -&gt; &#x27;boom&#x27;   调用 boom 1 次</span><br><span class="line">  True  or  boom(&#x27;C&#x27;, &#x27;boom&#x27;)  -&gt; True     调用 boom 0 次</span><br><span class="line">  False or  boom(&#x27;D&#x27;, &#x27;boom&#x27;)  -&gt; &#x27;boom&#x27;   调用 boom 1 次</span><br><span class="line">  False &amp;   boom(&#x27;E&#x27;, 7)       -&gt; 0        调用 boom 1 次</span><br></pre></td></tr></table></figure>
+
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br></pre></td><td class="code"><pre><span class="line">== 二、返回的是操作数本身 ==</span><br><span class="line">  0 or &quot;default&quot;     -&gt; &#x27;default&#x27;</span><br><span class="line">  &quot;a&quot; and &quot;b&quot;        -&gt; &#x27;b&#x27;</span><br><span class="line">  &quot;&quot; or 0            -&gt; 0</span><br><span class="line">  [&quot;x&quot;] and &quot;ok&quot;     -&gt; &#x27;ok&#x27;</span><br><span class="line">  None or 3.14       -&gt; 3.14</span><br></pre></td></tr></table></figure>
+
+<p><code>False and ...</code> 与 <code>True or ...</code> 的右边一次都没进，而同样看着像布尔运算的 <code>False &amp; boom(&#39;E&#39;, 7)</code> 把 <code>boom</code> 调了一次——按位与不短路。第二张表说明 Python 的 <code>and</code>、<code>or</code> 返回的是操作数本身：<code>0 or &quot;default&quot;</code> 拿到 <code>&quot;default&quot;</code>，<code>None or 3.14</code> 拿到 <code>3.14</code>。这正是 <code>x = get() or default</code> 写法的来源，也是 <code>if a or b</code> 里 <code>b</code> 的假值会被原样返回的原因。</p>
+<p>守卫顺序决定这段代码是「跳过」还是「抛异常」：</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br></pre></td><td class="code"><pre><span class="line">== 三、守卫顺序 ==</span><br><span class="line">  200000 条记录里 60000 条为 None</span><br><span class="line">  先判 None 再取值：通过 120000 条，一半条件被跳过 60000 次</span><br><span class="line">  先取值再判 None：通过 0 条，第 1 条就抛 TypeError</span><br></pre></td></tr></table></figure>
+
+<p>短路并不只活在运算符里。标准库的 <code>any()</code>、<code>all()</code> 碰到决定的第一个元素就停，但前提是喂给它们的是一个惰性生成器；换成列表推导，所有元素会先全部算完：</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br></pre></td><td class="code"><pre><span class="line">== 四、any 与列表推导 ==</span><br><span class="line">  元素 2000000 个，第一个大于 1234567 的是第 1234569 个</span><br><span class="line">  any(x &gt; 1234567 for x in gen)   -&gt; True，消费 1234569 个</span><br><span class="line">  any([x &gt; 1234567 for x in gen]) -&gt; True，消费 2000000 个</span><br><span class="line">  all(x &lt; 10 for x in gen)   -&gt; False，消费 11 个</span><br></pre></td></tr></table></figure>
+
+<p>同一个 <code>any</code>，喂生成器只取了 1234569 个元素，喂列表推导先把 200 万个全部算完；<code>all</code> 在第 11 个元素上就返回了 False。</p>
+<p><strong>边界与反例</strong></p>
+<ul>
+<li><strong>副作用不要放进后半段。</strong> <code>if ok and audit_log()</code> 在 <code>ok</code> 为假时不会记账，<code>x = cache.get(k) or build(k)</code> 在缓存命中时不会构建——这是特性，但把有副作用的调用放在右边，就会出现「有时记有时不记」的日志与审计。</li>
+<li><strong>短路会掩住错误。</strong> <code>if n &gt; 0 and total / n &gt; 0.3</code> 在 <code>n == 0</code> 时静默跳过，数据里的异常被守卫挡在门外；守卫是给正常情况下不该发生的空值用的，不是给错误数据擦嘴用的。</li>
+<li><strong>不短路的场合比想象的多。</strong> 整数的 <code>&amp;</code>、<code>|</code>，集合的 <code>&amp;</code>、<code>|</code>，函数实参，列表推导，以及「先求值再判断」的写法都不短路；SQL 的 <code>WHERE</code> 不保证从左到右的求值顺序，<code>b != 0 AND a / b &gt; 1</code> 挡不住除零，要用 <code>CASE</code> 或 <code>NULLIF</code> 显式处理。</li>
+<li><strong>短路改变了控制流。</strong> C、C++ 的标准把 <code>&amp;&amp;</code>、<code>||</code> 规定成序列点：先完整求值左边，再决定右边；把短路链当普通布尔表达式重排顺序（比如编译优化或手工调换）会改变行为。</li>
+<li><strong>测试覆盖的盲区。</strong> 正常数据下后半段一次都没执行的分支，单测覆盖率看不出来；守卫右边的条件要单独构造用例。</li>
+<li><strong>反例：依赖 <code>a() or b()</code> 保证 <code>b()</code> 一定执行。</strong> 只要 <code>a()</code> 返回真值，<code>b()</code> 就没跑；把这种表达式当「先做 A 再做 B」的顺序语句写，是很多只在特定数据下复现的问题的来源。</li>
+</ul>
+<h2 id="四、不回头的选择"><a href="#四、不回头的选择" class="headerlink" title="四、不回头的选择"></a>四、不回头的选择</h2><p>1952 年 David Huffman 用自底向上的贪心构造出最优前缀码；1956 年 Joseph Kruskal、1957 年 Robert Prim 各自给出每次取最小边的生成树算法；1959 年 Edsger Dijkstra 的单源最短路每一步锁定当前距离最小的未定节点。它们共享同一个姿态：每一步取眼前最优，选完就锁死，不再回头修改。1960 年代 Rado 与 Edmonds 的拟阵理论解释了这个巧合——在拟阵这类结构上，按权排序后逐个尝试并保留不破坏独立性的元素，贪心总是给出最优解（Edmonds 1971 年的《Matroids and the greedy algorithm》）。而找零、背包、区间选择未必落在拟阵里，贪心便可能偏离。</p>
+<p>贪心成立需要两个条件：最优子结构，以及贪心选择性质——把某个最优解的第一步换成贪心选的那一步，仍然存在最优解。未加权区间选择里，这一步是「结束最早的区间」：任何最优解里排第一的区间若结束得更晚，换成结束最早的区间不会挤掉后面的任何区间，于是可以归纳。0&#x2F;1 背包里，「性价比最高」的物品却未必属于最优解：它的重量占掉一大块容量，剩下塞不满的空隙足够让两个小件反超。</p>
+<p><strong>本质一句话：贪心把全局最优押在「每一步局部最优都能延伸成全局最优」这个前提上；前提成立时它用一次排序加一遍扫描换掉整张表，前提不成立时它在第一个不满足的结构上就开始偏。</strong></p>
+<div align="center">
+<svg width="100%" viewBox="0 0 680 280" xmlns="http://www.w3.org/2000/svg">
+  <rect x="0" y="0" width="680" height="280" fill="#f8f9fa"/>
+  <line x1="340" y1="14" x2="340" y2="268" stroke="#dadce0" stroke-width="1"/>
+  <text x="170" y="26" text-anchor="middle" font-size="13" font-weight="bold" fill="#1a1a1a">A　面额 (1,3,4)，金额 6</text>
+  <text x="24" y="52" font-size="11" fill="#5f6368">贪心：先拿最大的 4</text>
+  <rect x="24" y="62" width="44" height="34" rx="5" fill="#fce8e6" stroke="#c5221f" stroke-width="1.2"/>
+  <text x="46" y="84" text-anchor="middle" font-size="12" font-weight="bold" fill="#c5221f">4</text>
+  <text x="78" y="84" text-anchor="middle" font-size="12" fill="#5f6368">+</text>
+  <rect x="88" y="62" width="44" height="34" rx="5" fill="#fce8e6" stroke="#c5221f" stroke-width="1.2"/>
+  <text x="110" y="84" text-anchor="middle" font-size="12" font-weight="bold" fill="#c5221f">1</text>
+  <text x="142" y="84" text-anchor="middle" font-size="12" fill="#5f6368">+</text>
+  <rect x="152" y="62" width="44" height="34" rx="5" fill="#fce8e6" stroke="#c5221f" stroke-width="1.2"/>
+  <text x="174" y="84" text-anchor="middle" font-size="12" font-weight="bold" fill="#c5221f">1</text>
+  <text x="212" y="84" font-size="11" fill="#c5221f">共 3 枚</text>
+  <text x="24" y="118" font-size="11" fill="#5f6368">最优：拿两个 3</text>
+  <rect x="24" y="128" width="44" height="34" rx="5" fill="#e6f4ea" stroke="#137333" stroke-width="1.2"/>
+  <text x="46" y="150" text-anchor="middle" font-size="12" font-weight="bold" fill="#137333">3</text>
+  <text x="78" y="150" text-anchor="middle" font-size="12" fill="#5f6368">+</text>
+  <rect x="88" y="128" width="44" height="34" rx="5" fill="#e6f4ea" stroke="#137333" stroke-width="1.2"/>
+  <text x="110" y="150" text-anchor="middle" font-size="12" font-weight="bold" fill="#137333">3</text>
+  <text x="150" y="150" font-size="11" fill="#137333">共 2 枚，最优</text>
+  <text x="24" y="192" font-size="10.5" fill="#137333">面额 (1,5,10,25)：0~99 共 100 个金额，偏离 0 个</text>
+  <text x="24" y="210" font-size="10.5" fill="#c5221f">面额 (1,3,4)：100 个金额里偏离 24 个，最小的是 6</text>
+  <text x="24" y="228" font-size="10.5" fill="#5f6368">偏离金额：6, 10, 14, 18, 22 …</text>
+  <text x="510" y="26" text-anchor="middle" font-size="13" font-weight="bold" fill="#137333">B　三种结构里的贪心成绩</text>
+  <text x="360" y="52" font-size="10.5" font-weight="bold" fill="#1a1a1a">找零</text>
+  <text x="360" y="70" font-size="10.5" fill="#1a1a1a">　(1,5,10,25)：0 / 100 偏离</text>
+  <text x="360" y="88" font-size="10.5" fill="#1a1a1a">　(1,3,4)：24 / 100 偏离</text>
+  <text x="360" y="114" font-size="10.5" font-weight="bold" fill="#1a1a1a">0/1 背包（2000 组）</text>
+  <text x="360" y="132" font-size="10.5" fill="#1a1a1a">　按性价比：759 组偏离，最大差 20</text>
+  <text x="360" y="158" font-size="10.5" font-weight="bold" fill="#1a1a1a">区间选择（2000 组）</text>
+  <text x="360" y="176" font-size="10.5" fill="#1a1a1a">　无权、最早结束：2000 / 2000 一致</text>
+  <text x="360" y="194" font-size="10.5" fill="#1a1a1a">　加权、同一规则：1381 组偏离，最大差 17</text>
+  <text x="360" y="226" font-size="10.5" fill="#137333">成立的前提：交换论证写得出来</text>
+  <text x="360" y="244" font-size="10" fill="#5f6368">在拟阵或规范面额表上，贪心才保证最优</text>
+</svg>
+</div>
+
+<p>找零是最好看的一组对照。同样从 0 到 99 逐个金额比，面额 (1,5,10,25) 上贪心一分不差，面额 (1,3,4) 上 100 个金额里有 24 个偏离，金额 6 是最小的那个：</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br></pre></td><td class="code"><pre><span class="line">== 一、找零：面额决定贪心对不对 ==</span><br><span class="line">  面额 (1, 5, 10, 25) 0~99 共 100 个金额，贪心偏离最优 0 个</span><br><span class="line">  面额 (1, 3, 4)      0~99 共 100 个金额，贪心偏离最优 24 个</span><br><span class="line">    金额 6：贪心 3 枚，最优 2 枚</span><br><span class="line">    前 5 个偏离金额：6, 10, 14, 18, 22</span><br></pre></td></tr></table></figure>
+
+<p>金额 6 先拿 4，剩下 2 只能拆成 1 加 1，三枚；最优是两个 3。偏离金额每隔 4 出现一次：4 的倍数再多 2 的地方，贪心都要多付一枚。</p>
+<p>把「性价比最高先拿」搬到 0&#x2F;1 背包，同样的固定规则在 2000 组随机实例上的成绩是：</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br></pre></td><td class="code"><pre><span class="line">== 二、0/1 背包（12 件，容量 30，2000 组） ==</span><br><span class="line">  按性价比贪心偏离最优 759 组，最大差值 20，平均差值 4.69</span><br><span class="line">  最差一组：贪心取 6 件得 131，最优 151</span><br><span class="line">    物品 (重量, 价值)：(7,25) (2,18) (11,12) (10,29) (14,16) (3,10) (11,5) (2,30) (9,30) (7,24) (2,24) (11,23)</span><br></pre></td></tr></table></figure>
+
+<p>背包里贪心偏的不是「选得不够快」，而是它无法预见自己留下的空隙。那组最差实例里，贪心拿了 6 件总价值 131，最优解能到 151，差 20，比最优低 13%。把权重加进区间选择，同一套「按结束时间最早」的规则也从全对变成了大面积偏离：</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br></pre></td><td class="code"><pre><span class="line">== 三、区间选择（8 个区间，2000 组） ==</span><br><span class="line">  无权：按结束时间最早贪心与暴力枚举一致 2000 / 2000</span><br><span class="line">  加权：同一批实例，按结束时间最早贪心偏离最优 1381 组，最大差值 17</span><br></pre></td></tr></table></figure>
+
+<p>无权时一个区间只占「一个名额」，结束得越早，留给后面的空间越大；加权之后，一个早结束但很轻的区间可能挤掉两个晚结束但很重的区间，交换论证的第二步写不出来了。</p>
+<p><strong>边界与反例</strong></p>
+<ul>
+<li><strong>跑过样例不等于成立。</strong> (1,5,10,25) 在 0~99 全部通过，是它有交换性质；(1,3,4) 在金额 6 就失败。穷举只证明「这一段没有反例」，证明贪心正确要写交换论证，或者把问题归到拟阵上。</li>
+<li><strong>分数背包与 0&#x2F;1 背包只差一个「可分割」。</strong> 物品能切开拿一部分时，按性价比贪心是最优的；只能整件拿时，贪心被装不满的空隙打败（759 &#x2F; 2000）。</li>
+<li><strong>加权的同一结构会失效。</strong> 区间选择是最典型的例子：无权 2000 &#x2F; 2000，加权 1381 &#x2F; 2000。结构没变，变的是目标函数，判据要重新证。</li>
+<li><strong>贪心可以带后悔。</strong> 反悔贪心（用堆保留已选集合，遇到更好的选择就撤销一个旧选择）在部分调度与费用流问题上能补回全局最优，代价是必须证明撤销动作合法。</li>
+<li><strong>近似算法要报近似比。</strong> 集合覆盖的贪心只保证 ln n + 1 的近似比；拿贪心当近似用时，要给出近似比与最坏实例，而不是当精确解交付。</li>
+<li><strong>反例：把「每步取当前最大」当成通用最优解。</strong> 用性价比排队 0&#x2F;1 背包、按「当前最短」给所有调度问题排序，都是把有条件的结论当成了默认。</li>
+</ul>
+<h2 id="五、算过的不再算"><a href="#五、算过的不再算" class="headerlink" title="五、算过的不再算"></a>五、算过的不再算</h2><p>1950 年代，Richard Bellman 在 RAND 公司研究多阶段决策过程，把「按阶段一层一层算」的方法叫作动态规划（1957 年出版《Dynamic Programming》）。名字里的 dynamic 不是「会变化」，而是强调多阶段；programming 是当时规划与调度的通称。1968 年 Donald Michie 在《Nature》上把「记住已算过的函数值」的机制叫作 memo function，也就是今天说的备忘录。动态规划的两个前提也在这段历史里定型：最优子结构——大问题的最优解由子问题的最优解拼成；重叠子问题——这些子问题在递归展开时会一遍遍重复出现。</p>
+<p>不满足重叠时，递归树是一棵真正的树：归并排序把长度为 1024 的区间对半分，每个子区间只出现一次，2047 次调用对应 2047 个不同的子问题，记忆化一个都命中不了。满足重叠时，树被压成向量的形状：<code>fib(4)</code> 的递归树里 <code>fib(2)</code> 已经长了两遍，<code>fib(25)</code> 的 242785 次调用只对应 26 个不同的子问题。把每个子问题的答案记下来，第二次遇到直接取，指数级的展开就折叠成状态数乘转移代价。</p>
+<p><strong>本质一句话：动态规划把递归树里重复出现的子问题记下来，每个状态只算一次；换来的是多项式复杂度，付出的是按依赖顺序存下这些答案的空间，以及一个必须能把「以后还会用到的信息」全部装进去的状态定义。</strong></p>
+<div align="center">
+<svg width="100%" viewBox="0 0 680 300" xmlns="http://www.w3.org/2000/svg">
+  <rect x="0" y="0" width="680" height="300" fill="#f8f9fa"/>
+  <line x1="340" y1="14" x2="340" y2="288" stroke="#dadce0" stroke-width="1"/>
+  <text x="170" y="26" text-anchor="middle" font-size="13" font-weight="bold" fill="#1a1a1a">A　fib(4) 的递归树：fib(2) 长了两遍</text>
+  <line x1="170" y1="52" x2="95" y2="118" stroke="#9aa0a6" stroke-width="1"/>
+  <line x1="170" y1="52" x2="245" y2="118" stroke="#9aa0a6" stroke-width="1"/>
+  <line x1="95" y1="118" x2="45" y2="186" stroke="#9aa0a6" stroke-width="1"/>
+  <line x1="95" y1="118" x2="145" y2="186" stroke="#9aa0a6" stroke-width="1"/>
+  <line x1="245" y1="118" x2="215" y2="186" stroke="#9aa0a6" stroke-width="1"/>
+  <line x1="245" y1="118" x2="300" y2="186" stroke="#9aa0a6" stroke-width="1"/>
+  <circle cx="170" cy="52" r="22" fill="#e8f0fe" stroke="#3367d6" stroke-width="1.2"/>
+  <text x="170" y="56" text-anchor="middle" font-size="10.5" fill="#1a1a1a">fib(4)</text>
+  <circle cx="95" cy="118" r="22" fill="#e8f0fe" stroke="#3367d6" stroke-width="1.2"/>
+  <text x="95" y="122" text-anchor="middle" font-size="10.5" fill="#1a1a1a">fib(3)</text>
+  <circle cx="245" cy="118" r="22" fill="#fef7e0" stroke="#b06000" stroke-width="1.4"/>
+  <text x="245" y="122" text-anchor="middle" font-size="10.5" fill="#1a1a1a">fib(2)</text>
+  <circle cx="45" cy="186" r="22" fill="#fef7e0" stroke="#b06000" stroke-width="1.4"/>
+  <text x="45" y="190" text-anchor="middle" font-size="10.5" fill="#1a1a1a">fib(2)</text>
+  <circle cx="145" cy="186" r="22" fill="#e6f4ea" stroke="#137333" stroke-width="1.2"/>
+  <text x="145" y="190" text-anchor="middle" font-size="10.5" fill="#1a1a1a">fib(1)</text>
+  <circle cx="215" cy="186" r="22" fill="#e6f4ea" stroke="#137333" stroke-width="1.2"/>
+  <text x="215" y="190" text-anchor="middle" font-size="10.5" fill="#1a1a1a">fib(1)</text>
+  <circle cx="300" cy="186" r="22" fill="#e6f4ea" stroke="#137333" stroke-width="1.2"/>
+  <text x="300" y="190" text-anchor="middle" font-size="10.5" fill="#1a1a1a">fib(0)</text>
+  <text x="170" y="236" text-anchor="middle" font-size="10.5" fill="#5f6368">两个 fib(2) 各算一遍：这就是重叠子问题</text>
+  <text x="170" y="254" text-anchor="middle" font-size="10.5" fill="#1a1a1a">fib(25)：调用 242785 次，不同子问题 26 个</text>
+  <text x="510" y="26" text-anchor="middle" font-size="13" font-weight="bold" fill="#137333">B　把树压成表：每个状态只算一次</text>
+  <rect x="358" y="46" width="38" height="34" rx="4" fill="#e6f4ea" stroke="#137333" stroke-width="1"/>
+  <text x="377" y="67" text-anchor="middle" font-size="10.5" fill="#1a1a1a">0</text>
+  <rect x="400" y="46" width="38" height="34" rx="4" fill="#e6f4ea" stroke="#137333" stroke-width="1"/>
+  <text x="419" y="67" text-anchor="middle" font-size="10.5" fill="#1a1a1a">1</text>
+  <rect x="442" y="46" width="38" height="34" rx="4" fill="#e8f0fe" stroke="#3367d6" stroke-width="1"/>
+  <text x="461" y="67" text-anchor="middle" font-size="10.5" fill="#1a1a1a">2</text>
+  <rect x="484" y="46" width="38" height="34" rx="4" fill="#e8f0fe" stroke="#3367d6" stroke-width="1"/>
+  <text x="503" y="67" text-anchor="middle" font-size="10.5" fill="#1a1a1a">3</text>
+  <rect x="526" y="46" width="38" height="34" rx="4" fill="#ffffff" stroke="#9aa0a6" stroke-width="1"/>
+  <text x="545" y="67" text-anchor="middle" font-size="10.5" fill="#5f6368">…</text>
+  <rect x="568" y="46" width="38" height="34" rx="4" fill="#e8f0fe" stroke="#3367d6" stroke-width="1"/>
+  <text x="587" y="67" text-anchor="middle" font-size="10.5" fill="#1a1a1a">24</text>
+  <rect x="610" y="46" width="38" height="34" rx="4" fill="#fef7e0" stroke="#b06000" stroke-width="1.2"/>
+  <text x="629" y="67" text-anchor="middle" font-size="10.5" fill="#1a1a1a">25</text>
+  <text x="503" y="104" text-anchor="middle" font-size="10" fill="#5f6368">从左到右填，每格 = 前两格之和；每格只填一次</text>
+  <text x="360" y="136" font-size="10.5" fill="#c5221f">朴素递归　调用 242785 次，不同状态 26 个</text>
+  <text x="360" y="156" font-size="10.5" fill="#137333">备忘录　　调用 49 次，函数体执行 26 次</text>
+  <text x="360" y="176" font-size="10.5" fill="#137333">递推填表　循环 24 步，只留两个变量</text>
+  <text x="360" y="204" font-size="10.5" fill="#b06000">lru_cache(maxsize=2)：装不下，调用 10037 次</text>
+  <text x="360" y="222" font-size="10.5" fill="#137333">lru_cache(maxsize=3)：回到 49 次</text>
+  <text x="360" y="248" font-size="10.5" fill="#1a1a1a">编辑距离：朴素递归 29737 次 → 42 个格子</text>
+  <text x="360" y="266" font-size="10.5" fill="#1a1a1a">归并排序：2047 次调用，0 个重复子问题</text>
+</svg>
+</div>
+
+<p>三种写法的调用次数与子问题数如下：</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br></pre></td><td class="code"><pre><span class="line">== 一、斐波那契：重复子问题有多少 ==</span><br><span class="line">  fib(25) = 75025</span><br><span class="line">  朴素递归   调用 242785 次，不同子问题 26 个</span><br><span class="line">  备忘录     调用 49 次，函数体执行 26 次</span><br><span class="line">  递推填表   循环 24 步，加法 24 次</span><br></pre></td></tr></table></figure>
+
+<p>备忘录的外层调用 49 次，真正进入函数体的只有 26 次，正好是 0 到 25 每个状态一次；递推填表连递归都省了，循环 24 步、只保留两个变量。朴素递归的 242785 次调用里，绝大多数都在重复计算已经见过的下标。</p>
+<p>备忘录要成立，缓存得装得下递归展开时还要用的那些状态。给 <code>functools.lru_cache</code> 限定容量，马上能看到容量不足的后果：</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br></pre></td><td class="code"><pre><span class="line">== 二、缓存装不下会怎样 ==</span><br><span class="line">  maxsize=2    调用  10037 次，函数体执行   8310 次，结果 75025</span><br><span class="line">  maxsize=3    调用     49 次，函数体执行     26 次，结果 75025</span><br><span class="line">  maxsize=5    调用     49 次，函数体执行     26 次，结果 75025</span><br><span class="line">  maxsize=None 调用     49 次，函数体执行     26 次，结果 75025</span><br></pre></td></tr></table></figure>
+
+<p><code>maxsize=2</code> 时缓存只剩两个格子，递归从深处往回算的时候，LRU 恰好把马上要用的值挤了出去，函数体被执行 8310 次；<code>maxsize=3</code> 就回到了 49 次调用。记忆化的收益不是「有没有缓存」决定的，而是「缓存能不能装下重叠的那一层」决定的。</p>
+<p>编辑距离把同一件事放大到了二维：长度 6 与 7 的两个字符串，朴素递归要 29737 次调用，填表只有 56 个格子、实际填 42 个；没有重叠的归并排序则一次都省不下来：</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br></pre></td><td class="code"><pre><span class="line">== 三、编辑距离：树状递归与表格 ==</span><br><span class="line">  &#x27;kitten&#x27; 与 &#x27;sitting&#x27;（长度 6 与 7）</span><br><span class="line">  朴素递归 调用 29737 次，编辑距离 3</span><br><span class="line">  填表     (6+1) x (7+1) = 56 个格子，其中填 42 个，编辑距离 3</span><br></pre></td></tr></table></figure>
+
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br></pre></td><td class="code"><pre><span class="line">== 四、没有重叠就没有可省 ==</span><br><span class="line">  归并排序 n=1024：调用 2047 次，不同的子问题 2047 个，重复 0 个</span><br></pre></td></tr></table></figure>
+
+<p><strong>边界与反例</strong></p>
+<ul>
+<li><strong>没有重叠就没有可省。</strong> 归并排序每个区间只出现一次，套上缓存只多付哈希与内存；分治靠的是「子问题互不相交」，动态规划靠的是「子问题高度重合」。</li>
+<li><strong>状态定义漏了信息，表就白填。</strong> 0&#x2F;1 背包的容量维度要从大到小更新，完全背包要从小到大，同一行代码只差循环方向，语义完全不同；编辑距离滚动数组时，左上角那一格被覆盖也会悄悄算出错误答案。</li>
+<li><strong>依赖成环不能直接填表。</strong> 转移方程里状态互相依赖（负权最短路、带环的博弈）时，要先找拓扑序或改成多轮松弛（Bellman-Ford），或者把「步数」加进状态维度。</li>
+<li><strong>缓存容量与淘汰策略是设计变量。</strong> <code>maxsize=2</code> 把 49 次调用打回 10037 次；无界备忘录在长跑进程里会持续吃内存，LRU 淘汰又会把已解的子问题重新变成未解，容量要按访问模式定。</li>
+<li><strong>伪多项式不是多项式。</strong> 0&#x2F;1 背包的 O(nC) 里 C 是数值不是输入长度；C 用二进制写进输入时，状态数相对输入规模是指数级的，问题仍是 NP-hard。「多项式」要按位长理解。</li>
+<li><strong>反例：把 <code>@lru_cache</code> 套在参数含列表或每次新建对象的函数上。</strong> 键永远不命中，缓存只增不减，调用次数一次没少，内存还涨了；要看「不同状态数」有没有真的下降，而不是看有没有加装饰器。</li>
+</ul>
+<h2 id="六、横向对照"><a href="#六、横向对照" class="headerlink" title="六、横向对照"></a>六、横向对照</h2><table>
+<thead>
+<tr>
+<th>原则</th>
+<th>停在哪一步</th>
+<th>拿什么换什么</th>
+<th>一句话判据</th>
+<th>什么时候停错了</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>熔断、降级、限流</td>
+<td>门口、调用前、放弃时</td>
+<td>主动放弃一部分请求，换整体可用</td>
+<td>下游容量低于到达速率时，谁先停</td>
+<td>流量本就低于容量、错误是参数类</td>
+</tr>
+<tr>
+<td>拜占庭将军</td>
+<td>票数凑够 3f+1 才裁决</td>
+<td>三倍节点与平方级消息，换说真话也成立</td>
+<td>有没有节点可能说两套话</td>
+<td>只会宕机不会作恶，2f+1 就够</td>
+</tr>
+<tr>
+<td>短路求值</td>
+<td>前一半已定结果</td>
+<td>副作用的顺序确定性，换后一半不执行</td>
+<td>后一半有没有副作用、会不会白算</td>
+<td>后半段是必须发生的记账或校验</td>
+</tr>
+<tr>
+<td>贪心</td>
+<td>每步局部最优</td>
+<td>全局最优的保证，换一次排序加一次扫描</td>
+<td>交换论证写不写得出来</td>
+<td>权重或容量让局部选择互相挤占</td>
+</tr>
+<tr>
+<td>动态规划</td>
+<td>已解的子问题</td>
+<td>表格空间，换指数降成多项式</td>
+<td>同一个子问题会不会算第二遍</td>
+<td>子问题不重叠、状态数激增</td>
+</tr>
+</tbody></table>
+<table>
+<thead>
+<tr>
+<th>五条原则</th>
+<th>一句话判据</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>熔断、降级、限流</td>
+<td>下游还剩多少容量，等待预算有多长</td>
+</tr>
+<tr>
+<td>拜占庭将军</td>
+<td>有没有节点会撒谎</td>
+</tr>
+<tr>
+<td>短路求值</td>
+<td>后一半有没有副作用、能不能省</td>
+</tr>
+<tr>
+<td>贪心</td>
+<td>交换论证能不能写出来</td>
+</tr>
+<tr>
+<td>动态规划</td>
+<td>同一个子问题会不会算第二遍</td>
+</tr>
+</tbody></table>
+<p>🐾 <strong>小结</strong>：这一章的五条，停下来的位置各不相同，停下来要付的账却都能数出来。</p>
+<p>熔断、降级、限流看的是等待预算。同样 3600 次请求：不设防超时 1484 次，故障解除后还超时 199 次，30 秒内没恢复；只限流把 1771 次当场拒掉，超时降到 443 次；再加上熔断与降级，超时 192 次、降级返回 632 次，闸门打开两次、放行四次探测。它对账单的抗衡也写在那 208 次里——故障第 20 秒就解除了，固定 5 秒冷却让降级一直延续到第 23.55 秒。</p>
+<p>拜占庭将军看的是票数。口头消息 n&#x3D;3 的 12 组配置里 2 组服从失败，n&#x3D;4 的 32 组全部通过；签名消息在 n&#x3D;3 的 12 组配置里全部通过。配额算术更直白：f&#x3D;1 时 3 个节点的三对配额交集全是 1 个节点，f&#x3D;2 时 6 个节点的 105 对里 45 对可以全是叛徒；多补一个节点，n&#x3D;3f+1，坏配额对归零。</p>
+<p>短路求值看的是顺序。<code>False and ...</code> 与 <code>True or ...</code> 一次都不碰右边，<code>False &amp; ...</code> 照调不误；20 万条带空值的记录，先判空再取值被跳过 6 万次，反序第一条就抛异常；同一个 <code>any</code>，喂生成器消费 1234569 个元素，喂列表推导先算完 200 万个。</p>
+<p>贪心看的是前提。面额 (1,5,10,25) 偏离 0 个金额，(1,3,4) 偏离 24 个，金额 6 多付一枚；0&#x2F;1 背包按性价比 2000 组里偏离 759 组，最大差 20；区间选择无权 2000 &#x2F; 2000 全对，加权之后 1381 组偏离，最大差 17。</p>
+<p>动态规划看的是账本。<code>fib(25)</code> 朴素递归 242785 次调用、26 个不同子问题，备忘录 49 次调用、26 次函数体执行；缓存缩到 2 格，调用涨回 10037 次，3 格就够；编辑距离朴素递归 29737 次调用对 42 个格子；归并排序 2047 次调用、0 个重复子问题。</p>
+<p>五条里，后四条都能先问一个问题再写代码：票够不够、后一半要不要算、前提成不成立、子问题重不重复。第一条要先量三个数：今天的到达速率、下游还剩多少容量、客户端愿意等多久。</p>
+<hr>
+<p><strong>相关阅读</strong>：</p>
+<ul>
+<li><a href="/posts/princ-chapter-15/">计算机原则五讲（十五）：一次改动该落在几个地方</a></li>
+<li><a href="/posts/princ-chapter-11/">计算机原则五讲（十一）：状态归谁管</a></li>
+<li><a href="/posts/princ-chapter-03/">计算机原则五讲（三）：责任放在哪一层</a></li>
+<li><a href="/posts/design-problem-01/">经典程序设计与架构 01：重试风暴与故障恢复</a></li>
+<li><a href="/posts/56b7777/">Python条件表达式：链式比较与短路求值</a></li>
+<li><a href="/posts/eb898813/">Python lru_cache深度解析：用备忘录把递归从指数砍到线性</a></li>
+</ul>
+</article><div class="post-copyright"><div class="post-copyright__author"><span class="post-copyright-meta"><i class="fas fa-circle-user fa-fw"></i>文章作者: </span><span class="post-copyright-info"><a href="https://Hespethorn.github.io/">Hespethorn</a></span></div><div class="post-copyright__type"><span class="post-copyright-meta"><i class="fas fa-square-arrow-up-right fa-fw"></i>文章链接: </span><span class="post-copyright-info"><a href="https://hespethorn.github.io/posts/princ-chapter-16/">https://hespethorn.github.io/posts/princ-chapter-16/</a></span></div><div class="post-copyright__notice"><span class="post-copyright-meta"><i class="fas fa-circle-exclamation fa-fw"></i>版权声明: </span><span class="post-copyright-info">本博客所有文章除特别声明外，均采用 <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/" rel="external nofollow noreferrer" target="_blank">CC BY-NC-SA 4.0</a> 许可协议。转载请注明来源 <a href="https://Hespethorn.github.io" target="_blank">HespethornのBlog</a>！</span></div></div><div class="tag_share"><div class="post-meta__tag-list"><a class="post-meta__tags" href="/tags/%E6%80%A7%E8%83%BD%E4%BC%98%E5%8C%96/">性能优化</a><a class="post-meta__tags" href="/tags/%E7%AE%97%E6%B3%95/">算法</a><a class="post-meta__tags" href="/tags/%E5%88%86%E5%B8%83%E5%BC%8F%E7%B3%BB%E7%BB%9F/">分布式系统</a><a class="post-meta__tags" href="/tags/%E9%99%90%E6%B5%81/">限流</a><a class="post-meta__tags" href="/tags/%E9%AB%98%E5%B9%B6%E5%8F%91/">高并发</a></div><div class="post-share"><div class="social-share" data-image="https://hespethorn.github.io/img/butterfly-icon.png" data-sites="facebook,twitter,wechat,weibo,qq"></div><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/butterfly-extsrc@1.1.4/sharejs/dist/css/share.min.css" media="print" onload="this.media='all'"><script src="https://cdn.jsdelivr.net/npm/butterfly-extsrc@1.1.4/sharejs/dist/js/social-share.min.js" defer></script></div></div><nav class="pagination-post" id="pagination"><a class="pagination-related is-prev" href="/posts/pathscope-01/" title="PathScope：从火焰图分析到调用路径级性能检测"><img class="pagination-art" src="/img/prev-chibi.png" alt="" loading='lazy'><div class="info"><div class="info-1"><div class="info-item-1">上一篇</div><div class="info-item-2">PathScope：从火焰图分析到调用路径级性能检测</div></div><div class="info-2"><div class="info-item-1">一、原始工程问题指标检测盲区性能测试（Performance Testing）通常从进程 CPU 占用率、内存使用量、请求吞吐量和响应延迟等指标入手。这些指标适合描述系统整体的运行状态，也适合用于版本间的性能回归检测（Performance Regression Testing）。但它们并不直接回答一个更细粒度的...</div></div></div></a><a class="pagination-related is-next" href="/posts/ai-news-20261218/" title="AI 新闻速递（周更精选 2026-12-18）"><img class="pagination-art" src="/img/next-chibi.png" alt="" loading='lazy'><div class="info"><div class="info-1"><div class="info-item-1">下一篇</div><div class="info-item-2">AI 新闻速递（周更精选 2026-12-18）</div></div><div class="info-2"><div class="info-item-1"> 本周重大事件：Google DeepMind 把 Gemini 4 智能体集群接进科研流水线，蛋白质结构、酶设计、量子存储证明与仿真加速四项同时报出可量化结果；上海交大 IDPFold2 登上《自然》，首次在单一框架内预测蛋白质动态构象；Databricks 以 2360 亿美元估值拿下 40 亿美元融资；英伟...</div></div></div></a></nav><div class="relatedPosts"><div class="headline"><i class="fas fa-thumbs-up fa-fw"></i><span>相关推荐</span></div><div class="relatedPosts-list"><a class="pagination-related" href="/posts/design-problem-01/" title="经典程序设计与架构 01：重试风暴与故障恢复"><div class="cover" style="background: var(--default-bg-color)"></div><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2026-12-17</div><div class="info-item-2">经典程序设计与架构 01：重试风暴与故障恢复</div></div><div class="info-2"><div class="info-item-1">一、故障放大现象局部故障传播在开发需要跨进程通信的软件时，重试（Retry）往往是处理通信异常最先想到的办法。设备暂时离线、网络连接中断、服务启动尚未完成，都可能通过再次请求恢复正常。 但当调用方由一个增加到多个时，原本合理的局部行为可能产生完全不同的系统结果。假设一组客户端同时访问同一个服务，服务短暂不可用，客...</div></div></div></a><a class="pagination-related" href="/posts/princ-chapter-06/" title="计算机原则五讲（六）：没有免费的优化"><div class="cover" style="background: var(--default-bg-color)"></div><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2026-10-09</div><div class="info-item-2">计算机原则五讲（六）：没有免费的优化</div></div><div class="info-2"><div class="info-item-1">这四条原则看起来分属数据结构、编译优化、组合数学与内存管理，但它们处理的是同一件事：代价守恒，只是分期方式不同。  空间换时间把计算成本提前付掉，换成使用时更便宜的「取」； JIT 把编译成本从启动时分摊到运行期，用预热换稳态吞吐； 鸽巢原理说明容量不够时重复是必然的，代价只能推迟，不能取消； 引用计数与 GC ...</div></div></div></a><a class="pagination-related" href="/posts/princ-chapter-01/" title="计算机原则五讲（一）：这笔投入能换回什么"><div class="cover" style="background: var(--default-bg-color)"></div><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2026-09-04</div><div class="info-item-2">计算机原则五讲（一）：这笔投入能换回什么</div></div><div class="info-2"><div class="info-item-1">把四条原则放进一章，不是为了让篇幅好看。它们分属存储层次、并行计算、统计学与复杂度分析，问的却是同一件事：这笔投入，到底能换回多少。  局部性拿「数据放得近」换掉反复取数的开销； Amdahl 指出「有串行段」会锁住并行的天花板； 二八告诉你收益从来不是均匀分布的，先找那少数位置； 大 O 只承诺增长阶，不承诺当...</div></div></div></a></div></div></div><div class="aside-content" id="aside-content"><div class="post-rail"><div class="card-widget card-info text-center"><div class="avatar-img"><img src="https://hespethorn.github.io/img/butterfly-icon.png" onerror="this.onerror=null;this.src='/img/avatar-chibi.png'" alt="avatar"/ loading='lazy'></div><div class="author-info-name">Hespethorn</div><div class="site-data"><a href="/archives/"><div class="headline">文章</div><div class="length-num">851</div></a><a href="/tags/"><div class="headline">标签</div><div class="length-num">1105</div></a><a href="/categories/"><div class="headline">分类</div><div class="length-num">48</div></a></div><a id="card-info-btn" target="_blank" rel="noopener external nofollow noreferrer" href="https://github.com/Hespethorn"><i class="fab fa-github"></i><span>GitHub</span></a><div class="card-info-social-icons"><a class="social-icon" href="https://github.com/Hespethorn" rel="external nofollow noreferrer" target="_blank" title="Github"><i class="fa-brands fa-github" style="color: #24292e;"></i></a><a class="social-icon" href="mailto:17362995493@163.com" rel="external nofollow noreferrer" target="_blank" title="Email"><i class="fas fa-envelope" style="color: #007bff;"></i></a><a class="social-icon" href="#wechat" target="_blank" title="微信"><i class="fa-brands fa-weixin" style="color: #07C160;"></i></a><a class="social-icon" href="https://www.zhihu.com/people/96-40-70-62-86" rel="external nofollow noreferrer" target="_blank" title="知乎"><i class="fa-brands fa-zhihu" style="color: #0084FF;"></i></a><a class="social-icon" href="/portfolio/" target="_blank" title="主页"><i class="fas fa-house" style="color: #2f7d6d;"></i></a><a class="social-icon" href="/atom.xml" target="_blank" title="RSS"><i class="fas fa-rss" style="color: #f26522;"></i></a></div></div><div class="card-widget card-announcement"><div class="footer-other" style="display: flex; justify-content: center; align-items: center; gap: 20px;"><a href="/portfolio/" title="周成昕的个人主页"><img class="footer-image" src="/img/fox.jpg" alt="fox" style="border-radius: 50%; transition: transform 0.3s ease; width: 50px; height: 50px;" onmouseover="this.style.transform='scale(1.18)'" onmouseout="this.style.transform='scale(1)'"/ loading='lazy'></a><div class="ecg-icon"><i class="fa-solid fa-heart-pulse"></i></div><script>document.addEventListener('DOMContentLoaded', function() {
+  const heartIcon = document.querySelector('.ecg-icon .fa-heart-pulse');
+  let intervalId;
+
+  // 初始设置为每秒 70 次跳动
+  function setHeartRate(bpm) {
+    const interval = 60000 / bpm;
+    clearInterval(intervalId);
+    heartIcon.style.animation = `pulse ${interval}ms infinite`;
+    intervalId = setInterval(() => {
+      heartIcon.classList.toggle('pulse');
+    }, interval / 2);
+  }
+
+  // 初始心率 80 次/分钟
+  setHeartRate(80);
+
+  // 鼠标移入事件，设置为 100 次/分钟
+  heartIcon.parentElement.addEventListener('mouseover', function() {
+    setHeartRate(100);
+  });
+
+  // 鼠标移出事件，恢复为 70 次/分钟
+  heartIcon.parentElement.addEventListener('mouseout', function() {
+    setHeartRate(80);
+  });
+});
+// 添加关键帧动画
+const style = document.createElement('style');
+style.textContent = `
+  @keyframes pulse {
+    0% { transform: scale(1.5); }
+    50% { transform: scale(1.8); }
+    100% { transform: scale(1.5); }
+  }
+  .fa-heart-pulse {
+    color: red; /* 设置心图标为红色 */
+  }
+  .fa-heart-pulse.pulse {
+    animation: pulse;
+  }
+`;
+document.head.appendChild(style);</script><img class="footer-image" src="/img/ciwei.jpg" alt="ciwei" style="border-radius: 50%; transition: transform 0.3s ease; width: 50px; height: 50px;" onmouseover="this.style.transform='scale(1.18)'" onmouseout="this.style.transform='scale(1)'"/ loading='lazy'></div><!-- 确保显示相爱时间元素--><div class="footer-other" style="display: flex; justify-content: center; align-items: center; gap: 15px;"><div id="love-time" style="text-align: center;" data-love-since="2021-08-08T00:00:00"></div><script>// 起点统一读 _config.butterfly.yml 的 love_since，避免与首页侧栏漂移
+const loveTimeElement = document.getElementById('love-time');
+const startDate = new Date(loveTimeElement.dataset.loveSince || '2021-08-08T00:00:00');
+
+function updateLoveTime() {
+  const now = new Date();
+  const diff = now - startDate;
+
+  const seconds = Math.floor(diff / 1000) % 60;
+  const minutes = Math.floor(diff / (1000 * 60)) % 60;
+  const hours = Math.floor(diff / (1000 * 60 * 60)) % 24;
+  const days = Math.floor(diff / (1000 * 60 * 60 * 24));
+  // 使用 innerHTML 结合 <br> 实现换行
+  loveTimeElement.innerHTML = `情丝初系，相思始长<br>${days} 天 ${hours} 时 ${minutes} 分 ${seconds} 秒`;
+}
+
+// 初始调用
+updateLoveTime();
+// 每秒更新一次
+setInterval(updateLoveTime, 1000);</script></div></div><div class="sticky_layout"><div class="card-widget" id="card-toc"><div class="item-headline"><i class="fas fa-stream"></i><span>目录</span><span class="toc-percentage"></span></div><div class="toc-content is-expand"><ol class="toc"><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%B8%80%E3%80%81%E8%BF%87%E8%BD%BD%E7%9A%84%E9%97%B8%E9%97%A8"><span class="toc-number">1.</span> <span class="toc-text">一、过载的闸门</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%BA%8C%E3%80%81%E7%A5%A8%E6%95%B0%E7%9A%84%E4%B8%8B%E9%99%90"><span class="toc-number">2.</span> <span class="toc-text">二、票数的下限</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%B8%89%E3%80%81%E6%B2%A1%E8%B5%B0%E7%9A%84%E5%8D%8A%E8%BE%B9"><span class="toc-number">3.</span> <span class="toc-text">三、没走的半边</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E5%9B%9B%E3%80%81%E4%B8%8D%E5%9B%9E%E5%A4%B4%E7%9A%84%E9%80%89%E6%8B%A9"><span class="toc-number">4.</span> <span class="toc-text">四、不回头的选择</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%BA%94%E3%80%81%E7%AE%97%E8%BF%87%E7%9A%84%E4%B8%8D%E5%86%8D%E7%AE%97"><span class="toc-number">5.</span> <span class="toc-text">五、算过的不再算</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E5%85%AD%E3%80%81%E6%A8%AA%E5%90%91%E5%AF%B9%E7%85%A7"><span class="toc-number">6.</span> <span class="toc-text">六、横向对照</span></a></li></ol></div></div><div class="card-widget card-post-series"><div class="item-headline"><i class="fa-solid fa-layer-group"></i><span>系列文章</span></div><div class="aside-list"><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/princ-chapter-08/" title="计算机原则五讲（八）：同一份东西该存在几处">计算机原则五讲（八）：同一份东西该存在几处</a><time datetime="2026-10-22T16:00:00.000Z" title="发表于 2026-10-23 00:00:00">2026-10-23</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/princ-chapter-02/" title="计算机原则五讲（二）：故障发生时还剩什么保证">计算机原则五讲（二）：故障发生时还剩什么保证</a><time datetime="2026-09-10T16:00:00.000Z" title="发表于 2026-09-11 00:00:00">2026-09-11</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/princ-chapter-09/" title="计算机原则五讲（九）：把负担摊开">计算机原则五讲（九）：把负担摊开</a><time datetime="2026-10-29T16:00:00.000Z" title="发表于 2026-10-30 00:00:00">2026-10-30</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/princ-chapter-06/" title="计算机原则五讲（六）：没有免费的优化">计算机原则五讲（六）：没有免费的优化</a><time datetime="2026-10-08T16:00:00.000Z" title="发表于 2026-10-09 00:00:00">2026-10-09</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/princ-chapter-07/" title="计算机原则五讲（七）：拿什么换什么">计算机原则五讲（七）：拿什么换什么</a><time datetime="2026-10-15T16:00:00.000Z" title="发表于 2026-10-16 00:00:00">2026-10-16</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/princ-chapter-03/" title="计算机原则五讲（三）：责任放在哪一层">计算机原则五讲（三）：责任放在哪一层</a><time datetime="2026-09-17T16:00:00.000Z" title="发表于 2026-09-18 00:00:00">2026-09-18</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/princ-chapter-10/" title="计算机原则五讲（十）：判断在什么时候做">计算机原则五讲（十）：判断在什么时候做</a><time datetime="2026-11-05T16:00:00.000Z" title="发表于 2026-11-06 00:00:00">2026-11-06</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/princ-chapter-12/" title="计算机原则五讲（十二）：省下的开销算在谁账上">计算机原则五讲（十二）：省下的开销算在谁账上</a><time datetime="2026-11-19T16:00:00.000Z" title="发表于 2026-11-20 00:00:00">2026-11-20</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/princ-chapter-16/" title="计算机原则五讲（十六）：算到哪一步就该停">计算机原则五讲（十六）：算到哪一步就该停</a><time datetime="2026-12-17T16:00:00.000Z" title="发表于 2026-12-18 00:00:00">2026-12-18</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/princ-chapter-13/" title="计算机原则五讲（十三）：模块之间该知道多少">计算机原则五讲（十三）：模块之间该知道多少</a><time datetime="2026-11-26T16:00:00.000Z" title="发表于 2026-11-27 00:00:00">2026-11-27</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/princ-chapter-14/" title="计算机原则五讲（十四）：边界画在哪里，跨过去靠什么">计算机原则五讲（十四）：边界画在哪里，跨过去靠什么</a><time datetime="2026-12-03T16:00:00.000Z" title="发表于 2026-12-04 00:00:00">2026-12-04</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/princ-chapter-15/" title="计算机原则五讲（十五）：一次改动该落在几个地方">计算机原则五讲（十五）：一次改动该落在几个地方</a><time datetime="2026-12-10T16:00:00.000Z" title="发表于 2026-12-11 00:00:00">2026-12-11</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/princ-chapter-11/" title="计算机原则五讲（十一）：状态归谁管">计算机原则五讲（十一）：状态归谁管</a><time datetime="2026-11-12T16:00:00.000Z" title="发表于 2026-11-13 00:00:00">2026-11-13</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/princ-chapter-04/" title="计算机原则五讲（四）：把没说出口的约定写下来">计算机原则五讲（四）：把没说出口的约定写下来</a><time datetime="2026-09-24T16:00:00.000Z" title="发表于 2026-09-25 00:00:00">2026-09-25</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/princ-chapter-05/" title="计算机原则五讲（五）：规模一上来，系数说了算">计算机原则五讲（五）：规模一上来，系数说了算</a><time datetime="2026-10-01T16:00:00.000Z" title="发表于 2026-10-02 00:00:00">2026-10-02</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/princ-chapter-01/" title="计算机原则五讲（一）：这笔投入能换回什么">计算机原则五讲（一）：这笔投入能换回什么</a><time datetime="2026-09-03T16:00:00.000Z" title="发表于 2026-09-04 00:00:00">2026-09-04</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/princ0001/" title="每天一个计算机原则：专栏介绍">每天一个计算机原则：专栏介绍</a><time datetime="2026-08-31T16:00:00.000Z" title="发表于 2026-09-01 00:00:00">2026-09-01</time></div></div></div></div><div class="card-widget card-recent-post"><div class="item-headline"><i class="fas fa-history"></i><span>最新文章</span></div><div class="aside-list"><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/classic-engineering-04/" title="从异星工厂谈工业系统的休眠唤醒机制">从异星工厂谈工业系统的休眠唤醒机制</a><time datetime="2026-12-23T16:00:00.000Z" title="发表于 2026-12-24 00:00:00">2026-12-24</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/classic-engineering-03/" title="从吃豆人的行为逻辑谈智能体状态决策">从吃豆人的行为逻辑谈智能体状态决策</a><time datetime="2026-12-20T16:00:00.000Z" title="发表于 2026-12-21 00:00:00">2026-12-21</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/princ-chapter-16/" title="计算机原则五讲（十六）：算到哪一步就该停">计算机原则五讲（十六）：算到哪一步就该停</a><time datetime="2026-12-17T16:00:00.000Z" title="发表于 2026-12-18 00:00:00">2026-12-18</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/ai-news-20261218/" title="AI 新闻速递（周更精选 2026-12-18）">AI 新闻速递（周更精选 2026-12-18）</a><time datetime="2026-12-17T16:00:00.000Z" title="发表于 2026-12-18 00:00:00">2026-12-18</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/classic-engineering-02/" title="从银行家算法谈厂区移动机器人的资源竞争">从银行家算法谈厂区移动机器人的资源竞争</a><time datetime="2026-12-16T16:00:00.000Z" title="发表于 2026-12-17 00:00:00">2026-12-17</time></div></div></div></div></div></div></div></main><footer id="footer"><div id="footer-wrap"><div class="footer-code-wrap"><div class="footer-elegant-code elegant-code" data-elegant-code="data-elegant-code"></div></div></div></footer></div><div id="rightside"><div id="rightside-config-hide"><button id="readmode" type="button" title="阅读模式"><i class="fas fa-book-open"></i></button><button id="darkmode" type="button" title="日间和夜间模式切换"><i class="fas fa-adjust"></i></button><button id="hide-aside-btn" type="button" title="单栏和双栏切换"><i class="fas fa-arrows-alt-h"></i></button></div><div id="rightside-config-show"><button id="rightside-config" type="button" title="设置"><i class="fas fa-cog fa-spin"></i></button><button class="close" id="mobile-toc-button" type="button" title="目录"><i class="fas fa-list-ul"></i></button><a id="to_footer" href="#footer-wrap" title="直达页脚" aria-label="直达页脚"><i class="fas fa-arrow-down"></i></a><button id="go-up" type="button" title="回到顶部"><span class="scroll-percent"></span><i class="fas fa-arrow-up"></i></button></div></div><div><script src="https://cdn.jsdelivr.net/npm/hexo-theme-butterfly@5.3.4/source/js/utils.min.js"></script><script src="https://cdn.jsdelivr.net/npm/hexo-theme-butterfly@5.3.4/source/js/main.min.js"></script><script src="https://cdn.jsdelivr.net/npm/medium-zoom@1.1.0/dist/medium-zoom.min.js"></script><script src="https://cdn.jsdelivr.net/npm/instant.page@5.2.0/instantpage.min.js" type="module"></script><div class="js-pjax"><script>(async () => {
+  const showKatex = () => {
+    document.querySelectorAll('#article-container .katex').forEach(el => el.classList.add('katex-show'))
+  }
+
+  if (!window.katex_js_css) {
+    window.katex_js_css = true
+    await btf.getCSS('https://cdn.jsdelivr.net/npm/katex@0.16.21/dist/katex.min.css')
+    if (false) {
+      await btf.getScript('https://cdn.jsdelivr.net/npm/katex@0.16.21/dist/contrib/copy-tex.min.js')
+    }
+  }
+
+  showKatex()
+})()</script><script>(() => {
+  const runMermaid = ele => {
+    window.loadMermaid = true
+    const theme = document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'default'
+
+    ele.forEach((item, index) => {
+      const mermaidSrc = item.firstElementChild
+      const mermaidThemeConfig = `%%{init:{ 'theme':'${theme}'}}%%\n`
+      const mermaidID = `mermaid-${index}`
+      const mermaidDefinition = mermaidThemeConfig + mermaidSrc.textContent
+
+      const renderFn = mermaid.render(mermaidID, mermaidDefinition)
+      const renderMermaid = svg => {
+        mermaidSrc.insertAdjacentHTML('afterend', svg)
+      }
+
+      // mermaid v9 and v10 compatibility
+      typeof renderFn === 'string' ? renderMermaid(renderFn) : renderFn.then(({ svg }) => renderMermaid(svg))
+    })
+  }
+
+  const codeToMermaid = () => {
+    const codeMermaidEle = document.querySelectorAll('pre > code.mermaid')
+    if (codeMermaidEle.length === 0) return
+
+    codeMermaidEle.forEach(ele => {
+      const preEle = document.createElement('pre')
+      preEle.className = 'mermaid-src'
+      preEle.hidden = true
+      preEle.textContent = ele.textContent
+      const newEle = document.createElement('div')
+      newEle.className = 'mermaid-wrap'
+      newEle.appendChild(preEle)
+      ele.parentNode.replaceWith(newEle)
+    })
+  }
+
+  const loadMermaid = () => {
+    if (true) codeToMermaid()
+    const $mermaid = document.querySelectorAll('#article-container .mermaid-wrap')
+    if ($mermaid.length === 0) return
+
+    const runMermaidFn = () => runMermaid($mermaid)
+    btf.addGlobalFn('themeChange', runMermaidFn, 'mermaid')
+    window.loadMermaid ? runMermaidFn() : btf.getScript('https://cdn.jsdelivr.net/npm/mermaid@11.4.1/dist/mermaid.min.js').then(runMermaidFn)
+  }
+
+  btf.addGlobalFn('encrypt', loadMermaid, 'mermaid')
+  window.pjax ? loadMermaid() : document.addEventListener('DOMContentLoaded', loadMermaid)
+})()</script><script>(() => {
+  const applyThemeDefaultsConfig = theme => {
+    if (theme === 'dark-mode') {
+      Chart.defaults.color = "rgba(255, 255, 255, 0.8)"
+      Chart.defaults.borderColor = "rgba(255, 255, 255, 0.2)"
+      Chart.defaults.scale.ticks.backdropColor = "transparent"
+    } else {
+      Chart.defaults.color = "rgba(0, 0, 0, 0.8)"
+      Chart.defaults.borderColor = "rgba(0, 0, 0, 0.1)"
+      Chart.defaults.scale.ticks.backdropColor = "transparent"
+    }
+  }
+
+  // Recursively traverse the config object and automatically apply theme-specific color schemes
+  const applyThemeConfig = (obj, theme) => {
+    if (typeof obj !== 'object' || obj === null) return
+
+    Object.keys(obj).forEach(key => {
+      const value = obj[key]
+      // If the property is an object and has theme-specific options, apply them
+      if (typeof value === 'object' && value !== null) {
+        if (value[theme]) {
+          obj[key] = value[theme] // Apply the value for the current theme
+        } else {
+          // Recursively process child objects
+          applyThemeConfig(value, theme)
+        }
+      }
+    })
+  }
+
+  const runChartJS = ele => {
+    window.loadChartJS = true
+
+    Array.from(ele).forEach((item, index) => {
+      const chartSrc = item.firstElementChild
+      const chartID = item.getAttribute('data-chartjs-id') || ('chartjs-' + index) // Use custom ID or default ID
+      const width = item.getAttribute('data-width')
+      const existingCanvas = document.getElementById(chartID)
+
+      // If a canvas already exists, remove it to avoid rendering duplicates
+      if (existingCanvas) {
+          existingCanvas.parentNode.remove()
+      }
+
+      const chartDefinition = chartSrc.textContent
+      const canvas = document.createElement('canvas')
+      canvas.id = chartID
+
+      const div = document.createElement('div')
+      div.className = 'chartjs-wrap'
+
+      if (width) {
+        div.style.width = width
+      }
+
+      div.appendChild(canvas)
+      chartSrc.insertAdjacentElement('afterend', div)
+
+      const ctx = document.getElementById(chartID).getContext('2d')
+
+      const config = JSON.parse(chartDefinition)
+
+      const theme = document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark-mode' : 'light-mode'
+
+      // Set default styles (initial setup)
+      applyThemeDefaultsConfig(theme)
+
+      // Automatically traverse the config and apply dual-mode color schemes
+      applyThemeConfig(config, theme)
+
+      new Chart(ctx, config)
+    })
+  }
+
+  const loadChartJS = () => {
+    const chartJSEle = document.querySelectorAll('#article-container .chartjs-container')
+    if (chartJSEle.length === 0) return
+
+    window.loadChartJS ? runChartJS(chartJSEle) : btf.getScript('https://cdn.jsdelivr.net/npm/chart.js@4.4.8/dist/chart.umd.min.js').then(() => runChartJS(chartJSEle))
+  }
+
+  // Listen for theme change events
+  btf.addGlobalFn('themeChange', loadChartJS, 'chartjs')
+  btf.addGlobalFn('encrypt', loadChartJS, 'chartjs')
+
+  window.pjax ? loadChartJS() : document.addEventListener('DOMContentLoaded', loadChartJS)
+})()</script></div><script data-pjax src="/self/link-loader.js"></script><script data-pjax src="/self/bubble-animation.js"></script><script data-pjax src="/self/contact-popup.js"></script><script data-pjax src="/self/elegant-code.js"></script><script data-pjax src="/self/footer-jump.js"></script><script data-pjax src="/self/home-rail-love.js"></script><script data-pjax src="/self/post-rail.js"></script><script src="https://cdn.jsdelivr.net/npm/butterfly-extsrc@1.1.4/dist/activate-power-mode.min.js"></script><script>POWERMODE.colorful = false;
+POWERMODE.shake = false;
+POWERMODE.mobile = false;
+document.body.addEventListener('input', POWERMODE);
+</script><script src="https://cdn.jsdelivr.net/npm/pjax@0.2.8/pjax.min.js"></script><script>(() => {
+  const pjaxSelectors = ["head > title","#config-diff","#body-wrap","#rightside-config-hide","#rightside-config-show",".js-pjax"]
+
+  window.pjax = new Pjax({
+    elements: 'a:not([target="_blank"]):not([href="/portfolio/"])',
+    selectors: pjaxSelectors,
+    cacheBust: false,
+    analytics: true,
+    scrollRestoration: false
+  })
+
+  const triggerPjaxFn = (val) => {
+    if (!val) return
+    Object.values(val).forEach(fn => fn())
+  }
+
+  document.addEventListener('pjax:send', () => {
+    // removeEventListener
+    btf.removeGlobalFnEvent('pjaxSendOnce')
+    btf.removeGlobalFnEvent('themeChange')
+
+    // reset readmode
+    const $bodyClassList = document.body.classList
+    if ($bodyClassList.contains('read-mode')) $bodyClassList.remove('read-mode')
+
+    triggerPjaxFn(window.globalFn.pjaxSend)
+  })
+
+  document.addEventListener('pjax:complete', () => {
+    btf.removeGlobalFnEvent('pjaxCompleteOnce')
+    document.querySelectorAll('script[data-pjax]').forEach(item => {
+      const newScript = document.createElement('script')
+      const content = item.text || item.textContent || item.innerHTML || ""
+      Array.from(item.attributes).forEach(attr => newScript.setAttribute(attr.name, attr.value))
+      newScript.appendChild(document.createTextNode(content))
+      item.parentNode.replaceChild(newScript, item)
+    })
+
+    triggerPjaxFn(window.globalFn.pjaxComplete)
+  })
+
+  document.addEventListener('pjax:error', e => {
+    if (e.request.status === 404) {
+      const usePjax = true
+      true 
+        ? (usePjax ? pjax.loadUrl('/404') : window.location.href = '/404')
+        : window.location.href = e.request.responseURL
+    }
+  })
+})()</script><div id="local-search"><div class="search-dialog"><nav class="search-nav"><span class="search-dialog-title">搜索</span><span id="loading-status"></span><button class="search-close-button"><i class="fas fa-times"></i></button></nav><div class="text-center" id="loading-database"><i class="fas fa-spinner fa-pulse"></i><span>  数据加载中</span></div><div class="search-wrap"><div id="local-search-input"><div class="local-search-box"><input class="local-search-box--input" placeholder="搜索文章" type="text"/></div></div><hr/><div id="local-search-results"></div><div id="local-search-stats-wrap"></div></div></div><div id="search-mask"></div><script src="/js/search/local-search.js"></script></div></div></body></html>
