@@ -1,0 +1,690 @@
+<!DOCTYPE html><html lang="zh-CN" data-theme="light"><head><meta charset="UTF-8"><meta http-equiv="X-UA-Compatible" content="IE=edge"><meta name="viewport" content="width=device-width, initial-scale=1.0,viewport-fit=cover"><title>从编译器中间表示谈具身智能的意图表达 | HespethornのBlog</title><meta name="author" content="Hespethorn"><meta name="copyright" content="Hespethorn"><meta name="format-detection" content="telephone=no"><meta name="theme-color" content="#F4F7F4"><meta name="description" content="一、意图表达问题语言与执行具身智能（Embodied Intelligence）系统需要把人的目标转换为能够在环境中实施的任务。对于厂区巡检而言，操作人员可能只提出「检查指定工位并生成报告」，而软件必须理解检查对象、所需信息、设备能力以及报告的生成条件。 语言能够省略大量上下文。同一个工位名称可能在不同厂房出现，「检查」也可能分别表示读取现有观测、执行一次检测任务或等待人工确认。对人而言，这些歧义">
+<meta property="og:type" content="article">
+<meta property="og:title" content="从编译器中间表示谈具身智能的意图表达">
+<meta property="og:url" content="https://hespethorn.github.io/posts/classic-engineering-05/">
+<meta property="og:site_name" content="HespethornのBlog">
+<meta property="og:description" content="一、意图表达问题语言与执行具身智能（Embodied Intelligence）系统需要把人的目标转换为能够在环境中实施的任务。对于厂区巡检而言，操作人员可能只提出「检查指定工位并生成报告」，而软件必须理解检查对象、所需信息、设备能力以及报告的生成条件。 语言能够省略大量上下文。同一个工位名称可能在不同厂房出现，「检查」也可能分别表示读取现有观测、执行一次检测任务或等待人工确认。对人而言，这些歧义">
+<meta property="og:locale" content="zh_CN">
+<meta property="og:image" content="https://hespethorn.github.io/img/butterfly-icon.png">
+<meta property="article:published_time" content="2026-12-22T16:00:00.000Z">
+<meta property="article:modified_time" content="2026-12-24T01:15:16.355Z">
+<meta property="article:author" content="Hespethorn">
+<meta property="article:tag" content="系统设计">
+<meta property="article:tag" content="架构设计">
+<meta property="article:tag" content="工程实践">
+<meta property="article:tag" content="C++">
+<meta property="article:tag" content="智能体">
+<meta name="twitter:card" content="summary">
+<meta name="twitter:image" content="https://hespethorn.github.io/img/butterfly-icon.png"><script type="application/ld+json">{
+  "@context": "https://schema.org",
+  "@type": "BlogPosting",
+  "headline": "从编译器中间表示谈具身智能的意图表达",
+  "url": "https://hespethorn.github.io/posts/classic-engineering-05/",
+  "image": "https://hespethorn.github.io/img/butterfly-icon.png",
+  "datePublished": "2026-12-22T16:00:00.000Z",
+  "dateModified": "2026-12-24T01:15:16.355Z",
+  "author": [
+    {
+      "@type": "Person",
+      "name": "Hespethorn",
+      "url": "https://Hespethorn.github.io/"
+    }
+  ]
+}</script><link rel="shortcut icon" href="/img/favicon.png"><link rel="canonical" href="https://hespethorn.github.io/posts/classic-engineering-05/"><link rel="preconnect" href="//cdn.jsdelivr.net"/><link rel="preconnect" href="//www.google-analytics.com" crossorigin=""/><meta/><meta/><meta/><!-- 引入 ECharts 库--><script src="https://cdn.jsdelivr.net/npm/echarts@5.4.3/dist/echarts.min.js"></script><link rel="stylesheet" href="/css/index.css?v=5.3.4"><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fortawesome/fontawesome-free@6.7.2/css/all.min.css"><script>
+    (() => {
+      
+    const saveToLocal = {
+      set: (key, value, ttl) => {
+        if (!ttl) return
+        const expiry = Date.now() + ttl * 86400000
+        localStorage.setItem(key, JSON.stringify({ value, expiry }))
+      },
+      get: key => {
+        const itemStr = localStorage.getItem(key)
+        if (!itemStr) return undefined
+        const { value, expiry } = JSON.parse(itemStr)
+        if (Date.now() > expiry) {
+          localStorage.removeItem(key)
+          return undefined
+        }
+        return value
+      }
+    }
+
+    window.btf = {
+      saveToLocal,
+      getScript: (url, attr = {}) => new Promise((resolve, reject) => {
+        const script = document.createElement('script')
+        script.src = url
+        script.async = true
+        Object.entries(attr).forEach(([key, val]) => script.setAttribute(key, val))
+        script.onload = script.onreadystatechange = () => {
+          if (!script.readyState || /loaded|complete/.test(script.readyState)) resolve()
+        }
+        script.onerror = reject
+        document.head.appendChild(script)
+      }),
+      getCSS: (url, id) => new Promise((resolve, reject) => {
+        const link = document.createElement('link')
+        link.rel = 'stylesheet'
+        link.href = url
+        if (id) link.id = id
+        link.onload = link.onreadystatechange = () => {
+          if (!link.readyState || /loaded|complete/.test(link.readyState)) resolve()
+        }
+        link.onerror = reject
+        document.head.appendChild(link)
+      }),
+      addGlobalFn: (key, fn, name = false, parent = window) => {
+        if (!true && key.startsWith('pjax')) return
+        const globalFn = parent.globalFn || {}
+        globalFn[key] = globalFn[key] || {}
+        globalFn[key][name || Object.keys(globalFn[key]).length] = fn
+        parent.globalFn = globalFn
+      }
+    }
+  
+      
+      const activateDarkMode = () => {
+        document.documentElement.setAttribute('data-theme', 'dark')
+        if (document.querySelector('meta[name="theme-color"]') !== null) {
+          document.querySelector('meta[name="theme-color"]').setAttribute('content', '#1E3A33')
+        }
+      }
+      const activateLightMode = () => {
+        document.documentElement.setAttribute('data-theme', 'light')
+        if (document.querySelector('meta[name="theme-color"]') !== null) {
+          document.querySelector('meta[name="theme-color"]').setAttribute('content', '#F4F7F4')
+        }
+      }
+
+      btf.activateDarkMode = activateDarkMode
+      btf.activateLightMode = activateLightMode
+
+      const theme = saveToLocal.get('theme')
+    
+          const mediaQueryDark = window.matchMedia('(prefers-color-scheme: dark)')
+          const mediaQueryLight = window.matchMedia('(prefers-color-scheme: light)')
+
+          if (theme === undefined) {
+            if (mediaQueryLight.matches) activateLightMode()
+            else if (mediaQueryDark.matches) activateDarkMode()
+            else {
+              const hour = new Date().getHours()
+              const isNight = hour <= 8 || hour >= 22
+              isNight ? activateDarkMode() : activateLightMode()
+            }
+            mediaQueryDark.addEventListener('change', () => {
+              if (saveToLocal.get('theme') === undefined) {
+                e.matches ? activateDarkMode() : activateLightMode()
+              }
+            })
+          } else {
+            theme === 'light' ? activateLightMode() : activateDarkMode()
+          }
+        
+      
+      const asideStatus = saveToLocal.get('aside-status')
+      if (asideStatus !== undefined) {
+        document.documentElement.classList.toggle('hide-aside', asideStatus === 'hide')
+      }
+    
+      
+    const detectApple = () => {
+      if (/iPad|iPhone|iPod|Macintosh/.test(navigator.userAgent)) {
+        document.documentElement.classList.add('apple')
+      }
+    }
+    detectApple()
+  
+    })()
+  </script><script async="async" src="https://www.googletagmanager.com/gtag/js?id=G-3GPB0TM8JH"></script><script>window.dataLayer = window.dataLayer || []
+function gtag(){dataLayer.push(arguments)}
+gtag('js', new Date())
+gtag('config', 'G-3GPB0TM8JH')
+btf.addGlobalFn('pjaxComplete', () => {
+  gtag('config', 'G-3GPB0TM8JH', {'page_path': window.location.pathname})
+}, 'google_analytics')
+</script><script>const GLOBAL_CONFIG = {
+  root: '/',
+  algolia: undefined,
+  localSearch: {"path":"/search.xml","preload":false,"top_n_per_article":1,"unescape":false,"languages":{"hits_empty":"未找到符合您查询的内容：${query}","hits_stats":"共找到 ${hits} 篇文章"}},
+  translate: undefined,
+  highlight: {"plugin":"highlight.js","highlightCopy":true,"highlightLang":true,"highlightHeightLimit":null,"highlightFullpage":true,"highlightMacStyle":true},
+  copy: {
+    success: '复制成功',
+    error: '复制失败',
+    noSupport: '浏览器不支持'
+  },
+  relativeDate: {
+    homepage: false,
+    post: false
+  },
+  runtime: '天',
+  dateSuffix: {
+    just: '刚刚',
+    min: '分钟前',
+    hour: '小时前',
+    day: '天前',
+    month: '个月前'
+  },
+  copyright: undefined,
+  lightbox: 'medium_zoom',
+  Snackbar: undefined,
+  infinitegrid: {
+    js: 'https://cdn.jsdelivr.net/npm/@egjs/infinitegrid@4.12.0/dist/infinitegrid.min.js',
+    buttonText: '加载更多'
+  },
+  isPhotoFigcaption: false,
+  islazyloadPlugin: false,
+  isAnchor: false,
+  percent: {
+    toc: true,
+    rightside: true,
+  },
+  autoDarkmode: true
+}</script><script id="config-diff">var GLOBAL_CONFIG_SITE = {
+  title: '从编译器中间表示谈具身智能的意图表达',
+  isHighlightShrink: false,
+  isToc: true,
+  pageType: 'post'
+}</script><link href="/self/btf.css" rel="stylesheet"><link href="/self/base.css" rel="stylesheet"><link href="/self/redesign.css" rel="stylesheet"><link href="/self/contact-popup.css" rel="stylesheet"><link href="/self/elegant-code.css" rel="stylesheet"><link href="/self/line-pages.css" rel="stylesheet"><script src="https://cdn.jsdelivr.net/npm/jquery@3.6.0/dist/jquery.min.js"></script><link rel="alternate" href="/atom.xml" title="HespethornのBlog" type="application/atom+xml">
+</head><body><div id="web_bg" style="background-color: #edf2ec;"></div><div id="sidebar"><div id="menu-mask"></div><div id="sidebar-menus"><div class="avatar-img text-center"><img src="https://hespethorn.github.io/img/butterfly-icon.png" onerror="this.onerror=null;this.src='/img/avatar-chibi.png'" alt="avatar"/ loading='lazy'></div><div class="site-data text-center"><a href="/archives/"><div class="headline">文章</div><div class="length-num">860</div></a><a href="/tags/"><div class="headline">标签</div><div class="length-num">1105</div></a><a href="/categories/"><div class="headline">分类</div><div class="length-num">51</div></a></div><div class="menus_items"><div class="menus_item"><a class="site-page" href="/"><i class="fa-fw fas fa-home"></i><span> 首页</span></a></div><div class="menus_item"><a class="site-page" href="/categories/"><i class="fa-fw fas fa-layer-group"></i><span> 目录</span></a></div><div class="menus_item"><a class="site-page" href="/archives/"><i class="fa-fw fas fa-file-lines"></i><span> 归档</span></a></div><div class="menus_item"><a class="site-page" href="/tags/"><i class="fa-fw fas fa-tags"></i><span> 标签</span></a></div><div class="menus_item"><a class="site-page" href="/about/"><i class="fa-fw fas fa-user"></i><span> 关于</span></a></div><div class="menus_item"><a class="site-page" href="/portfolio/"><i class="fa-fw fas fa-id-card"></i><span> 个人主页</span></a></div><div class="menus_item"><span class="site-page group"><i class="fa-fw fas fa-envelope"></i><span> 家书</span><i class="fas fa-chevron-down"></i></span><ul class="menus_item_child"><li><a class="site-page child" href="/posts/FamilyProse/"><i class="fa-fw fas fa-book"></i><span> 父亲的与子书</span></a></li><li><a class="site-page child" href="/posts/LoveDays/"><i class="fa-fw fas fa-heart"></i><span> 给女友的情书</span></a></li></ul></div></div></div></div><div class="post" id="body-wrap"><header class="post-bg" id="page-header" style="background-image: url(/img/hero-fuhua.jpg);"><nav id="nav"><span id="blog-info"><a class="nav-site-title" href="/"><img class="site-icon" src="/img/chibi-2.png" alt="Logo" loading='lazy'><span class="site-name">HespethornのBlog</span></a><a class="nav-page-title" href="/"><span class="site-name">从编译器中间表示谈具身智能的意图表达</span></a></span><div id="menus"><div id="search-button"><span class="site-page social-icon search"><i class="fas fa-search fa-fw"></i><span> 搜索</span></span></div><div class="menus_items"><div class="menus_item"><a class="site-page" href="/"><i class="fa-fw fas fa-home"></i><span> 首页</span></a></div><div class="menus_item"><a class="site-page" href="/categories/"><i class="fa-fw fas fa-layer-group"></i><span> 目录</span></a></div><div class="menus_item"><a class="site-page" href="/archives/"><i class="fa-fw fas fa-file-lines"></i><span> 归档</span></a></div><div class="menus_item"><a class="site-page" href="/tags/"><i class="fa-fw fas fa-tags"></i><span> 标签</span></a></div><div class="menus_item"><a class="site-page" href="/about/"><i class="fa-fw fas fa-user"></i><span> 关于</span></a></div><div class="menus_item"><a class="site-page" href="/portfolio/"><i class="fa-fw fas fa-id-card"></i><span> 个人主页</span></a></div><div class="menus_item"><span class="site-page group"><i class="fa-fw fas fa-envelope"></i><span> 家书</span><i class="fas fa-chevron-down"></i></span><ul class="menus_item_child"><li><a class="site-page child" href="/posts/FamilyProse/"><i class="fa-fw fas fa-book"></i><span> 父亲的与子书</span></a></li><li><a class="site-page child" href="/posts/LoveDays/"><i class="fa-fw fas fa-heart"></i><span> 给女友的情书</span></a></li></ul></div></div><div id="toggle-menu"><span class="site-page"><i class="fas fa-bars fa-fw"></i></span></div></div></nav><div class="hero-corner-mask"></div><div id="post-info"><h1 class="post-title">从编译器中间表示谈具身智能的意图表达</h1><div id="post-meta"><div class="meta-firstline"><span class="post-meta-date"><i class="fa-fw post-meta-icon far fa-calendar-alt"></i><span class="post-meta-label">发表于</span><time datetime="2026-12-22T16:00:00.000Z" title="发表于 2026-12-23 00:00:00">2026-12-23</time></span><span class="post-meta-categories"><span class="post-meta-separator">|</span><i class="fas fa-inbox fa-fw post-meta-icon"></i><a class="post-meta-categories" href="/categories/Classic-Engineering/">Classic-Engineering</a><i class="fas fa-angle-right post-meta-separator"></i><i class="fas fa-inbox fa-fw post-meta-icon"></i><a class="post-meta-categories" href="/categories/Classic-Engineering/%E7%BB%8F%E5%85%B8%E6%8A%80%E6%9C%AF%E7%9A%84%E5%B7%A5%E7%A8%8B%E5%86%8D%E5%8F%91%E7%8E%B0/">经典技术的工程再发现</a></span></div><div class="meta-secondline"><span class="post-meta-separator">|</span><span class="post-meta-wordcount"><i class="far fa-file-word fa-fw post-meta-icon"></i><span class="post-meta-label">总字数:</span><span class="word-count">5.2k</span><span class="post-meta-separator">|</span><i class="far fa-clock fa-fw post-meta-icon"></i><span class="post-meta-label">阅读时长:</span><span>17分钟</span></span></div></div></div></header><main class="layout" id="content-inner"><div id="post"><article class="container post-content" id="article-container"><h2 id="一、意图表达问题"><a href="#一、意图表达问题" class="headerlink" title="一、意图表达问题"></a>一、意图表达问题</h2><h3 id="语言与执行"><a href="#语言与执行" class="headerlink" title="语言与执行"></a>语言与执行</h3><p>具身智能（Embodied Intelligence）系统需要把人的目标转换为能够在环境中实施的任务。对于厂区巡检而言，操作人员可能只提出「检查指定工位并生成报告」，而软件必须理解检查对象、所需信息、设备能力以及报告的生成条件。</p>
+<p>语言能够省略大量上下文。同一个工位名称可能在不同厂房出现，「检查」也可能分别表示读取现有观测、执行一次检测任务或等待人工确认。对人而言，这些歧义可以借助现场交流逐渐消除；对于计算机而言，如果缺少明确的执行语义，同一段字符串就可能被不同模块解释成不同的操作。</p>
+<p>一种直接设计是让大语言模型（Large Language Model，LLM）输出设备接口所需的参数，然后由应用程序调用对应接口。这适合能力范围很小、接口含义稳定的演示。随着设备类型增加，模型输出将逐渐依赖具体设备的接口名称、参数单位和错误处理方式。设备接口发生变化时，上层任务表达也会受到影响。</p>
+<p>这种耦合不是具身智能独有的问题。几十年来，编译器一直面对类似的转换需求：高级语言描述程序意图，目标机器提供不同的执行能力，二者之间需要明确的语义边界。</p>
+<h3 id="历史机制考据"><a href="#历史机制考据" class="headerlink" title="历史机制考据"></a>历史机制考据</h3><p>中间表示（Intermediate Representation，IR）是编译器用于表达程序及实施分析、转换的重要机制。高级语言不必直接映射到目标机器指令，而可以先转换为一种具有明确结构和语义的内部表示。</p>
+<p><a target="_blank" rel="noopener external nofollow noreferrer" href="https://llvm.org/docs/LangRef.html">LLVM 语言参考手册</a>定义了带类型的中间表示及其良构性要求。LLVM 采用静态单赋值形式（Static Single Assignment，SSA），其中每个 SSA 值只有一个定义，但这不意味着内存中的状态不能变化。编译器能够利用定义与使用之间的关系开展分析。</p>
+<p><a target="_blank" rel="noopener external nofollow noreferrer" href="https://mlir.llvm.org/docs/LangRef/">MLIR 语言参考手册</a>进一步展示了操作、类型、属性和方言（Dialect）等抽象。不同领域可以拥有不同层次的表达，并通过渐进降低（Lowering）转换为较低层次的表示。</p>
+<p>这些公开机制提供了一种设计参照，但不能建立具身智能与 LLVM 之间的历史继承关系。本文使用独立的民用厂区观测任务，讨论编译器的表示与验证思想如何迁移到智能体软件。</p>
+<p><strong>本质一句话：中间表示为高层意图与底层能力建立明确的语义边界。</strong></p>
+<h2 id="二、中间表示模型"><a href="#二、中间表示模型" class="headerlink" title="二、中间表示模型"></a>二、中间表示模型</h2><h3 id="类型与操作"><a href="#类型与操作" class="headerlink" title="类型与操作"></a>类型与操作</h3><p>用结构化数据替代字符串只是第一步。一个表示能够被称为具有领域语义的中间表示，还需要明确其合法操作、操作数类型、状态依赖和执行效果。</p>
+<p>设任务程序由一组操作组成：</p>
+<p><span class="katex-display"><span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.6833em;"></span><span class="mord mathnormal" style="margin-right:0.13889em;">P</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:1em;vertical-align:-0.25em;"></span><span class="mopen">(</span><span class="mord"><span class="mord mathnormal">a</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3011em;"><span style="top:-2.55em;margin-left:0em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="sizing reset-size6 size3 mtight"><span class="mord mtight">1</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mpunct">,</span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mord"><span class="mord mathnormal">a</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3011em;"><span style="top:-2.55em;margin-left:0em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="sizing reset-size6 size3 mtight"><span class="mord mtight">2</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mpunct">,</span><span class="mspace" style="margin-right:0.1667em;"></span><span class="minner">…</span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mpunct">,</span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mord"><span class="mord mathnormal">a</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.1514em;"><span style="top:-2.55em;margin-left:0em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight">n</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mclose">)</span></span></span></span></span></p>
+<p>每个操作可以抽象为：</p>
+<p><span class="katex-display"><span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.4306em;"></span><span class="mord mathnormal">a</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:1em;vertical-align:-0.25em;"></span><span class="mopen">(</span><span class="mord mathnormal">o</span><span class="mord mathnormal">p</span><span class="mpunct">,</span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mord mathnormal">a</span><span class="mord mathnormal" style="margin-right:0.02778em;">r</span><span class="mord mathnormal" style="margin-right:0.03588em;">g</span><span class="mord mathnormal">s</span><span class="mclose">)</span></span></span></span></span></p>
+<p>其中，<span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.625em;vertical-align:-0.1944em;"></span><span class="mord mathnormal">o</span><span class="mord mathnormal">p</span></span></span></span> 表示操作语义，<span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.625em;vertical-align:-0.1944em;"></span><span class="mord mathnormal">a</span><span class="mord mathnormal" style="margin-right:0.02778em;">r</span><span class="mord mathnormal" style="margin-right:0.03588em;">g</span><span class="mord mathnormal">s</span></span></span></span> 表示经过约束的参数。本文仅定义两种离线操作：读取工位已有模拟观测，以及根据该观测形成报告。</p>
+<p><code>Inspect(station)</code> 在教学模型中只读取一个快照中的观测值，并不要求真实设备移动、采样或改变工作环境。<code>Report(station)</code> 读取本次任务已经取得的观测记录。二者都使用工位身份作为参数，但拥有不同的前置条件与结果含义。</p>
+<p>如果将这些操作全部表示为字符串，后续模块必须重复辨识操作名称、参数数量和参数含义。采用带类型的结构之后，解析过程只需完成一次；不识别的操作能够在进入执行模型之前被拒绝。</p>
+<h3 id="状态转换关系"><a href="#状态转换关系" class="headerlink" title="状态转换关系"></a>状态转换关系</h3><p>设 <span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.4306em;"></span><span class="mord mathnormal">s</span></span></span></span> 表示任务所依赖的环境快照，<span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.4306em;"></span><span class="mord mathnormal">e</span></span></span></span> 表示当前任务已经获得的观测证据，定义任务状态为：</p>
+<p><span class="katex-display"><span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.4306em;"></span><span class="mord mathnormal">x</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:1em;vertical-align:-0.25em;"></span><span class="mopen">(</span><span class="mord mathnormal">s</span><span class="mpunct">,</span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mord mathnormal">e</span><span class="mclose">)</span></span></span></span></span></p>
+<p>操作的前置条件记为 <span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.8333em;vertical-align:-0.15em;"></span><span class="mord mathnormal" style="margin-right:0.13889em;">P</span><span class="mord mathnormal" style="margin-right:0.02778em;">r</span><span class="mord"><span class="mord mathnormal">e</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.1514em;"><span style="top:-2.55em;margin-left:0em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight">a</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span></span></span></span>，状态转换函数记为 <span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.8333em;vertical-align:-0.15em;"></span><span class="mord"><span class="mord mathnormal" style="margin-right:0.13889em;">T</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.1514em;"><span style="top:-2.55em;margin-left:-0.1389em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight">a</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span></span></span></span>：</p>
+<p><span class="katex-display"><span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.8333em;vertical-align:-0.15em;"></span><span class="mord"><span class="mord mathnormal" style="margin-right:0.13889em;">T</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.1514em;"><span style="top:-2.55em;margin-left:-0.1389em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight">a</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">:</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.6833em;"></span><span class="mord mathnormal" style="margin-right:0.07847em;">X</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">⇀</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.6833em;"></span><span class="mord mathnormal" style="margin-right:0.07847em;">X</span></span></span></span></span></p>
+<p>部分函数符号表示转换并非对所有状态都有定义。只有 <span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:1em;vertical-align:-0.25em;"></span><span class="mord mathnormal" style="margin-right:0.13889em;">P</span><span class="mord mathnormal" style="margin-right:0.02778em;">r</span><span class="mord"><span class="mord mathnormal">e</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.1514em;"><span style="top:-2.55em;margin-left:0em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight">a</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mopen">(</span><span class="mord mathnormal">x</span><span class="mclose">)</span></span></span></span> 成立，操作才具有本文模型中的有效转换。</p>
+<p>对于检查操作，前置条件包含目标身份存在、观测可用；成功后的逻辑效果是在本次任务的证据集合中记录该目标的读数。对于报告操作，前置条件是已经获得了对应目标的证据，而不是仅仅存在某个历史数值。</p>
+<p>因此，即使两条操作的参数类型相同，也不能任意交换它们的顺序。报告依赖检查的逻辑结果，这类似于程序中使用某个值之前需要存在有效定义。</p>
+<table>
+<thead>
+<tr>
+<th>操作</th>
+<th>类型约束</th>
+<th>前置条件</th>
+<th>模拟效果</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Inspect</td>
+<td>工位身份</td>
+<td>目标存在、观测可用</td>
+<td>记录本次任务的读数</td>
+</tr>
+<tr>
+<td>Report</td>
+<td>工位身份</td>
+<td>本次任务已有对应记录</td>
+<td>生成模拟报告</td>
+</tr>
+<tr>
+<td>未知操作</td>
+<td>无合法类型</td>
+<td>不成立</td>
+<td>解析阶段拒绝</td>
+</tr>
+</tbody></table>
+<p><strong>本质一句话：任务中间表示不仅描述做什么，还必须表达该操作在什么状态下具有有效语义。</strong></p>
+<h2 id="三、语义迁移边界"><a href="#三、语义迁移边界" class="headerlink" title="三、语义迁移边界"></a>三、语义迁移边界</h2><h3 id="分层合法判定"><a href="#分层合法判定" class="headerlink" title="分层合法判定"></a>分层合法判定</h3><p>编译器中能够被解析的代码未必具有良构的 IR；同样，符合 JSON Schema 的智能体输出未必能够完成实际业务。</p>
+<p>例如，<code>report station-a</code> 在形式上符合本文语法，目标工位也可能存在，但如果任务尚未取得该工位的观测证据，报告就不具有要求的业务含义。</p>
+<p>因此需要区分三个层次——格式合法性、业务语义合法性以及环境可执行性。</p>
+<table>
+<thead>
+<tr>
+<th>检查层次</th>
+<th>核心问题</th>
+<th>示例</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>语法检查</td>
+<td>能否识别操作和参数</td>
+<td>是否存在未知操作或额外字段</td>
+</tr>
+<tr>
+<td>语义检查</td>
+<td>操作之间的关系是否正确</td>
+<td>报告是否依赖对应工位的观测</td>
+</tr>
+<tr>
+<td>环境检查</td>
+<td>当前事实是否满足执行条件</td>
+<td>观测是否可用、快照是否过期</td>
+</tr>
+</tbody></table>
+<p>这一划分与编译器有相似的结构，但不能直接照搬编译时验证的结论。编译器也需要处理运行时输入及外部环境；具身智能则进一步面对物体位置变化、通信延迟和观测可靠性等因素。通过静态检查只能排除某些程序错误，不能证明未来的物理行为一定成功。</p>
+<h3 id="快照时效问题"><a href="#快照时效问题" class="headerlink" title="快照时效问题"></a>快照时效问题</h3><p>设计划依据的状态版本为 <span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.7167em;vertical-align:-0.2861em;"></span><span class="mord"><span class="mord mathnormal" style="margin-right:0.03588em;">v</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.1514em;"><span style="top:-2.55em;margin-left:-0.0359em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight">p</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.2861em;"><span></span></span></span></span></span></span></span></span></span>，当前状态版本为 <span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.5806em;vertical-align:-0.15em;"></span><span class="mord"><span class="mord mathnormal" style="margin-right:0.03588em;">v</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.1514em;"><span style="top:-2.55em;margin-left:-0.0359em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight">c</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span></span></span></span>。本文采用保守的全局版本检查：</p>
+<p><span class="katex-display"><span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:1em;vertical-align:-0.25em;"></span><span class="mord mathnormal">A</span><span class="mord mathnormal">cce</span><span class="mord mathnormal">pt</span><span class="mopen">(</span><span class="mord mathnormal" style="margin-right:0.13889em;">P</span><span class="mpunct">,</span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mord"><span class="mord mathnormal">s</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.1514em;"><span style="top:-2.55em;margin-left:0em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight">c</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mclose">)</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:1em;vertical-align:-0.25em;"></span><span class="mord mathnormal" style="margin-right:0.22222em;">V</span><span class="mord mathnormal" style="margin-right:0.02778em;">er</span><span class="mord mathnormal">i</span><span class="mord mathnormal" style="margin-right:0.10764em;">f</span><span class="mord mathnormal">i</span><span class="mord mathnormal">e</span><span class="mord mathnormal">d</span><span class="mopen">(</span><span class="mord mathnormal" style="margin-right:0.13889em;">P</span><span class="mpunct">,</span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mord"><span class="mord mathnormal">s</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.1514em;"><span style="top:-2.55em;margin-left:0em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight">c</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mclose">)</span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">∧</span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="base"><span class="strut" style="height:1.0361em;vertical-align:-0.2861em;"></span><span class="mopen">(</span><span class="mord"><span class="mord mathnormal" style="margin-right:0.03588em;">v</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.1514em;"><span style="top:-2.55em;margin-left:-0.0359em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight">p</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.2861em;"><span></span></span></span></span></span></span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:1em;vertical-align:-0.25em;"></span><span class="mord"><span class="mord mathnormal" style="margin-right:0.03588em;">v</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.1514em;"><span style="top:-2.55em;margin-left:-0.0359em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight">c</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mclose">)</span></span></span></span></span></p>
+<p>这里的 <span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.8889em;vertical-align:-0.1944em;"></span><span class="mord mathnormal" style="margin-right:0.22222em;">V</span><span class="mord mathnormal" style="margin-right:0.02778em;">er</span><span class="mord mathnormal">i</span><span class="mord mathnormal" style="margin-right:0.10764em;">f</span><span class="mord mathnormal">i</span><span class="mord mathnormal">e</span><span class="mord mathnormal">d</span></span></span></span> 表示操作结构和静态依赖检查均通过。注意，这不是实际执行成功的充分条件。即使版本相同，运行时仍可能发现某个观测不可用。</p>
+<p>该模型还要求快照版本能够覆盖所有用于判定的状态变化，且在一次离线求值期间保持不变。若一个真实系统允许版本未更新的数据修改，或者执行过程中观测发生变化，仅检查版本相等就无法支持相同结论。</p>
+<p>全局版本检查也有明显代价。一个与任务无关的工位发生变化，可能导致原先仍有意义的计划被拒绝。此处采用的是易于讲清和验证的保守机制，并非工业任务管理的唯一方案。</p>
+<p><strong>本质一句话：静态语义检查可以证明任务结构满足约束，但不能替代对当前环境的重新确认。</strong></p>
+<h2 id="四、分层软件架构"><a href="#四、分层软件架构" class="headerlink" title="四、分层软件架构"></a>四、分层软件架构</h2><h3 id="模块职责划分"><a href="#模块职责划分" class="headerlink" title="模块职责划分"></a>模块职责划分</h3><p>在具身智能软件中，我更倾向于让模型只生成候选任务表达，而不让模型输出直接充当设备授权。</p>
+<p>上层语言模块负责识别用户目标；表示层将候选内容解析为受限操作集合；验证层检查参数、目标身份及任务依赖；解释层针对明确的状态快照计算结果。在真实应用中，还需要额外的设备能力绑定、权限管理、运行时监督与独立安全机制。</p>
+<p>这种划分类似于编译器前端、IR、分析过程与后端之间的职责分离，但两类系统不是严格等价的。特别是实际设备执行具有外部副作用，不能被当作普通的 IR 重写。</p>
+<p>下图仅表示软件任务理解与验证流程，并不提供物理设备运动控制设计。<br><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 680 350" width="100%" font-family="system-ui, sans-serif"><br>  <rect x="0" y="0" width="680" height="350" rx="12" fill="#f7f9fc"/><br>  <rect x="30" y="27" width="300" height="44" rx="6" fill="#dbeafe" stroke="#2563eb"/><br>  <text x="180" y="54" text-anchor="middle" font-size="14" fill="#1e3a8a">自然语言与候选任务</text><br>  <path d="M180 71 V91" stroke="#64748b" stroke-width="1.5" fill="none"/><br>  <polygon points="180,96 174,86 186,86" fill="#64748b"/><br>  <rect x="30" y="96" width="300" height="44" rx="6" fill="#e0e7ff" stroke="#6366f1"/><br>  <text x="180" y="123" text-anchor="middle" font-size="14" fill="#3730a3">解析与类型化任务表示</text><br>  <path d="M180 140 V160" stroke="#64748b" stroke-width="1.5" fill="none"/><br>  <polygon points="180,165 174,155 186,155" fill="#64748b"/><br>  <rect x="30" y="165" width="300" height="44" rx="6" fill="#dcfce7" stroke="#16a34a"/><br>  <text x="180" y="192" text-anchor="middle" font-size="14" fill="#166534">静态依赖与身份检查</text><br>  <path d="M180 209 V229" stroke="#64748b" stroke-width="1.5" fill="none"/><br>  <polygon points="180,234 174,224 186,224" fill="#64748b"/><br>  <rect x="30" y="234" width="300" height="44" rx="6" fill="#ffffff" stroke="#64748b"/><br>  <text x="180" y="261" text-anchor="middle" font-size="14" fill="#1f2933">离线解释与快照检查</text><br>  <path d="M180 278 V298" stroke="#64748b" stroke-width="1.5" fill="none"/><br>  <polygon points="180,303 174,293 186,293" fill="#64748b"/><br>  <rect x="30" y="303" width="300" height="30" rx="5" fill="#dcfce7" stroke="#16a34a"/><br>  <text x="180" y="323" text-anchor="middle" font-size="13" fill="#166534">模拟报告</text><br>  <rect x="385" y="165" width="260" height="44" rx="6" fill="#ffffff" stroke="#64748b"/><br>  <text x="515" y="192" text-anchor="middle" font-size="13" fill="#1f2933">工位目录与版本化观测</text><br>  <path d="M385 187 H330 M515 209 V256 H330" stroke="#64748b" stroke-width="1.5" fill="none"/><br>  <polygon points="330,187 340,181 340,193" fill="#64748b"/><br>  <polygon points="330,256 340,250 340,262" fill="#64748b"/><br>  <rect x="385" y="96" width="260" height="44" rx="6" fill="#fee2e2" stroke="#dc2626"/><br>  <text x="515" y="123" text-anchor="middle" font-size="13" fill="#991b1b">不合法候选与诊断信息</text><br>  <path d="M330 118 H385 M350 187 V118 M350 187 H330 M350 256 H330 M350 256 V187" stroke="#dc2626" stroke-dasharray="4 3" fill="none"/><br>  <polygon points="385,118 375,112 375,124" fill="#dc2626"/><br></svg></p>
+<h3 id="表示与权限边界"><a href="#表示与权限边界" class="headerlink" title="表示与权限边界"></a>表示与权限边界</h3><p>分层表示能够降低上层任务对底层接口的依赖，但它没有自动赋予软件执行权限。</p>
+<p>工位身份是逻辑资源的名称，能力目录描述系统能够识别哪些业务对象，授权信息则描述当前用户或任务能够访问哪些资源。这三个概念需要分别表达。一个工位真实存在，不代表任意用户都可以访问其数据；一个操作能被解释，也不代表它能够被实际执行。</p>
+<p>对于只读数据任务，还需要区分历史记录与实时观测。同样是报告中的数值，其来源、采集时间和有效期会影响业务解释。本文保留快照身份与任务内部证据两个层次，以较小的例子表达这类差异。</p>
+<p>如果未来加入外部副作用，架构还必须引入独立的权限判定、并发一致性和执行结果确认，不能仅靠中间表示宣称系统正确。</p>
+<p><strong>本质一句话：表示负责说明操作含义，授权与运行时监督负责限制操作边界。</strong></p>
+<h2 id="五、任务模型实现"><a href="#五、任务模型实现" class="headerlink" title="五、任务模型实现"></a>五、任务模型实现</h2><h3 id="离线验证程序"><a href="#离线验证程序" class="headerlink" title="离线验证程序"></a>离线验证程序</h3><p>以下程序使用 C++17 标准库构造两种不同的操作类型，并用 <code>std::variant</code> 表达封闭的操作集合（Closed Sum Type）。解析器只接受两个词组成的简单指令，不接入语言模型，不执行任何外部设备操作。</p>
+<p>静态检查维护已经检查过的工位集合，要求报告引用前面出现过的同一工位。解释器则维护实际取得的模拟读数，并且在整个计划成功求值之后才返回报告集合。</p>
+<p>将程序保存为 <code>intent_ir.cpp</code>。</p>
+<figure class="highlight cpp"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br><span class="line">18</span><br><span class="line">19</span><br><span class="line">20</span><br><span class="line">21</span><br><span class="line">22</span><br><span class="line">23</span><br><span class="line">24</span><br><span class="line">25</span><br><span class="line">26</span><br><span class="line">27</span><br><span class="line">28</span><br><span class="line">29</span><br><span class="line">30</span><br><span class="line">31</span><br><span class="line">32</span><br><span class="line">33</span><br><span class="line">34</span><br><span class="line">35</span><br><span class="line">36</span><br><span class="line">37</span><br><span class="line">38</span><br><span class="line">39</span><br><span class="line">40</span><br><span class="line">41</span><br><span class="line">42</span><br><span class="line">43</span><br><span class="line">44</span><br><span class="line">45</span><br><span class="line">46</span><br><span class="line">47</span><br><span class="line">48</span><br><span class="line">49</span><br><span class="line">50</span><br><span class="line">51</span><br><span class="line">52</span><br><span class="line">53</span><br><span class="line">54</span><br><span class="line">55</span><br><span class="line">56</span><br><span class="line">57</span><br><span class="line">58</span><br><span class="line">59</span><br><span class="line">60</span><br><span class="line">61</span><br><span class="line">62</span><br><span class="line">63</span><br><span class="line">64</span><br><span class="line">65</span><br><span class="line">66</span><br><span class="line">67</span><br><span class="line">68</span><br><span class="line">69</span><br><span class="line">70</span><br><span class="line">71</span><br><span class="line">72</span><br><span class="line">73</span><br><span class="line">74</span><br><span class="line">75</span><br><span class="line">76</span><br><span class="line">77</span><br><span class="line">78</span><br><span class="line">79</span><br><span class="line">80</span><br><span class="line">81</span><br><span class="line">82</span><br><span class="line">83</span><br><span class="line">84</span><br><span class="line">85</span><br><span class="line">86</span><br><span class="line">87</span><br><span class="line">88</span><br><span class="line">89</span><br><span class="line">90</span><br><span class="line">91</span><br><span class="line">92</span><br><span class="line">93</span><br><span class="line">94</span><br><span class="line">95</span><br><span class="line">96</span><br><span class="line">97</span><br><span class="line">98</span><br><span class="line">99</span><br><span class="line">100</span><br><span class="line">101</span><br><span class="line">102</span><br><span class="line">103</span><br><span class="line">104</span><br><span class="line">105</span><br><span class="line">106</span><br><span class="line">107</span><br><span class="line">108</span><br><span class="line">109</span><br><span class="line">110</span><br><span class="line">111</span><br><span class="line">112</span><br><span class="line">113</span><br><span class="line">114</span><br><span class="line">115</span><br><span class="line">116</span><br><span class="line">117</span><br><span class="line">118</span><br><span class="line">119</span><br><span class="line">120</span><br><span class="line">121</span><br><span class="line">122</span><br><span class="line">123</span><br><span class="line">124</span><br><span class="line">125</span><br><span class="line">126</span><br><span class="line">127</span><br><span class="line">128</span><br><span class="line">129</span><br><span class="line">130</span><br><span class="line">131</span><br><span class="line">132</span><br><span class="line">133</span><br><span class="line">134</span><br><span class="line">135</span><br><span class="line">136</span><br><span class="line">137</span><br><span class="line">138</span><br><span class="line">139</span><br><span class="line">140</span><br><span class="line">141</span><br><span class="line">142</span><br><span class="line">143</span><br><span class="line">144</span><br><span class="line">145</span><br></pre></td><td class="code"><pre><span class="line"><span class="meta">#<span class="keyword">include</span> <span class="string">&lt;cassert&gt;</span></span></span><br><span class="line"><span class="meta">#<span class="keyword">include</span> <span class="string">&lt;cstdint&gt;</span></span></span><br><span class="line"><span class="meta">#<span class="keyword">include</span> <span class="string">&lt;iostream&gt;</span></span></span><br><span class="line"><span class="meta">#<span class="keyword">include</span> <span class="string">&lt;map&gt;</span></span></span><br><span class="line"><span class="meta">#<span class="keyword">include</span> <span class="string">&lt;set&gt;</span></span></span><br><span class="line"><span class="meta">#<span class="keyword">include</span> <span class="string">&lt;sstream&gt;</span></span></span><br><span class="line"><span class="meta">#<span class="keyword">include</span> <span class="string">&lt;stdexcept&gt;</span></span></span><br><span class="line"><span class="meta">#<span class="keyword">include</span> <span class="string">&lt;string&gt;</span></span></span><br><span class="line"><span class="meta">#<span class="keyword">include</span> <span class="string">&lt;variant&gt;</span></span></span><br><span class="line"><span class="meta">#<span class="keyword">include</span> <span class="string">&lt;vector&gt;</span></span></span><br><span class="line"></span><br><span class="line"><span class="keyword">struct</span> <span class="title class_">Inspect</span> &#123; std::string station; &#125;;</span><br><span class="line"><span class="keyword">struct</span> <span class="title class_">Report</span>  &#123; std::string station; &#125;;</span><br><span class="line"><span class="keyword">using</span> Op = std::variant&lt;Inspect, Report&gt;;</span><br><span class="line"><span class="keyword">using</span> Program = std::vector&lt;Op&gt;;</span><br><span class="line"></span><br><span class="line"><span class="keyword">struct</span> <span class="title class_">Station</span> &#123;</span><br><span class="line">    <span class="type">bool</span> available;</span><br><span class="line">    <span class="type">int</span> reading;</span><br><span class="line">&#125;;</span><br><span class="line"><span class="keyword">struct</span> <span class="title class_">Snapshot</span> &#123;</span><br><span class="line">    std::<span class="type">uint64_t</span> revision;</span><br><span class="line">    std::map&lt;std::string, Station&gt; stations;</span><br><span class="line">&#125;;</span><br><span class="line"><span class="keyword">struct</span> <span class="title class_">CheckedPlan</span> &#123;</span><br><span class="line">    std::<span class="type">uint64_t</span> revision;</span><br><span class="line">    Program ops;</span><br><span class="line">&#125;;</span><br><span class="line"></span><br><span class="line"><span class="function">Op <span class="title">parse</span><span class="params">(<span class="type">const</span> std::string&amp; line)</span> </span>&#123;</span><br><span class="line">    <span class="function">std::istringstream <span class="title">in</span><span class="params">(line)</span></span>;</span><br><span class="line">    std::string verb, station, extra;</span><br><span class="line">    <span class="keyword">if</span> (!(in &gt;&gt; verb &gt;&gt; station) || in &gt;&gt; extra) &#123;</span><br><span class="line">        <span class="keyword">throw</span> std::<span class="built_in">invalid_argument</span>(<span class="string">&quot;expected verb and station&quot;</span>);</span><br><span class="line">    &#125;</span><br><span class="line">    <span class="keyword">if</span> (verb == <span class="string">&quot;inspect&quot;</span>) <span class="keyword">return</span> Inspect&#123;station&#125;;</span><br><span class="line">    <span class="keyword">if</span> (verb == <span class="string">&quot;report&quot;</span>)  <span class="keyword">return</span> Report&#123;station&#125;;</span><br><span class="line">    <span class="keyword">throw</span> std::<span class="built_in">invalid_argument</span>(<span class="string">&quot;unknown operation&quot;</span>);</span><br><span class="line">&#125;</span><br><span class="line"></span><br><span class="line"><span class="function">CheckedPlan <span class="title">verify</span><span class="params">(<span class="type">const</span> Program&amp; ops, <span class="type">const</span> Snapshot&amp; s)</span> </span>&#123;</span><br><span class="line">    <span class="keyword">if</span> (ops.<span class="built_in">empty</span>()) &#123;</span><br><span class="line">        <span class="keyword">throw</span> std::<span class="built_in">invalid_argument</span>(<span class="string">&quot;empty plan&quot;</span>);</span><br><span class="line">    &#125;</span><br><span class="line">    std::set&lt;std::string&gt; inspected;</span><br><span class="line">    <span class="keyword">for</span> (<span class="type">const</span> <span class="keyword">auto</span>&amp; op : ops) &#123;</span><br><span class="line">        <span class="keyword">if</span> (<span class="type">const</span> <span class="keyword">auto</span>* p = std::<span class="built_in">get_if</span>&lt;Inspect&gt;(&amp;op)) &#123;</span><br><span class="line">            <span class="keyword">if</span> (s.stations.<span class="built_in">count</span>(p-&gt;station) == <span class="number">0</span>) &#123;</span><br><span class="line">                <span class="keyword">throw</span> std::<span class="built_in">invalid_argument</span>(<span class="string">&quot;unknown station&quot;</span>);</span><br><span class="line">            &#125;</span><br><span class="line">            inspected.<span class="built_in">insert</span>(p-&gt;station);</span><br><span class="line">        &#125; <span class="keyword">else</span> &#123;</span><br><span class="line">            <span class="type">const</span> <span class="keyword">auto</span>&amp; r = std::<span class="built_in">get</span>&lt;Report&gt;(op);</span><br><span class="line">            <span class="keyword">if</span> (inspected.<span class="built_in">count</span>(r.station) == <span class="number">0</span>) &#123;</span><br><span class="line">                <span class="keyword">throw</span> std::<span class="built_in">invalid_argument</span>(<span class="string">&quot;missing inspection&quot;</span>);</span><br><span class="line">            &#125;</span><br><span class="line">        &#125;</span><br><span class="line">    &#125;</span><br><span class="line">    <span class="keyword">return</span> &#123;s.revision, ops&#125;;</span><br><span class="line">&#125;</span><br><span class="line"></span><br><span class="line"><span class="function">std::vector&lt;<span class="type">int</span>&gt; <span class="title">simulate</span><span class="params">(<span class="type">const</span> CheckedPlan&amp; plan,</span></span></span><br><span class="line"><span class="params"><span class="function">                          <span class="type">const</span> Snapshot&amp; now)</span> </span>&#123;</span><br><span class="line">    <span class="keyword">if</span> (plan.revision != now.revision) &#123;</span><br><span class="line">        <span class="keyword">throw</span> std::<span class="built_in">runtime_error</span>(<span class="string">&quot;stale plan&quot;</span>);</span><br><span class="line">    &#125;</span><br><span class="line">    <span class="comment">// Recheck because CheckedPlan is a public teaching struct.</span></span><br><span class="line">    <span class="built_in">verify</span>(plan.ops, now);</span><br><span class="line">    std::map&lt;std::string, <span class="type">int</span>&gt; evidence;</span><br><span class="line">    std::vector&lt;<span class="type">int</span>&gt; reports;</span><br><span class="line">    <span class="keyword">for</span> (<span class="type">const</span> <span class="keyword">auto</span>&amp; op : plan.ops) &#123;</span><br><span class="line">        <span class="keyword">if</span> (<span class="type">const</span> <span class="keyword">auto</span>* p = std::<span class="built_in">get_if</span>&lt;Inspect&gt;(&amp;op)) &#123;</span><br><span class="line">            <span class="type">const</span> <span class="keyword">auto</span>&amp; s = now.stations.<span class="built_in">at</span>(p-&gt;station);</span><br><span class="line">            <span class="keyword">if</span> (!s.available) &#123;</span><br><span class="line">                <span class="keyword">throw</span> std::<span class="built_in">runtime_error</span>(<span class="string">&quot;observation unavailable&quot;</span>);</span><br><span class="line">            &#125;</span><br><span class="line">            evidence[p-&gt;station] = s.reading;</span><br><span class="line">        &#125; <span class="keyword">else</span> &#123;</span><br><span class="line">            reports.<span class="built_in">push_back</span>(</span><br><span class="line">                evidence.<span class="built_in">at</span>(std::<span class="built_in">get</span>&lt;Report&gt;(op).station));</span><br><span class="line">        &#125;</span><br><span class="line">    &#125;</span><br><span class="line">    <span class="keyword">return</span> reports;</span><br><span class="line">&#125;</span><br><span class="line"></span><br><span class="line"><span class="function"><span class="keyword">template</span>&lt;<span class="keyword">class</span> F&gt;</span></span><br><span class="line"><span class="function"><span class="type">void</span> <span class="title">expect_rejection</span><span class="params">(F f, <span class="type">const</span> std::string&amp; reason)</span> </span>&#123;</span><br><span class="line">    <span class="type">bool</span> rejected = <span class="literal">false</span>;</span><br><span class="line">    <span class="keyword">try</span> &#123;</span><br><span class="line">        <span class="built_in">f</span>();</span><br><span class="line">    &#125; <span class="built_in">catch</span> (<span class="type">const</span> std::logic_error&amp; e) &#123;</span><br><span class="line">        rejected = e.<span class="built_in">what</span>() == reason;</span><br><span class="line">    &#125; <span class="built_in">catch</span> (<span class="type">const</span> std::runtime_error&amp; e) &#123;</span><br><span class="line">        rejected = e.<span class="built_in">what</span>() == reason;</span><br><span class="line">    &#125;</span><br><span class="line">    <span class="built_in">assert</span>(rejected);</span><br><span class="line">    std::cout &lt;&lt; <span class="string">&quot;REJECT: &quot;</span> &lt;&lt; reason &lt;&lt; <span class="string">&#x27;\n&#x27;</span>;</span><br><span class="line">&#125;</span><br><span class="line"></span><br><span class="line"><span class="function"><span class="type">int</span> <span class="title">main</span><span class="params">()</span> </span>&#123;</span><br><span class="line">    <span class="type">const</span> Snapshot s&#123;<span class="number">1</span>, &#123;</span><br><span class="line">        &#123;<span class="string">&quot;station-a&quot;</span>, &#123;<span class="literal">true</span>, <span class="number">42</span>&#125;&#125;,</span><br><span class="line">        &#123;<span class="string">&quot;station-b&quot;</span>, &#123;<span class="literal">false</span>, <span class="number">10</span>&#125;&#125;</span><br><span class="line">    &#125;&#125;;</span><br><span class="line">    <span class="type">const</span> Program ops&#123;</span><br><span class="line">        <span class="built_in">parse</span>(<span class="string">&quot;inspect station-a&quot;</span>),</span><br><span class="line">        <span class="built_in">parse</span>(<span class="string">&quot;report station-a&quot;</span>)</span><br><span class="line">    &#125;;</span><br><span class="line">    <span class="type">const</span> <span class="keyword">auto</span> plan = <span class="built_in">verify</span>(ops, s);</span><br><span class="line">    <span class="type">const</span> <span class="keyword">auto</span> result = <span class="built_in">simulate</span>(plan, s);</span><br><span class="line">    <span class="built_in">assert</span>((result == std::vector&lt;<span class="type">int</span>&gt;&#123;<span class="number">42</span>&#125;));</span><br><span class="line">    std::cout &lt;&lt; <span class="string">&quot;REPORT: &quot;</span> &lt;&lt; result.<span class="built_in">at</span>(<span class="number">0</span>) &lt;&lt; <span class="string">&#x27;\n&#x27;</span>;</span><br><span class="line"></span><br><span class="line">    <span class="built_in">expect_rejection</span>([] &#123;</span><br><span class="line">        <span class="built_in">parse</span>(<span class="string">&quot;inspect station-a extra&quot;</span>);</span><br><span class="line">    &#125;, <span class="string">&quot;expected verb and station&quot;</span>);</span><br><span class="line">    <span class="built_in">expect_rejection</span>([] &#123;</span><br><span class="line">        <span class="built_in">parse</span>(<span class="string">&quot;unknown station-a&quot;</span>);</span><br><span class="line">    &#125;, <span class="string">&quot;unknown operation&quot;</span>);</span><br><span class="line">    <span class="built_in">expect_rejection</span>([&amp;] &#123;</span><br><span class="line">        <span class="built_in">verify</span>(&#123;&#125;, s);</span><br><span class="line">    &#125;, <span class="string">&quot;empty plan&quot;</span>);</span><br><span class="line">    <span class="built_in">expect_rejection</span>([&amp;] &#123;</span><br><span class="line">        <span class="built_in">verify</span>(&#123;<span class="built_in">parse</span>(<span class="string">&quot;inspect missing&quot;</span>)&#125;, s);</span><br><span class="line">    &#125;, <span class="string">&quot;unknown station&quot;</span>);</span><br><span class="line">    <span class="built_in">expect_rejection</span>([&amp;] &#123;</span><br><span class="line">        <span class="built_in">verify</span>(&#123;<span class="built_in">parse</span>(<span class="string">&quot;report station-a&quot;</span>)&#125;, s);</span><br><span class="line">    &#125;, <span class="string">&quot;missing inspection&quot;</span>);</span><br><span class="line">    <span class="built_in">expect_rejection</span>([&amp;] &#123;</span><br><span class="line">        <span class="built_in">verify</span>(&#123;<span class="built_in">parse</span>(<span class="string">&quot;inspect station-a&quot;</span>),</span><br><span class="line">                <span class="built_in">parse</span>(<span class="string">&quot;report station-b&quot;</span>)&#125;, s);</span><br><span class="line">    &#125;, <span class="string">&quot;missing inspection&quot;</span>);</span><br><span class="line"></span><br><span class="line">    <span class="keyword">auto</span> changed = s;</span><br><span class="line">    changed.revision = <span class="number">2</span>;</span><br><span class="line">    changed.stations.<span class="built_in">at</span>(<span class="string">&quot;station-a&quot;</span>).available = <span class="literal">false</span>;</span><br><span class="line">    <span class="built_in">expect_rejection</span>([&amp;] &#123;</span><br><span class="line">        <span class="built_in">simulate</span>(plan, changed);</span><br><span class="line">    &#125;, <span class="string">&quot;stale plan&quot;</span>);</span><br><span class="line">    <span class="built_in">expect_rejection</span>([&amp;] &#123;</span><br><span class="line">        <span class="built_in">simulate</span>(<span class="built_in">verify</span>(ops, changed), changed);</span><br><span class="line">    &#125;, <span class="string">&quot;observation unavailable&quot;</span>);</span><br><span class="line"></span><br><span class="line">    std::cout &lt;&lt; <span class="string">&quot;ALL CHECKS PASSED\n&quot;</span>;</span><br><span class="line">&#125;</span><br></pre></td></tr></table></figure>
+
+<h3 id="编译运行结果"><a href="#编译运行结果" class="headerlink" title="编译运行结果"></a>编译运行结果</h3><p>编译环境为 GCC 14.2.0，使用 C++17，并将编译器警告视为错误。</p>
+<figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br></pre></td><td class="code"><pre><span class="line">g++ -std=c++17 -Wall -Wextra -Wpedantic -Werror -O2 \</span><br><span class="line">    intent_ir.cpp -o intent_ir</span><br><span class="line">./intent_ir</span><br></pre></td></tr></table></figure>
+
+<p>实际运行输出如下。输入中的数值 42 为独立构造的模拟观测，而非厂区测量数据。</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br></pre></td><td class="code"><pre><span class="line">REPORT: 42</span><br><span class="line">REJECT: expected verb and station</span><br><span class="line">REJECT: unknown operation</span><br><span class="line">REJECT: empty plan</span><br><span class="line">REJECT: unknown station</span><br><span class="line">REJECT: missing inspection</span><br><span class="line">REJECT: missing inspection</span><br><span class="line">REJECT: stale plan</span><br><span class="line">REJECT: observation unavailable</span><br><span class="line">ALL CHECKS PASSED</span><br></pre></td></tr></table></figure>
+
+<h3 id="反例性质验证"><a href="#反例性质验证" class="headerlink" title="反例性质验证"></a>反例性质验证</h3><p>程序执行了一个正常报告案例和八个拒绝案例。测试不仅验证程序能生成数据，还检验无效候选不会产生成功报告。</p>
+<table>
+<thead>
+<tr>
+<th>验证对象</th>
+<th>反例</th>
+<th>判定依据</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>格式与类型</td>
+<td>多余参数、未知操作</td>
+<td>解析器明确拒绝</td>
+</tr>
+<tr>
+<td>任务结构</td>
+<td>空计划</td>
+<td>验证器明确拒绝</td>
+</tr>
+<tr>
+<td>目标身份</td>
+<td>不存在的工位</td>
+<td>目录查找失败</td>
+</tr>
+<tr>
+<td>证据依赖</td>
+<td>未检查直接报告、跨工位报告</td>
+<td>前置操作不满足</td>
+</tr>
+<tr>
+<td>状态时效</td>
+<td>修改状态且更新版本</td>
+<td>旧计划版本失配</td>
+</tr>
+<tr>
+<td>观测条件</td>
+<td>重新验证后观测仍不可用</td>
+<td>解释阶段拒绝</td>
+</tr>
+</tbody></table>
+<p>尤其值得关注最后两个测试——重新建立一个版本匹配的计划，只解决了计划过期问题，不能使缺失的环境观测自动恢复。这是版本一致性与业务可执行性之间的区别。</p>
+<p>示例采用单线程快照处理，<code>CheckedPlan</code> 是普通公开结构，不能作为不可伪造的验证凭证，所以解释器会再次检查操作结构。它也不依赖动态分发的插件接口或网络通信。</p>
+<p><strong>本质一句话：任务表示的价值需要通过明确的拒绝条件检验，而不能只依靠成功案例展示。</strong></p>
+<h2 id="六、技术路线比较"><a href="#六、技术路线比较" class="headerlink" title="六、技术路线比较"></a>六、技术路线比较</h2><h3 id="结构化方法选择"><a href="#结构化方法选择" class="headerlink" title="结构化方法选择"></a>结构化方法选择</h3><p>现代大语言模型可以直接生成结构化工具参数，经典规划方法则通常使用动作前置条件与效果描述任务世界。两者并不与 IR 形成非此即彼的关系。</p>
+<p>例如，一份 JSON 文档可以作为中间表示的序列化格式；一个规划器可以生成类型化任务序列；行为树可以表达更丰富的任务运行结构。关键不在于选择某种数据格式，而在于能否为任务建立稳定的语义和验证规则。</p>
+<table>
+<thead>
+<tr>
+<th>方法</th>
+<th>主要解决的问题</th>
+<th>典型局限</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>自然语言直传</td>
+<td>表达灵活</td>
+<td>解释结果不稳定</td>
+</tr>
+<tr>
+<td>JSON Schema</td>
+<td>字段与格式约束</td>
+<td>不能单独验证跨操作依赖</td>
+</tr>
+<tr>
+<td>类型化任务 IR</td>
+<td>操作语义及依赖</td>
+<td>需要维护领域定义</td>
+</tr>
+<tr>
+<td>符号规划</td>
+<td>目标到行动序列</td>
+<td>依赖世界模型完整性</td>
+</tr>
+<tr>
+<td>行为树</td>
+<td>行为组织与执行状态</td>
+<td>不自动保证环境事实成立</td>
+</tr>
+</tbody></table>
+<p>对于只有少量只读工具、参数约束简单的应用，直接使用经过验证的工具接口可能已经足够。构建额外的任务 IR 会增加转换、调试以及版本管理成本。</p>
+<p>但当任务跨越多个模块、需要重复分析、需要切换数据提供方，或者需要将任务保存后再次解释时，中间表示能够提供一个比自然语言更稳定的分析对象。</p>
+<h3 id="智能能力分工"><a href="#智能能力分工" class="headerlink" title="智能能力分工"></a>智能能力分工</h3><p>2022 年的研究 <a target="_blank" rel="noopener external nofollow noreferrer" href="https://arxiv.org/abs/2204.01691">Do As I Can, Not As I Say</a>讨论了将语言模型提出的候选行动与机器人已有技能的可行性联系起来。该研究不是本文教学程序的直接来源，也不能证明这里的类型化任务表示能够解决真实机器人的全部可行性问题。它提供的是一个公开研究参照：语言层面的合理性与现实环境中的行动能力需要分别处理。</p>
+<p>在这种组合体系中，大模型可以负责开放式目标表达、语言歧义分析和候选任务生成，传统程序负责对明确的领域约束进行验证。两类模块承担不同职责，而不是相互替代。</p>
+<p><strong>本质一句话：中间表示的收益来自稳定的领域语义与可复用的分析过程，不来自某一种序列化格式。</strong></p>
+<h2 id="七、适用边界分析"><a href="#七、适用边界分析" class="headerlink" title="七、适用边界分析"></a>七、适用边界分析</h2><h3 id="模型信息限制"><a href="#模型信息限制" class="headerlink" title="模型信息限制"></a>模型信息限制</h3><p>一个设计良好的任务表示仍然可能描述错误目标。例如，用户希望查看甲工位，系统却正确解析并验证了乙工位的身份。此时程序在自身语义模型中完全合法，但没有忠实表达人的意图。</p>
+<p>因此，验证对象至少包含意图对应关系、程序结构、业务规则和现实环境四个层次。本文只验证程序结构和限定条件下的模拟业务规则。人的真实意图是否被正确理解，需要独立的交互确认或其他可靠证据。</p>
+<p>类似地，观测值即使具有正确类型，也可能来自存在偏差的数据源。中间表示可以要求读数具有来源和版本，却不能自动证明传感器精度。</p>
+<h3 id="工程扩展条件"><a href="#工程扩展条件" class="headerlink" title="工程扩展条件"></a>工程扩展条件</h3><p>实际应用还会面临长期任务中的状态变化、异步观测、多模块并发以及外部副作用等问题。快照检查需要与相应的一致性机制配合，而不是把一次通过的版本检查当成整个后续任务期间的保证。</p>
+<p>中间表示的降低过程同样需要维护语义。若上层操作表示「读取已有观测」，下层不得未经业务确认就将其解释为启动真实设备进行采样。这种差异不是参数转换问题，而是操作效果发生了改变。</p>
+<table>
+<thead>
+<tr>
+<th>失效情形</th>
+<th>不能由 IR 单独证明的性质</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>模型误解用户目标</td>
+<td>意图正确性</td>
+</tr>
+<tr>
+<td>数据源存在偏差</td>
+<td>观测真实性</td>
+</tr>
+<tr>
+<td>计划检查后环境变化</td>
+<td>持续可执行性</td>
+</tr>
+<tr>
+<td>设备操作无法撤销</td>
+<td>物理副作用恢复</td>
+</tr>
+<tr>
+<td>底层接口语义改变</td>
+<td>跨层语义保持</td>
+</tr>
+</tbody></table>
+<p>编译器提供的长期工程经验，是将表示、分析、转换与执行分离，在各自边界上规定能够检查的性质。具身智能系统可以借鉴这种思想，但必须额外面对现实世界的不可逆性、不完整观测和动态约束。</p>
+<p><strong>本质一句话：中间表示不是智能或安全本身，而是使任务语义能够被分析、复核与约束的软件基础。</strong></p>
+<hr>
+<p><strong>相关阅读</strong>：</p>
+<ul>
+<li><a target="_blank" rel="noopener external nofollow noreferrer" href="https://llvm.org/docs/LangRef.html">LLVM Language Reference Manual</a></li>
+<li><a target="_blank" rel="noopener external nofollow noreferrer" href="https://mlir.llvm.org/docs/LangRef/">MLIR Language Reference</a></li>
+<li><a target="_blank" rel="noopener external nofollow noreferrer" href="https://mlir.llvm.org/docs/Tutorials/MlirOpt/">Using mlir-opt</a></li>
+<li><a target="_blank" rel="noopener external nofollow noreferrer" href="https://arxiv.org/abs/2204.01691">Do As I Can, Not As I Say: Grounding Language in Robotic Affordances</a></li>
+</ul>
+</article><div class="post-copyright"><div class="post-copyright__author"><span class="post-copyright-meta"><i class="fas fa-circle-user fa-fw"></i>文章作者: </span><span class="post-copyright-info"><a href="https://Hespethorn.github.io/">Hespethorn</a></span></div><div class="post-copyright__type"><span class="post-copyright-meta"><i class="fas fa-square-arrow-up-right fa-fw"></i>文章链接: </span><span class="post-copyright-info"><a href="https://hespethorn.github.io/posts/classic-engineering-05/">https://hespethorn.github.io/posts/classic-engineering-05/</a></span></div><div class="post-copyright__notice"><span class="post-copyright-meta"><i class="fas fa-circle-exclamation fa-fw"></i>版权声明: </span><span class="post-copyright-info">本博客所有文章除特别声明外，均采用 <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/" rel="external nofollow noreferrer" target="_blank">CC BY-NC-SA 4.0</a> 许可协议。转载请注明来源 <a href="https://Hespethorn.github.io" target="_blank">HespethornのBlog</a>！</span></div></div><div class="tag_share"><div class="post-meta__tag-list"><a class="post-meta__tags" href="/tags/%E7%B3%BB%E7%BB%9F%E8%AE%BE%E8%AE%A1/">系统设计</a><a class="post-meta__tags" href="/tags/%E6%9E%B6%E6%9E%84%E8%AE%BE%E8%AE%A1/">架构设计</a><a class="post-meta__tags" href="/tags/%E5%B7%A5%E7%A8%8B%E5%AE%9E%E8%B7%B5/">工程实践</a><a class="post-meta__tags" href="/tags/C/">C++</a><a class="post-meta__tags" href="/tags/%E6%99%BA%E8%83%BD%E4%BD%93/">智能体</a></div><div class="post-share"><div class="social-share" data-image="https://hespethorn.github.io/img/butterfly-icon.png" data-sites="facebook,twitter,wechat,weibo,qq"></div><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/butterfly-extsrc@1.1.4/sharejs/dist/css/share.min.css" media="print" onload="this.media='all'"><script src="https://cdn.jsdelivr.net/npm/butterfly-extsrc@1.1.4/sharejs/dist/js/social-share.min.js" defer></script></div></div><nav class="pagination-post" id="pagination"><a class="pagination-related is-prev" href="/posts/rn-note-07/" title="配置所有权：集中管理之前需要解决的问题"><img class="pagination-art" src="/img/prev-chibi.png" alt="" loading='lazy'><div class="info"><div class="info-1"><div class="info-item-1">上一篇</div><div class="info-item-2">配置所有权：集中管理之前需要解决的问题</div></div><div class="info-2"><div class="info-item-1">在讨论软件配置管理时，一个常见的设计思路是将分散在各个模块中的配置统一起来。 统一配置文件、统一读取接口、统一参数命名，甚至建立专门的配置管理服务。 这些做法在许多软件系统中具有实际价值。 但在考虑如何统一配置之前，我认为还需要回答一个更加基础的问题： 软件系统中的配置，究竟应该由谁负责？ 如果配置的语义和管理责...</div></div></div></a><a class="pagination-related is-next" href="/posts/cde-02/" title="不可变数据与状态快照"><img class="pagination-art" src="/img/next-chibi.png" alt="" loading='lazy'><div class="info"><div class="info-1"><div class="info-item-1">下一篇</div><div class="info-item-2">不可变数据与状态快照</div></div><div class="info-2"><div class="info-item-1">一、状态变化问题读取一致问题一个图像处理程序根据图像宽度计算每行像素占用的字节数。假设像素格式固定为四字节，且行内不存在额外的填充字节，则行跨度（Stride）始终等于图像宽度的四倍。 初始宽度为 4，行跨度为 16 字节。当宽度更新为 8 时，行跨度应同步更新为 32 字节。如果图像处理线程先读取到新的宽度，再...</div></div></div></a></nav><div class="relatedPosts"><div class="headline"><i class="fas fa-thumbs-up fa-fw"></i><span>相关推荐</span></div><div class="relatedPosts-list"><a class="pagination-related" href="/posts/cde-01/" title="跨域软件设计 01：声明式编程与目标状态"><div class="cover" style="background: var(--default-bg-color)"></div><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2026-12-17</div><div class="info-item-2">跨域软件设计 01：声明式编程与目标状态</div></div><div class="info-2"><div class="info-item-1">一、操作与意图命令式表达假设一个后台程序包含存储服务和数据处理服务。数据处理服务只能在存储服务已经启动的情况下运行。用户可以开启全部服务、只保留存储服务，或者停止全部服务。 最直接的实现方式是分别定义启动和停止函数，然后在用户指令到达时按依赖顺序执行。开启全部服务时先启动存储服务，再启动数据处理服务；停止时采用相...</div></div></div></a><a class="pagination-related" href="/posts/lang-choice-20261215/" title="从性能理由到工程收益：一次重写方案的选型审视"><div class="cover" style="background: var(--default-bg-color)"></div><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2026-12-15</div><div class="info-item-2">从性能理由到工程收益：一次重写方案的选型审视</div></div><div class="info-2"><div class="info-item-1">一、重写论证的起点最近在审视一份重写方案：把一个已经在运行的 C++ 控制进程迁移到 Rust，理由栏写的是&quot;性能&quot;。这个进程负责外部数据接入、协议解析、周期性决策和状态上报，部署在四核大核加四核小核的嵌入式平台上。 我并不反对用 Rust 重写 C++ 服务。我反对的是把&quot;性能&q...</div></div></div></a><a class="pagination-related" href="/posts/classic-engineering-01/" title="从红色警戒的队形跟随谈多设备遥控系统设计"><div class="cover" style="background: var(--default-bg-color)"></div><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2026-12-14</div><div class="info-item-2">从红色警戒的队形跟随谈多设备遥控系统设计</div></div><div class="info-2"><div class="info-item-1">一、经典游戏中的操作抽象游戏技术考据1996 年发行的初代《红色警戒》提供了单位编组与队形模式。玩家可以选中多个单位，将它们组织成一个逻辑编组，并对整个编组进行操作。 在 EA 公开的红色警戒原始代码中，可以找到 Toggle_Formation 函数，以及 XFormOffset、TeamSpeed、TeamM...</div></div></div></a></div></div></div><div class="aside-content" id="aside-content"><div class="post-rail"><div class="card-widget card-info text-center"><div class="avatar-img"><img src="https://hespethorn.github.io/img/butterfly-icon.png" onerror="this.onerror=null;this.src='/img/avatar-chibi.png'" alt="avatar"/ loading='lazy'></div><div class="author-info-name">Hespethorn</div><div class="site-data"><a href="/archives/"><div class="headline">文章</div><div class="length-num">860</div></a><a href="/tags/"><div class="headline">标签</div><div class="length-num">1105</div></a><a href="/categories/"><div class="headline">分类</div><div class="length-num">51</div></a></div><a id="card-info-btn" target="_blank" rel="noopener external nofollow noreferrer" href="https://github.com/Hespethorn"><i class="fab fa-github"></i><span>GitHub</span></a><div class="card-info-social-icons"><a class="social-icon" href="https://github.com/Hespethorn" rel="external nofollow noreferrer" target="_blank" title="Github"><i class="fa-brands fa-github" style="color: #24292e;"></i></a><a class="social-icon" href="mailto:17362995493@163.com" rel="external nofollow noreferrer" target="_blank" title="Email"><i class="fas fa-envelope" style="color: #007bff;"></i></a><a class="social-icon" href="#wechat" target="_blank" title="微信"><i class="fa-brands fa-weixin" style="color: #07C160;"></i></a><a class="social-icon" href="https://www.zhihu.com/people/96-40-70-62-86" rel="external nofollow noreferrer" target="_blank" title="知乎"><i class="fa-brands fa-zhihu" style="color: #0084FF;"></i></a><a class="social-icon" href="/portfolio/" target="_blank" title="主页"><i class="fas fa-house" style="color: #2f7d6d;"></i></a><a class="social-icon" href="/atom.xml" target="_blank" title="RSS"><i class="fas fa-rss" style="color: #f26522;"></i></a></div></div><div class="card-widget card-announcement"><div class="footer-other" style="display: flex; justify-content: center; align-items: center; gap: 20px;"><a href="/portfolio/" title="周成昕的个人主页"><img class="footer-image" src="/img/fox.jpg" alt="fox" style="border-radius: 50%; transition: transform 0.3s ease; width: 50px; height: 50px;" onmouseover="this.style.transform='scale(1.18)'" onmouseout="this.style.transform='scale(1)'"/ loading='lazy'></a><div class="ecg-icon"><i class="fa-solid fa-heart-pulse"></i></div><script>document.addEventListener('DOMContentLoaded', function() {
+  const heartIcon = document.querySelector('.ecg-icon .fa-heart-pulse');
+  let intervalId;
+
+  // 初始设置为每秒 70 次跳动
+  function setHeartRate(bpm) {
+    const interval = 60000 / bpm;
+    clearInterval(intervalId);
+    heartIcon.style.animation = `pulse ${interval}ms infinite`;
+    intervalId = setInterval(() => {
+      heartIcon.classList.toggle('pulse');
+    }, interval / 2);
+  }
+
+  // 初始心率 80 次/分钟
+  setHeartRate(80);
+
+  // 鼠标移入事件，设置为 100 次/分钟
+  heartIcon.parentElement.addEventListener('mouseover', function() {
+    setHeartRate(100);
+  });
+
+  // 鼠标移出事件，恢复为 70 次/分钟
+  heartIcon.parentElement.addEventListener('mouseout', function() {
+    setHeartRate(80);
+  });
+});
+// 添加关键帧动画
+const style = document.createElement('style');
+style.textContent = `
+  @keyframes pulse {
+    0% { transform: scale(1.5); }
+    50% { transform: scale(1.8); }
+    100% { transform: scale(1.5); }
+  }
+  .fa-heart-pulse {
+    color: red; /* 设置心图标为红色 */
+  }
+  .fa-heart-pulse.pulse {
+    animation: pulse;
+  }
+`;
+document.head.appendChild(style);</script><img class="footer-image" src="/img/ciwei.jpg" alt="ciwei" style="border-radius: 50%; transition: transform 0.3s ease; width: 50px; height: 50px;" onmouseover="this.style.transform='scale(1.18)'" onmouseout="this.style.transform='scale(1)'"/ loading='lazy'></div><!-- 确保显示相爱时间元素--><div class="footer-other" style="display: flex; justify-content: center; align-items: center; gap: 15px;"><div id="love-time" style="text-align: center;" data-love-since="2021-08-08T00:00:00"></div><script>// 起点统一读 _config.butterfly.yml 的 love_since，避免与首页侧栏漂移
+const loveTimeElement = document.getElementById('love-time');
+const startDate = new Date(loveTimeElement.dataset.loveSince || '2021-08-08T00:00:00');
+
+function updateLoveTime() {
+  const now = new Date();
+  const diff = now - startDate;
+
+  const seconds = Math.floor(diff / 1000) % 60;
+  const minutes = Math.floor(diff / (1000 * 60)) % 60;
+  const hours = Math.floor(diff / (1000 * 60 * 60)) % 24;
+  const days = Math.floor(diff / (1000 * 60 * 60 * 24));
+  // 使用 innerHTML 结合 <br> 实现换行
+  loveTimeElement.innerHTML = `情丝初系，相思始长<br>${days} 天 ${hours} 时 ${minutes} 分 ${seconds} 秒`;
+}
+
+// 初始调用
+updateLoveTime();
+// 每秒更新一次
+setInterval(updateLoveTime, 1000);</script></div></div><div class="sticky_layout"><div class="card-widget" id="card-toc"><div class="item-headline"><i class="fas fa-stream"></i><span>目录</span><span class="toc-percentage"></span></div><div class="toc-content is-expand"><ol class="toc"><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%B8%80%E3%80%81%E6%84%8F%E5%9B%BE%E8%A1%A8%E8%BE%BE%E9%97%AE%E9%A2%98"><span class="toc-number">1.</span> <span class="toc-text">一、意图表达问题</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#%E8%AF%AD%E8%A8%80%E4%B8%8E%E6%89%A7%E8%A1%8C"><span class="toc-number">1.1.</span> <span class="toc-text">语言与执行</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#%E5%8E%86%E5%8F%B2%E6%9C%BA%E5%88%B6%E8%80%83%E6%8D%AE"><span class="toc-number">1.2.</span> <span class="toc-text">历史机制考据</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%BA%8C%E3%80%81%E4%B8%AD%E9%97%B4%E8%A1%A8%E7%A4%BA%E6%A8%A1%E5%9E%8B"><span class="toc-number">2.</span> <span class="toc-text">二、中间表示模型</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#%E7%B1%BB%E5%9E%8B%E4%B8%8E%E6%93%8D%E4%BD%9C"><span class="toc-number">2.1.</span> <span class="toc-text">类型与操作</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#%E7%8A%B6%E6%80%81%E8%BD%AC%E6%8D%A2%E5%85%B3%E7%B3%BB"><span class="toc-number">2.2.</span> <span class="toc-text">状态转换关系</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%B8%89%E3%80%81%E8%AF%AD%E4%B9%89%E8%BF%81%E7%A7%BB%E8%BE%B9%E7%95%8C"><span class="toc-number">3.</span> <span class="toc-text">三、语义迁移边界</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#%E5%88%86%E5%B1%82%E5%90%88%E6%B3%95%E5%88%A4%E5%AE%9A"><span class="toc-number">3.1.</span> <span class="toc-text">分层合法判定</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#%E5%BF%AB%E7%85%A7%E6%97%B6%E6%95%88%E9%97%AE%E9%A2%98"><span class="toc-number">3.2.</span> <span class="toc-text">快照时效问题</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E5%9B%9B%E3%80%81%E5%88%86%E5%B1%82%E8%BD%AF%E4%BB%B6%E6%9E%B6%E6%9E%84"><span class="toc-number">4.</span> <span class="toc-text">四、分层软件架构</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#%E6%A8%A1%E5%9D%97%E8%81%8C%E8%B4%A3%E5%88%92%E5%88%86"><span class="toc-number">4.1.</span> <span class="toc-text">模块职责划分</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#%E8%A1%A8%E7%A4%BA%E4%B8%8E%E6%9D%83%E9%99%90%E8%BE%B9%E7%95%8C"><span class="toc-number">4.2.</span> <span class="toc-text">表示与权限边界</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%BA%94%E3%80%81%E4%BB%BB%E5%8A%A1%E6%A8%A1%E5%9E%8B%E5%AE%9E%E7%8E%B0"><span class="toc-number">5.</span> <span class="toc-text">五、任务模型实现</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#%E7%A6%BB%E7%BA%BF%E9%AA%8C%E8%AF%81%E7%A8%8B%E5%BA%8F"><span class="toc-number">5.1.</span> <span class="toc-text">离线验证程序</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#%E7%BC%96%E8%AF%91%E8%BF%90%E8%A1%8C%E7%BB%93%E6%9E%9C"><span class="toc-number">5.2.</span> <span class="toc-text">编译运行结果</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#%E5%8F%8D%E4%BE%8B%E6%80%A7%E8%B4%A8%E9%AA%8C%E8%AF%81"><span class="toc-number">5.3.</span> <span class="toc-text">反例性质验证</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E5%85%AD%E3%80%81%E6%8A%80%E6%9C%AF%E8%B7%AF%E7%BA%BF%E6%AF%94%E8%BE%83"><span class="toc-number">6.</span> <span class="toc-text">六、技术路线比较</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#%E7%BB%93%E6%9E%84%E5%8C%96%E6%96%B9%E6%B3%95%E9%80%89%E6%8B%A9"><span class="toc-number">6.1.</span> <span class="toc-text">结构化方法选择</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#%E6%99%BA%E8%83%BD%E8%83%BD%E5%8A%9B%E5%88%86%E5%B7%A5"><span class="toc-number">6.2.</span> <span class="toc-text">智能能力分工</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%B8%83%E3%80%81%E9%80%82%E7%94%A8%E8%BE%B9%E7%95%8C%E5%88%86%E6%9E%90"><span class="toc-number">7.</span> <span class="toc-text">七、适用边界分析</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#%E6%A8%A1%E5%9E%8B%E4%BF%A1%E6%81%AF%E9%99%90%E5%88%B6"><span class="toc-number">7.1.</span> <span class="toc-text">模型信息限制</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#%E5%B7%A5%E7%A8%8B%E6%89%A9%E5%B1%95%E6%9D%A1%E4%BB%B6"><span class="toc-number">7.2.</span> <span class="toc-text">工程扩展条件</span></a></li></ol></li></ol></div></div><div class="card-widget card-post-series"><div class="item-headline"><i class="fa-solid fa-layer-group"></i><span>系列文章</span></div><div class="aside-list"><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/classic-engineering-05/" title="从编译器中间表示谈具身智能的意图表达">从编译器中间表示谈具身智能的意图表达</a><time datetime="2026-12-22T16:00:00.000Z" title="发表于 2026-12-23 00:00:00">2026-12-23</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/classic-engineering-03/" title="从吃豆人的行为逻辑谈智能体状态决策">从吃豆人的行为逻辑谈智能体状态决策</a><time datetime="2026-12-20T16:00:00.000Z" title="发表于 2026-12-21 00:00:00">2026-12-21</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/classic-engineering-01/" title="从红色警戒的队形跟随谈多设备遥控系统设计">从红色警戒的队形跟随谈多设备遥控系统设计</a><time datetime="2026-12-13T16:00:00.000Z" title="发表于 2026-12-14 00:00:00">2026-12-14</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/classic-engineering-04/" title="从异星工厂谈工业系统的休眠唤醒机制">从异星工厂谈工业系统的休眠唤醒机制</a><time datetime="2026-12-23T16:00:00.000Z" title="发表于 2026-12-24 00:00:00">2026-12-24</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/classic-engineering-02/" title="从银行家算法谈厂区移动机器人的资源竞争">从银行家算法谈厂区移动机器人的资源竞争</a><time datetime="2026-12-16T16:00:00.000Z" title="发表于 2026-12-17 00:00:00">2026-12-17</time></div></div></div></div><div class="card-widget card-recent-post"><div class="item-headline"><i class="fas fa-history"></i><span>最新文章</span></div><div class="aside-list"><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/classic-engineering-04/" title="从异星工厂谈工业系统的休眠唤醒机制">从异星工厂谈工业系统的休眠唤醒机制</a><time datetime="2026-12-23T16:00:00.000Z" title="发表于 2026-12-24 00:00:00">2026-12-24</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/classic-engineering-05/" title="从编译器中间表示谈具身智能的意图表达">从编译器中间表示谈具身智能的意图表达</a><time datetime="2026-12-22T16:00:00.000Z" title="发表于 2026-12-23 00:00:00">2026-12-23</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/cde-02/" title="不可变数据与状态快照">不可变数据与状态快照</a><time datetime="2026-12-22T16:00:00.000Z" title="发表于 2026-12-23 00:00:00">2026-12-23</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/design-problem-02/" title="经典程序设计与架构 02：缓存与数据库的更新顺序">经典程序设计与架构 02：缓存与数据库的更新顺序</a><time datetime="2026-12-22T16:00:00.000Z" title="发表于 2026-12-23 00:00:00">2026-12-23</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/egar-02/" title="如何利用 GitHub 构建可持久化的科研工作空间">如何利用 GitHub 构建可持久化的科研工作空间</a><time datetime="2026-12-22T16:00:00.000Z" title="发表于 2026-12-23 00:00:00">2026-12-23</time></div></div></div></div></div></div></div></main><footer id="footer"><div id="footer-wrap"><div class="footer-code-wrap"><div class="footer-elegant-code elegant-code" data-elegant-code="data-elegant-code"></div></div></div></footer></div><div id="rightside"><div id="rightside-config-hide"><button id="readmode" type="button" title="阅读模式"><i class="fas fa-book-open"></i></button><button id="darkmode" type="button" title="日间和夜间模式切换"><i class="fas fa-adjust"></i></button><button id="hide-aside-btn" type="button" title="单栏和双栏切换"><i class="fas fa-arrows-alt-h"></i></button></div><div id="rightside-config-show"><button id="rightside-config" type="button" title="设置"><i class="fas fa-cog fa-spin"></i></button><button class="close" id="mobile-toc-button" type="button" title="目录"><i class="fas fa-list-ul"></i></button><a id="to_footer" href="#footer-wrap" title="直达页脚" aria-label="直达页脚"><i class="fas fa-arrow-down"></i></a><button id="go-up" type="button" title="回到顶部"><span class="scroll-percent"></span><i class="fas fa-arrow-up"></i></button></div></div><div><script src="https://cdn.jsdelivr.net/npm/hexo-theme-butterfly@5.3.4/source/js/utils.min.js"></script><script src="https://cdn.jsdelivr.net/npm/hexo-theme-butterfly@5.3.4/source/js/main.min.js"></script><script src="https://cdn.jsdelivr.net/npm/medium-zoom@1.1.0/dist/medium-zoom.min.js"></script><script src="https://cdn.jsdelivr.net/npm/instant.page@5.2.0/instantpage.min.js" type="module"></script><div class="js-pjax"><script>(async () => {
+  const showKatex = () => {
+    document.querySelectorAll('#article-container .katex').forEach(el => el.classList.add('katex-show'))
+  }
+
+  if (!window.katex_js_css) {
+    window.katex_js_css = true
+    await btf.getCSS('https://cdn.jsdelivr.net/npm/katex@0.16.21/dist/katex.min.css')
+    if (false) {
+      await btf.getScript('https://cdn.jsdelivr.net/npm/katex@0.16.21/dist/contrib/copy-tex.min.js')
+    }
+  }
+
+  showKatex()
+})()</script><script>(() => {
+  const runMermaid = ele => {
+    window.loadMermaid = true
+    const theme = document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'default'
+
+    ele.forEach((item, index) => {
+      const mermaidSrc = item.firstElementChild
+      const mermaidThemeConfig = `%%{init:{ 'theme':'${theme}'}}%%\n`
+      const mermaidID = `mermaid-${index}`
+      const mermaidDefinition = mermaidThemeConfig + mermaidSrc.textContent
+
+      const renderFn = mermaid.render(mermaidID, mermaidDefinition)
+      const renderMermaid = svg => {
+        mermaidSrc.insertAdjacentHTML('afterend', svg)
+      }
+
+      // mermaid v9 and v10 compatibility
+      typeof renderFn === 'string' ? renderMermaid(renderFn) : renderFn.then(({ svg }) => renderMermaid(svg))
+    })
+  }
+
+  const codeToMermaid = () => {
+    const codeMermaidEle = document.querySelectorAll('pre > code.mermaid')
+    if (codeMermaidEle.length === 0) return
+
+    codeMermaidEle.forEach(ele => {
+      const preEle = document.createElement('pre')
+      preEle.className = 'mermaid-src'
+      preEle.hidden = true
+      preEle.textContent = ele.textContent
+      const newEle = document.createElement('div')
+      newEle.className = 'mermaid-wrap'
+      newEle.appendChild(preEle)
+      ele.parentNode.replaceWith(newEle)
+    })
+  }
+
+  const loadMermaid = () => {
+    if (true) codeToMermaid()
+    const $mermaid = document.querySelectorAll('#article-container .mermaid-wrap')
+    if ($mermaid.length === 0) return
+
+    const runMermaidFn = () => runMermaid($mermaid)
+    btf.addGlobalFn('themeChange', runMermaidFn, 'mermaid')
+    window.loadMermaid ? runMermaidFn() : btf.getScript('https://cdn.jsdelivr.net/npm/mermaid@11.4.1/dist/mermaid.min.js').then(runMermaidFn)
+  }
+
+  btf.addGlobalFn('encrypt', loadMermaid, 'mermaid')
+  window.pjax ? loadMermaid() : document.addEventListener('DOMContentLoaded', loadMermaid)
+})()</script><script>(() => {
+  const applyThemeDefaultsConfig = theme => {
+    if (theme === 'dark-mode') {
+      Chart.defaults.color = "rgba(255, 255, 255, 0.8)"
+      Chart.defaults.borderColor = "rgba(255, 255, 255, 0.2)"
+      Chart.defaults.scale.ticks.backdropColor = "transparent"
+    } else {
+      Chart.defaults.color = "rgba(0, 0, 0, 0.8)"
+      Chart.defaults.borderColor = "rgba(0, 0, 0, 0.1)"
+      Chart.defaults.scale.ticks.backdropColor = "transparent"
+    }
+  }
+
+  // Recursively traverse the config object and automatically apply theme-specific color schemes
+  const applyThemeConfig = (obj, theme) => {
+    if (typeof obj !== 'object' || obj === null) return
+
+    Object.keys(obj).forEach(key => {
+      const value = obj[key]
+      // If the property is an object and has theme-specific options, apply them
+      if (typeof value === 'object' && value !== null) {
+        if (value[theme]) {
+          obj[key] = value[theme] // Apply the value for the current theme
+        } else {
+          // Recursively process child objects
+          applyThemeConfig(value, theme)
+        }
+      }
+    })
+  }
+
+  const runChartJS = ele => {
+    window.loadChartJS = true
+
+    Array.from(ele).forEach((item, index) => {
+      const chartSrc = item.firstElementChild
+      const chartID = item.getAttribute('data-chartjs-id') || ('chartjs-' + index) // Use custom ID or default ID
+      const width = item.getAttribute('data-width')
+      const existingCanvas = document.getElementById(chartID)
+
+      // If a canvas already exists, remove it to avoid rendering duplicates
+      if (existingCanvas) {
+          existingCanvas.parentNode.remove()
+      }
+
+      const chartDefinition = chartSrc.textContent
+      const canvas = document.createElement('canvas')
+      canvas.id = chartID
+
+      const div = document.createElement('div')
+      div.className = 'chartjs-wrap'
+
+      if (width) {
+        div.style.width = width
+      }
+
+      div.appendChild(canvas)
+      chartSrc.insertAdjacentElement('afterend', div)
+
+      const ctx = document.getElementById(chartID).getContext('2d')
+
+      const config = JSON.parse(chartDefinition)
+
+      const theme = document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark-mode' : 'light-mode'
+
+      // Set default styles (initial setup)
+      applyThemeDefaultsConfig(theme)
+
+      // Automatically traverse the config and apply dual-mode color schemes
+      applyThemeConfig(config, theme)
+
+      new Chart(ctx, config)
+    })
+  }
+
+  const loadChartJS = () => {
+    const chartJSEle = document.querySelectorAll('#article-container .chartjs-container')
+    if (chartJSEle.length === 0) return
+
+    window.loadChartJS ? runChartJS(chartJSEle) : btf.getScript('https://cdn.jsdelivr.net/npm/chart.js@4.4.8/dist/chart.umd.min.js').then(() => runChartJS(chartJSEle))
+  }
+
+  // Listen for theme change events
+  btf.addGlobalFn('themeChange', loadChartJS, 'chartjs')
+  btf.addGlobalFn('encrypt', loadChartJS, 'chartjs')
+
+  window.pjax ? loadChartJS() : document.addEventListener('DOMContentLoaded', loadChartJS)
+})()</script></div><script data-pjax src="/self/link-loader.js"></script><script data-pjax src="/self/bubble-animation.js"></script><script data-pjax src="/self/contact-popup.js"></script><script data-pjax src="/self/elegant-code.js"></script><script data-pjax src="/self/footer-jump.js"></script><script data-pjax src="/self/home-rail-love.js"></script><script data-pjax src="/self/post-rail.js"></script><script src="https://cdn.jsdelivr.net/npm/butterfly-extsrc@1.1.4/dist/activate-power-mode.min.js"></script><script>POWERMODE.colorful = false;
+POWERMODE.shake = false;
+POWERMODE.mobile = false;
+document.body.addEventListener('input', POWERMODE);
+</script><script src="https://cdn.jsdelivr.net/npm/pjax@0.2.8/pjax.min.js"></script><script>(() => {
+  const pjaxSelectors = ["head > title","#config-diff","#body-wrap","#rightside-config-hide","#rightside-config-show",".js-pjax"]
+
+  window.pjax = new Pjax({
+    elements: 'a:not([target="_blank"]):not([href="/portfolio/"])',
+    selectors: pjaxSelectors,
+    cacheBust: false,
+    analytics: true,
+    scrollRestoration: false
+  })
+
+  const triggerPjaxFn = (val) => {
+    if (!val) return
+    Object.values(val).forEach(fn => fn())
+  }
+
+  document.addEventListener('pjax:send', () => {
+    // removeEventListener
+    btf.removeGlobalFnEvent('pjaxSendOnce')
+    btf.removeGlobalFnEvent('themeChange')
+
+    // reset readmode
+    const $bodyClassList = document.body.classList
+    if ($bodyClassList.contains('read-mode')) $bodyClassList.remove('read-mode')
+
+    triggerPjaxFn(window.globalFn.pjaxSend)
+  })
+
+  document.addEventListener('pjax:complete', () => {
+    btf.removeGlobalFnEvent('pjaxCompleteOnce')
+    document.querySelectorAll('script[data-pjax]').forEach(item => {
+      const newScript = document.createElement('script')
+      const content = item.text || item.textContent || item.innerHTML || ""
+      Array.from(item.attributes).forEach(attr => newScript.setAttribute(attr.name, attr.value))
+      newScript.appendChild(document.createTextNode(content))
+      item.parentNode.replaceChild(newScript, item)
+    })
+
+    triggerPjaxFn(window.globalFn.pjaxComplete)
+  })
+
+  document.addEventListener('pjax:error', e => {
+    if (e.request.status === 404) {
+      const usePjax = true
+      true 
+        ? (usePjax ? pjax.loadUrl('/404') : window.location.href = '/404')
+        : window.location.href = e.request.responseURL
+    }
+  })
+})()</script><div id="local-search"><div class="search-dialog"><nav class="search-nav"><span class="search-dialog-title">搜索</span><span id="loading-status"></span><button class="search-close-button"><i class="fas fa-times"></i></button></nav><div class="text-center" id="loading-database"><i class="fas fa-spinner fa-pulse"></i><span>  数据加载中</span></div><div class="search-wrap"><div id="local-search-input"><div class="local-search-box"><input class="local-search-box--input" placeholder="搜索文章" type="text"/></div></div><hr/><div id="local-search-results"></div><div id="local-search-stats-wrap"></div></div></div><div id="search-mask"></div><script src="/js/search/local-search.js"></script></div></div></body></html>

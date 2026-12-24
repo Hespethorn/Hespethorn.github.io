@@ -1,0 +1,653 @@
+<!DOCTYPE html><html lang="zh-CN" data-theme="light"><head><meta charset="UTF-8"><meta http-equiv="X-UA-Compatible" content="IE=edge"><meta name="viewport" content="width=device-width, initial-scale=1.0,viewport-fit=cover"><title>经典程序设计与架构 02：缓存与数据库的更新顺序 | HespethornのBlog</title><meta name="author" content="Hespethorn"><meta name="copyright" content="Hespethorn"><meta name="format-detection" content="telephone=no"><meta name="theme-color" content="#F4F7F4"><meta name="description" content="一、数据副本冲突数据权威关系在软件设计中引入缓存（Cache）并不困难。真正困难的是引入缓存之后的状态管理——系统中同一份业务数据出现了两个能够独立变化的副本。 例如，数据库保存设备的配置状态，服务为了降低重复查询开销，在内存中保存一份配置副本。配置更新接口先修改其中一份，再修改另一份。两个动作之间一旦存在其他调用能够介入的时间——读者就有可能获得与数据库当前状态不同的值。 这种问题不仅出现在 R">
+<meta property="og:type" content="article">
+<meta property="og:title" content="经典程序设计与架构 02：缓存与数据库的更新顺序">
+<meta property="og:url" content="https://hespethorn.github.io/posts/design-problem-02/">
+<meta property="og:site_name" content="HespethornのBlog">
+<meta property="og:description" content="一、数据副本冲突数据权威关系在软件设计中引入缓存（Cache）并不困难。真正困难的是引入缓存之后的状态管理——系统中同一份业务数据出现了两个能够独立变化的副本。 例如，数据库保存设备的配置状态，服务为了降低重复查询开销，在内存中保存一份配置副本。配置更新接口先修改其中一份，再修改另一份。两个动作之间一旦存在其他调用能够介入的时间——读者就有可能获得与数据库当前状态不同的值。 这种问题不仅出现在 R">
+<meta property="og:locale" content="zh_CN">
+<meta property="og:image" content="https://hespethorn.github.io/img/butterfly-icon.png">
+<meta property="article:published_time" content="2026-12-22T16:00:00.000Z">
+<meta property="article:modified_time" content="2026-12-24T01:15:16.356Z">
+<meta property="article:author" content="Hespethorn">
+<meta property="article:tag" content="缓存">
+<meta property="article:tag" content="并发">
+<meta property="article:tag" content="系统设计">
+<meta property="article:tag" content="架构设计">
+<meta property="article:tag" content="工程实践">
+<meta property="article:tag" content="Python">
+<meta property="article:tag" content="数据库">
+<meta name="twitter:card" content="summary">
+<meta name="twitter:image" content="https://hespethorn.github.io/img/butterfly-icon.png"><script type="application/ld+json">{
+  "@context": "https://schema.org",
+  "@type": "BlogPosting",
+  "headline": "经典程序设计与架构 02：缓存与数据库的更新顺序",
+  "url": "https://hespethorn.github.io/posts/design-problem-02/",
+  "image": "https://hespethorn.github.io/img/butterfly-icon.png",
+  "datePublished": "2026-12-22T16:00:00.000Z",
+  "dateModified": "2026-12-24T01:15:16.356Z",
+  "author": [
+    {
+      "@type": "Person",
+      "name": "Hespethorn",
+      "url": "https://Hespethorn.github.io/"
+    }
+  ]
+}</script><link rel="shortcut icon" href="/img/favicon.png"><link rel="canonical" href="https://hespethorn.github.io/posts/design-problem-02/"><link rel="preconnect" href="//cdn.jsdelivr.net"/><link rel="preconnect" href="//www.google-analytics.com" crossorigin=""/><meta/><meta/><meta/><!-- 引入 ECharts 库--><script src="https://cdn.jsdelivr.net/npm/echarts@5.4.3/dist/echarts.min.js"></script><link rel="stylesheet" href="/css/index.css?v=5.3.4"><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fortawesome/fontawesome-free@6.7.2/css/all.min.css"><script>
+    (() => {
+      
+    const saveToLocal = {
+      set: (key, value, ttl) => {
+        if (!ttl) return
+        const expiry = Date.now() + ttl * 86400000
+        localStorage.setItem(key, JSON.stringify({ value, expiry }))
+      },
+      get: key => {
+        const itemStr = localStorage.getItem(key)
+        if (!itemStr) return undefined
+        const { value, expiry } = JSON.parse(itemStr)
+        if (Date.now() > expiry) {
+          localStorage.removeItem(key)
+          return undefined
+        }
+        return value
+      }
+    }
+
+    window.btf = {
+      saveToLocal,
+      getScript: (url, attr = {}) => new Promise((resolve, reject) => {
+        const script = document.createElement('script')
+        script.src = url
+        script.async = true
+        Object.entries(attr).forEach(([key, val]) => script.setAttribute(key, val))
+        script.onload = script.onreadystatechange = () => {
+          if (!script.readyState || /loaded|complete/.test(script.readyState)) resolve()
+        }
+        script.onerror = reject
+        document.head.appendChild(script)
+      }),
+      getCSS: (url, id) => new Promise((resolve, reject) => {
+        const link = document.createElement('link')
+        link.rel = 'stylesheet'
+        link.href = url
+        if (id) link.id = id
+        link.onload = link.onreadystatechange = () => {
+          if (!link.readyState || /loaded|complete/.test(link.readyState)) resolve()
+        }
+        link.onerror = reject
+        document.head.appendChild(link)
+      }),
+      addGlobalFn: (key, fn, name = false, parent = window) => {
+        if (!true && key.startsWith('pjax')) return
+        const globalFn = parent.globalFn || {}
+        globalFn[key] = globalFn[key] || {}
+        globalFn[key][name || Object.keys(globalFn[key]).length] = fn
+        parent.globalFn = globalFn
+      }
+    }
+  
+      
+      const activateDarkMode = () => {
+        document.documentElement.setAttribute('data-theme', 'dark')
+        if (document.querySelector('meta[name="theme-color"]') !== null) {
+          document.querySelector('meta[name="theme-color"]').setAttribute('content', '#1E3A33')
+        }
+      }
+      const activateLightMode = () => {
+        document.documentElement.setAttribute('data-theme', 'light')
+        if (document.querySelector('meta[name="theme-color"]') !== null) {
+          document.querySelector('meta[name="theme-color"]').setAttribute('content', '#F4F7F4')
+        }
+      }
+
+      btf.activateDarkMode = activateDarkMode
+      btf.activateLightMode = activateLightMode
+
+      const theme = saveToLocal.get('theme')
+    
+          const mediaQueryDark = window.matchMedia('(prefers-color-scheme: dark)')
+          const mediaQueryLight = window.matchMedia('(prefers-color-scheme: light)')
+
+          if (theme === undefined) {
+            if (mediaQueryLight.matches) activateLightMode()
+            else if (mediaQueryDark.matches) activateDarkMode()
+            else {
+              const hour = new Date().getHours()
+              const isNight = hour <= 8 || hour >= 22
+              isNight ? activateDarkMode() : activateLightMode()
+            }
+            mediaQueryDark.addEventListener('change', () => {
+              if (saveToLocal.get('theme') === undefined) {
+                e.matches ? activateDarkMode() : activateLightMode()
+              }
+            })
+          } else {
+            theme === 'light' ? activateLightMode() : activateDarkMode()
+          }
+        
+      
+      const asideStatus = saveToLocal.get('aside-status')
+      if (asideStatus !== undefined) {
+        document.documentElement.classList.toggle('hide-aside', asideStatus === 'hide')
+      }
+    
+      
+    const detectApple = () => {
+      if (/iPad|iPhone|iPod|Macintosh/.test(navigator.userAgent)) {
+        document.documentElement.classList.add('apple')
+      }
+    }
+    detectApple()
+  
+    })()
+  </script><script async="async" src="https://www.googletagmanager.com/gtag/js?id=G-3GPB0TM8JH"></script><script>window.dataLayer = window.dataLayer || []
+function gtag(){dataLayer.push(arguments)}
+gtag('js', new Date())
+gtag('config', 'G-3GPB0TM8JH')
+btf.addGlobalFn('pjaxComplete', () => {
+  gtag('config', 'G-3GPB0TM8JH', {'page_path': window.location.pathname})
+}, 'google_analytics')
+</script><script>const GLOBAL_CONFIG = {
+  root: '/',
+  algolia: undefined,
+  localSearch: {"path":"/search.xml","preload":false,"top_n_per_article":1,"unescape":false,"languages":{"hits_empty":"未找到符合您查询的内容：${query}","hits_stats":"共找到 ${hits} 篇文章"}},
+  translate: undefined,
+  highlight: {"plugin":"highlight.js","highlightCopy":true,"highlightLang":true,"highlightHeightLimit":null,"highlightFullpage":true,"highlightMacStyle":true},
+  copy: {
+    success: '复制成功',
+    error: '复制失败',
+    noSupport: '浏览器不支持'
+  },
+  relativeDate: {
+    homepage: false,
+    post: false
+  },
+  runtime: '天',
+  dateSuffix: {
+    just: '刚刚',
+    min: '分钟前',
+    hour: '小时前',
+    day: '天前',
+    month: '个月前'
+  },
+  copyright: undefined,
+  lightbox: 'medium_zoom',
+  Snackbar: undefined,
+  infinitegrid: {
+    js: 'https://cdn.jsdelivr.net/npm/@egjs/infinitegrid@4.12.0/dist/infinitegrid.min.js',
+    buttonText: '加载更多'
+  },
+  isPhotoFigcaption: false,
+  islazyloadPlugin: false,
+  isAnchor: false,
+  percent: {
+    toc: true,
+    rightside: true,
+  },
+  autoDarkmode: true
+}</script><script id="config-diff">var GLOBAL_CONFIG_SITE = {
+  title: '经典程序设计与架构 02：缓存与数据库的更新顺序',
+  isHighlightShrink: false,
+  isToc: true,
+  pageType: 'post'
+}</script><link href="/self/btf.css" rel="stylesheet"><link href="/self/base.css" rel="stylesheet"><link href="/self/redesign.css" rel="stylesheet"><link href="/self/contact-popup.css" rel="stylesheet"><link href="/self/elegant-code.css" rel="stylesheet"><link href="/self/line-pages.css" rel="stylesheet"><script src="https://cdn.jsdelivr.net/npm/jquery@3.6.0/dist/jquery.min.js"></script><link rel="alternate" href="/atom.xml" title="HespethornのBlog" type="application/atom+xml">
+</head><body><div id="web_bg" style="background-color: #edf2ec;"></div><div id="sidebar"><div id="menu-mask"></div><div id="sidebar-menus"><div class="avatar-img text-center"><img src="https://hespethorn.github.io/img/butterfly-icon.png" onerror="this.onerror=null;this.src='/img/avatar-chibi.png'" alt="avatar"/ loading='lazy'></div><div class="site-data text-center"><a href="/archives/"><div class="headline">文章</div><div class="length-num">860</div></a><a href="/tags/"><div class="headline">标签</div><div class="length-num">1105</div></a><a href="/categories/"><div class="headline">分类</div><div class="length-num">51</div></a></div><div class="menus_items"><div class="menus_item"><a class="site-page" href="/"><i class="fa-fw fas fa-home"></i><span> 首页</span></a></div><div class="menus_item"><a class="site-page" href="/categories/"><i class="fa-fw fas fa-layer-group"></i><span> 目录</span></a></div><div class="menus_item"><a class="site-page" href="/archives/"><i class="fa-fw fas fa-file-lines"></i><span> 归档</span></a></div><div class="menus_item"><a class="site-page" href="/tags/"><i class="fa-fw fas fa-tags"></i><span> 标签</span></a></div><div class="menus_item"><a class="site-page" href="/about/"><i class="fa-fw fas fa-user"></i><span> 关于</span></a></div><div class="menus_item"><a class="site-page" href="/portfolio/"><i class="fa-fw fas fa-id-card"></i><span> 个人主页</span></a></div><div class="menus_item"><span class="site-page group"><i class="fa-fw fas fa-envelope"></i><span> 家书</span><i class="fas fa-chevron-down"></i></span><ul class="menus_item_child"><li><a class="site-page child" href="/posts/FamilyProse/"><i class="fa-fw fas fa-book"></i><span> 父亲的与子书</span></a></li><li><a class="site-page child" href="/posts/LoveDays/"><i class="fa-fw fas fa-heart"></i><span> 给女友的情书</span></a></li></ul></div></div></div></div><div class="post" id="body-wrap"><header class="post-bg" id="page-header" style="background-image: url(/img/hero-fuhua.jpg);"><nav id="nav"><span id="blog-info"><a class="nav-site-title" href="/"><img class="site-icon" src="/img/chibi-2.png" alt="Logo" loading='lazy'><span class="site-name">HespethornのBlog</span></a><a class="nav-page-title" href="/"><span class="site-name">经典程序设计与架构 02：缓存与数据库的更新顺序</span></a></span><div id="menus"><div id="search-button"><span class="site-page social-icon search"><i class="fas fa-search fa-fw"></i><span> 搜索</span></span></div><div class="menus_items"><div class="menus_item"><a class="site-page" href="/"><i class="fa-fw fas fa-home"></i><span> 首页</span></a></div><div class="menus_item"><a class="site-page" href="/categories/"><i class="fa-fw fas fa-layer-group"></i><span> 目录</span></a></div><div class="menus_item"><a class="site-page" href="/archives/"><i class="fa-fw fas fa-file-lines"></i><span> 归档</span></a></div><div class="menus_item"><a class="site-page" href="/tags/"><i class="fa-fw fas fa-tags"></i><span> 标签</span></a></div><div class="menus_item"><a class="site-page" href="/about/"><i class="fa-fw fas fa-user"></i><span> 关于</span></a></div><div class="menus_item"><a class="site-page" href="/portfolio/"><i class="fa-fw fas fa-id-card"></i><span> 个人主页</span></a></div><div class="menus_item"><span class="site-page group"><i class="fa-fw fas fa-envelope"></i><span> 家书</span><i class="fas fa-chevron-down"></i></span><ul class="menus_item_child"><li><a class="site-page child" href="/posts/FamilyProse/"><i class="fa-fw fas fa-book"></i><span> 父亲的与子书</span></a></li><li><a class="site-page child" href="/posts/LoveDays/"><i class="fa-fw fas fa-heart"></i><span> 给女友的情书</span></a></li></ul></div></div><div id="toggle-menu"><span class="site-page"><i class="fas fa-bars fa-fw"></i></span></div></div></nav><div class="hero-corner-mask"></div><div id="post-info"><h1 class="post-title">经典程序设计与架构 02：缓存与数据库的更新顺序</h1><div id="post-meta"><div class="meta-firstline"><span class="post-meta-date"><i class="fa-fw post-meta-icon far fa-calendar-alt"></i><span class="post-meta-label">发表于</span><time datetime="2026-12-22T16:00:00.000Z" title="发表于 2026-12-23 00:00:00">2026-12-23</time></span><span class="post-meta-categories"><span class="post-meta-separator">|</span><i class="fas fa-inbox fa-fw post-meta-icon"></i><a class="post-meta-categories" href="/categories/Design-Problems/">Design-Problems</a></span></div><div class="meta-secondline"><span class="post-meta-separator">|</span><span class="post-meta-wordcount"><i class="far fa-file-word fa-fw post-meta-icon"></i><span class="post-meta-label">总字数:</span><span class="word-count">6.5k</span><span class="post-meta-separator">|</span><i class="far fa-clock fa-fw post-meta-icon"></i><span class="post-meta-label">阅读时长:</span><span>20分钟</span></span></div></div></div></header><main class="layout" id="content-inner"><div id="post"><article class="container post-content" id="article-container"><h2 id="一、数据副本冲突"><a href="#一、数据副本冲突" class="headerlink" title="一、数据副本冲突"></a>一、数据副本冲突</h2><h3 id="数据权威关系"><a href="#数据权威关系" class="headerlink" title="数据权威关系"></a>数据权威关系</h3><p>在软件设计中引入缓存（Cache）并不困难。真正困难的是引入缓存之后的状态管理——系统中同一份业务数据出现了两个能够独立变化的副本。</p>
+<p>例如，数据库保存设备的配置状态，服务为了降低重复查询开销，在内存中保存一份配置副本。配置更新接口先修改其中一份，再修改另一份。两个动作之间一旦存在其他调用能够介入的时间——读者就有可能获得与数据库当前状态不同的值。</p>
+<p>这种问题不仅出现在 Redis 与 MySQL 之间。进程内缓存、文件索引、配置快照的派生视图，甚至数据库查询结果的本地存储，都有类似的设计约束——原始数据与派生数据之间缺少一个共同的更新边界。</p>
+<p>本文选择一种明确的数据所有权（Data Ownership）关系：数据库是权威数据源，缓存是可丢弃、可重新构建的派生副本。缓存可以提供快速读取，但不能独立决定新的业务状态。</p>
+<p>这个前提决定了设计方向——数据库写入成功与缓存更新成功发生冲突时，不应把两者视为两个平等的数据所有者，而应以数据库提交结果为准，并使缓存恢复到与之兼容的状态。如果系统采用异步写回缓存，权威关系可能不同，需要另行定义提交与持久化契约。</p>
+<h3 id="一致性契约"><a href="#一致性契约" class="headerlink" title="一致性契约"></a>一致性契约</h3><p>当缓存返回的值与数据库不同，是否必须认定为缺陷，取决于接口契约。</p>
+<table>
+<thead>
+<tr>
+<th>契约</th>
+<th>边界</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>最终一致性（Eventual Consistency）</td>
+<td>在停止更新、故障恢复及同步机制持续有效的条件下，副本最终收敛</td>
+</tr>
+<tr>
+<td>有界陈旧性（Bounded Staleness）</td>
+<td>允许读取旧值，但陈旧时间或版本差不能超过已定义上限</td>
+</tr>
+<tr>
+<td>读己之写（Read Your Writes）</td>
+<td>同一会话在完成写入后，后续读取不得退回到该写入之前</td>
+</tr>
+<tr>
+<td>线性一致性（Linearizability）</td>
+<td>所有操作表现得像在各自调用与返回之间的某一时刻原子发生，并遵守真实时间顺序</td>
+</tr>
+</tbody></table>
+<p>线性一致性不是要求客户端始终看到物理时钟意义上的瞬时最新值。与写入重叠的读取可以被排序在写入之前；真正不能接受的是写入已经完成，之后才开始的读取仍然返回旧值。</p>
+<p>因此，配置展示、实时控制决策与统计看板可以采用不同的缓存策略。前者可能容忍短时间的版本差，控制决策则可能需要更严格的可见性约束。接口是否允许返回旧数据，应在设计阶段写入契约。</p>
+<p><strong>本质一句话：引入缓存之前先确定数据所有权与一致性契约，否则讨论更新顺序没有明确的正确性标准。</strong></p>
+<h2 id="二、更新顺序缺陷"><a href="#二、更新顺序缺陷" class="headerlink" title="二、更新顺序缺陷"></a>二、更新顺序缺陷</h2><h3 id="双写竞争窗口"><a href="#双写竞争窗口" class="headerlink" title="双写竞争窗口"></a>双写竞争窗口</h3><p>最直接的思路是写入数据库后同时更新缓存。然而数据库事务只约束数据库内部的操作，并不会自动把独立缓存中的写入纳入同一个事务。</p>
+<p>若两个调用方分别执行更新操作，第一个调用方将数据库提交为版本 1，第二个调用方随后提交版本 2。由于网络延迟或调度差异，第二个调用方可能先把版本 2 写入缓存，第一个调用方再把版本 1 写进去。数据库与缓存各自接受的操作都符合自身规则，但缓存发生了版本倒退。</p>
+<p>这属于竞争条件（Race Condition）——单个系统内的操作是原子的，不意味着跨系统的组合也具有原子性。即使将缓存的单次写入实现为原子指令，旧请求仍然可能在新请求之后抵达。</p>
+<h3 id="删除顺序冲突"><a href="#删除顺序冲突" class="headerlink" title="删除顺序冲突"></a>删除顺序冲突</h3><p>另一种常见方案是更新数据库、删除缓存，让读取方重新加载。此处删除是失效（Invalidation）动作，不是删除原始业务数据。</p>
+<p>如果先删除缓存，再更新数据库，会出现如下执行序列：</p>
+<ol>
+<li>写入方删除旧缓存。</li>
+<li>读取方未命中缓存，从数据库读取版本 0。</li>
+<li>读取方将版本 0 填回缓存。</li>
+<li>写入方提交数据库版本 1。</li>
+</ol>
+<p>最终数据库是版本 1，缓存仍然是版本 0。删除操作甚至可能主动制造一次加载旧值的机会。</p>
+<p>调整为先提交数据库、再删除缓存，可以消除这个特定的窗口，却不能消除所有竞争。若读取方在数据库提交之前从一个已经未命中的缓存发起加载，它可能先获得版本 0，然后因为调度暂停，直到写入方完成数据库更新与缓存删除后才恢复执行。<br><svg viewBox="0 0 680 345" width="100%" font-family="system-ui, sans-serif" role="img" aria-label="提交后删除仍可能发生旧值回填"><br>  <rect width="680" height="345" rx="12" fill="#f7f9fc"/><br>  <rect x="36" y="24" width="274" height="38" rx="6" fill="#dbeafe"/><br>  <rect x="370" y="24" width="274" height="38" rx="6" fill="#e2e8f0"/><br>  <text x="173" y="48" text-anchor="middle" font-size="16" font-weight="600" fill="#1f2933">读取方 R</text><br>  <text x="507" y="48" text-anchor="middle" font-size="16" font-weight="600" fill="#1f2933">写入方 W</text><br>  <path d="M173 62 V300 M507 62 V300" stroke="#94a3b8" stroke-width="2" stroke-dasharray="5 5" fill="none"/><br>  <rect x="36" y="77" width="274" height="39" rx="6" fill="#e0f2fe"/><br>  <text x="173" y="101" font-size="15" text-anchor="middle" fill="#1f2933">缓存未命中，读取 v0</text><br>  <rect x="370" y="125" width="274" height="39" rx="6" fill="#dcfce7"/><br>  <text x="507" y="149" font-size="15" text-anchor="middle" fill="#1f2933">数据库提交 v1</text><br>  <rect x="370" y="173" width="274" height="39" rx="6" fill="#e2e8f0"/><br>  <text x="507" y="197" font-size="15" text-anchor="middle" fill="#1f2933">删除缓存，写入完成</text><br>  <rect x="36" y="221" width="274" height="39" rx="6" fill="#fee2e2"/><br>  <text x="173" y="245" font-size="15" text-anchor="middle" fill="#9f1239">延迟回填 v0</text><br>  <path d="M310 96 H337 V240 H310" stroke="#b45309" stroke-width="2" fill="none"/><br>  <rect x="65" y="290" width="550" height="37" rx="7" fill="#fff1e6"/><br>  <text x="340" y="313" text-anchor="middle" font-size="16" font-weight="600" fill="#9a3412">最终：数据库 v1，缓存 v0</text><br></svg></p>
+<p>这里的问题不是读取方曾经读到版本 0——与写入重叠的读取取得旧值，在一些一致性契约中是允许的。真正的问题是旧读取的结果被写入共享缓存，导致其他本应看到新版本的后续调用也可能读取旧值。</p>
+<h3 id="延迟删除边界"><a href="#延迟删除边界" class="headerlink" title="延迟删除边界"></a>延迟删除边界</h3><p>延迟双删（Delayed Double Delete）在数据库更新前删除一次缓存，在提交之后再等待一段时间并删除第二次。它尝试覆盖第一轮删除引发的旧值加载。</p>
+<p>如果旧的读取在第二次删除之前已经完成回填，后一次删除确实能够清理这些数据。但是，除非能够保证所有可能取得旧数据的读取、传输与回填操作都在第二次删除前结束，否则仍可以构造在第二次删除之后才回填的旧请求。</p>
+<p>延长等待时间能改变某些工作负载下的发生概率，但不会自动提供正确性保证——时间参数不能代替对并发操作有效性的明确判断。</p>
+<p><strong>本质一句话：更新顺序能够减少竞争窗口，却不能约束已经发起而尚未结束的旧数据加载。</strong></p>
+<h2 id="三、经典机制溯源"><a href="#三、经典机制溯源" class="headerlink" title="三、经典机制溯源"></a>三、经典机制溯源</h2><h3 id="旁路缓存模式"><a href="#旁路缓存模式" class="headerlink" title="旁路缓存模式"></a>旁路缓存模式</h3><p>微软 Azure Architecture Center 的 <a target="_blank" rel="noopener external nofollow noreferrer" href="https://learn.microsoft.com/azure/architecture/patterns/cache-aside">Cache-Aside Pattern</a> 给出了旁路缓存（Cache-Aside）的经典结构：应用先查询缓存，未命中时访问数据源并将结果填入缓存；更新时先修改数据源，再使对应缓存失效。</p>
+<p>这与直写缓存（Write-Through）不同。旁路缓存主要由应用显式管理加载与失效；直写缓存通过缓存层协调写入底层存储。还存在回写缓存（Write-Behind），先接受写入、之后再异步持久化。三者关于确认写入、异常恢复与数据所有权的责任划分不同，不能仅依据哪种写入路径更短进行选择。</p>
+<p>旁路缓存之所以常用，是因为可以从数据库已有数据逐步引入缓存，无须让原来的持久化逻辑全部经过新的缓存适配层。但该模式本身并不承诺数据库与缓存始终一致——尤其是在多副本数据源中，缓存失效之后重新加载的实例仍可能读到尚未同步的新旧版本。</p>
+<h3 id="租约回填机制"><a href="#租约回填机制" class="headerlink" title="租约回填机制"></a>租约回填机制</h3><p>2013 年，Rajesh Nishtala 等人在 NSDI 发表 <a target="_blank" rel="noopener external nofollow noreferrer" href="https://www.usenix.org/conference/nsdi13/technical-sessions/presentation/nishtala">Scaling Memcache at Facebook</a>。论文第 3.2.1 节讨论了两个相关问题：陈旧回填（Stale Set）与惊群（Thundering Herd）。</p>
+<p>其中的租约（Lease）机制允许缓存服务器在未命中时授予客户端与特定键相关联的令牌。客户端提交回填结果时，缓存服务器需要验证令牌仍然有效。如果该键在加载期间收到删除请求，原令牌可能已被撤销，回填随即被拒绝。其核心不是预测加载会持续多久——而是要求提交者提供仍有资格提交的证据。</p>
+<p>这一思想对普通的进程内缓存同样适用。即使不存在网络通信，异步任务也可能在其他线程更新数据后才恢复执行。需要约束的是延迟任务对当前共享状态的修改权限。</p>
+<h3 id="工业一致性案例"><a href="#工业一致性案例" class="headerlink" title="工业一致性案例"></a>工业一致性案例</h3><p>Meta 在 2022 年的 <a target="_blank" rel="noopener external nofollow noreferrer" href="https://engineering.fb.com/2022/06/08/core-infra/cache-made-consistent/">Cache Made Consistent</a> 中描述的实际案例进一步说明，仅增加版本号还不足以确保正确性。缓存从不同读取动作中取得业务字段与版本，读到了旧字段配上较新版本；由于失效逻辑只依据版本比较，错误内容最终未被正确清除。</p>
+<p>从这个案例能够得到一个更重要的设计约束——版本必须描述它所关联的完整数据状态。若版本号与业务内容不是同一一致性快照的一部分，后续的版本比较便失去了可靠含义。</p>
+<p>将旁路模式、租约机制和版本绑定放在一起看，可以发现经典思想已经提供了三个层次的解决方法：明确缓存的派生职责，限制旧加载的回填资格，并确保资格所依据的数据标识真实对应业务内容。</p>
+<p><strong>本质一句话：成熟的缓存设计从操作顺序转向提交资格，将“什么时候能够写入”提升为“是否仍然有权写入”。</strong></p>
+<h2 id="四、版本约束机制"><a href="#四、版本约束机制" class="headerlink" title="四、版本约束机制"></a>四、版本约束机制</h2><h3 id="版本水位维护"><a href="#版本水位维护" class="headerlink" title="版本水位维护"></a>版本水位维护</h3><p>设数据库对同一数据键的已提交状态采用单调递增的逻辑版本（Logical Version），读取时一起取得业务值与版本。缓存维护一个最低可接受版本水位 <span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.6833em;"></span><span class="mord mathnormal" style="margin-right:0.13889em;">F</span></span></span></span>。它不表示数据库此刻的真实最新版本，而表示缓存已经处理过的有效失效信息所要求的最低版本。</p>
+<p>当收到数据库版本 <span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.4306em;"></span><span class="mord mathnormal" style="margin-right:0.03588em;">v</span></span></span></span> 的失效通知时，将水位更新为：</p>
+<p><span class="katex-display"><span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.8019em;"></span><span class="mord"><span class="mord mathnormal" style="margin-right:0.13889em;">F</span><span class="msupsub"><span class="vlist-t"><span class="vlist-r"><span class="vlist" style="height:0.8019em;"><span style="top:-3.113em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord mtight">′</span></span></span></span></span></span></span></span></span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:1em;vertical-align:-0.25em;"></span><span class="mop">max</span><span class="mopen">(</span><span class="mord mathnormal" style="margin-right:0.13889em;">F</span><span class="mpunct">,</span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mord mathnormal" style="margin-right:0.03588em;">v</span><span class="mclose">)</span></span></span></span></span></p>
+<p>对携带版本 <span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.4306em;"></span><span class="mord mathnormal" style="margin-right:0.02778em;">r</span></span></span></span> 的待回填数据，至少需要满足：</p>
+<p><span class="katex-display"><span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.7719em;vertical-align:-0.136em;"></span><span class="mord mathnormal" style="margin-right:0.02778em;">r</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">≥</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.6833em;"></span><span class="mord mathnormal" style="margin-right:0.13889em;">F</span></span></span></span></span></p>
+<p>若缓存已经存在版本 <span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.4306em;"></span><span class="mord mathnormal">c</span></span></span></span>，还应禁止后续回填使其倒退，即要求：</p>
+<p><span class="katex-display"><span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.7719em;vertical-align:-0.136em;"></span><span class="mord mathnormal" style="margin-right:0.02778em;">r</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">≥</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.4306em;"></span><span class="mord mathnormal">c</span></span></span></span></span></p>
+<p>完整的回填判据是：版本不低于当前水位，且在缓存条目存在时不低于条目的版本。判断与写入必须在缓存端原子执行；如果判断之后释放锁，再进行写入，失效通知可以在两者之间介入，重新引入竞争。</p>
+<p>同样，失效时应将水位更新和清除版本低于水位的条目组合为一个原子动作。重复或乱序到达的失效通知通过单调水位合并。对相同版本，不应存在两个语义互相冲突的内容。<br><svg viewBox="0 0 680 276" width="100%" font-family="system-ui, sans-serif" role="img" aria-label="失效水位阻止旧版本回填"><br>  <rect width="680" height="276" rx="12" fill="#f7f9fc"/><br>  <defs><marker id="dp02-arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0 0 L8 4 L0 8 Z" fill="#64748b"/></marker></defs><br>  <rect x="24" y="24" width="190" height="57" rx="7" fill="#e2e8f0"/><br>  <text x="119" y="47" font-size="15" text-anchor="middle" fill="#1f2933">数据库提交 v1</text><br>  <text x="119" y="67" font-size="12" text-anchor="middle" fill="#475569">通知携带版本 1</text><br>  <rect x="260" y="24" width="396" height="57" rx="7" fill="#dbeafe"/><br>  <text x="458" y="47" font-size="15" text-anchor="middle" fill="#1f2933">缓存水位 F &#x3D; 1</text><br>  <text x="458" y="67" font-size="12" text-anchor="middle" fill="#475569">清除低于水位的条目</text><br>  <path d="M214 52 H251" stroke="#64748b" stroke-width="2" fill="none" marker-end="url(#dp02-arrow)"/><br>  <rect x="24" y="117" width="190" height="49" rx="7" fill="#fee2e2"/><br>  <text x="119" y="147" font-size="15" text-anchor="middle" fill="#9f1239">旧加载结果 v0</text><br>  <rect x="24" y="192" width="190" height="49" rx="7" fill="#dcfce7"/><br>  <text x="119" y="222" font-size="15" text-anchor="middle" fill="#166534">新加载结果 v1</text><br>  <rect x="285" y="110" width="169" height="138" rx="8" fill="#e2e8f0"/><br>  <text x="369" y="158" font-size="16" text-anchor="middle" fill="#1f2933">原子校验</text><br>  <text x="369" y="183" font-size="13" text-anchor="middle" fill="#475569">版本 ≥ 水位</text><br>  <text x="369" y="204" font-size="13" text-anchor="middle" fill="#475569">且不发生倒退</text><br>  <path d="M214 141 H276 M214 216 H276" stroke="#64748b" stroke-width="2" fill="none" marker-end="url(#dp02-arrow)"/><br>  <path d="M454 141 H513 M454 216 H513" stroke="#64748b" stroke-width="2" fill="none" marker-end="url(#dp02-arrow)"/><br>  <rect x="522" y="117" width="134" height="49" rx="7" fill="#fee2e2"/><br>  <text x="589" y="147" font-size="15" text-anchor="middle" fill="#9f1239">拒绝回填</text><br>  <rect x="522" y="192" width="134" height="49" rx="7" fill="#dcfce7"/><br>  <text x="589" y="222" font-size="15" text-anchor="middle" fill="#166534">允许回填</text><br></svg></p>
+<p>空缓存也必须保留必要的失效水位。若删除条目时连它对应的有效性元数据一并丢弃，就会失去拒绝旧请求的依据——回填者看到的就只是一个空位置，无法知道此前有过新版本。水位不必与每一份原始业务数据永久共存，但安全回收水位需要额外条件，例如所有旧加载令牌都已失效且旧版本在数据源侧不可再次取得。</p>
+<p>在租约方案中也存在类似的要求——撤销旧令牌后不能因为缓存重启、条目淘汰或令牌重用而错误恢复其提交资格。</p>
+<h3 id="失效送达约束"><a href="#失效送达约束" class="headerlink" title="失效送达约束"></a>失效送达约束</h3><p>版本校验可以处理已经发生的失效，无法凭空知道尚未到达的数据库提交。如果数据库事务成功后应用进程立即崩溃，缓存仍然可能停留在旧版本。</p>
+<p>事务发件箱（Transactional Outbox）提供了处理这种双写失败的成熟模式。业务更新与待发送失效事件在同一个数据库事务中持久化，再由独立转发组件持续发送。这样，即使更新请求的执行进程退出，失效事件本身也不会因为其进程内状态丢失而消失。</p>
+<p>这里的保障也有前提：事务能够持久提交，转发组件最终恢复，事件没有被提前清理，缓存消费者正确处理重复和乱序消息。发件箱安排可靠传播，并不会将跨系统写入自动变成瞬时原子操作。若写入接口在事件送达之前就确认成功，读者仍可能暂时看到旧缓存。</p>
+<p>只有当业务能够接受一定的传播延迟时，才可直接采用这种异步失效设计。严格的读取契约需要额外协调，例如绕过缓存访问满足所需一致性的权威数据源，或者在会话中携带最低可接受版本。</p>
+<p><strong>本质一句话：版本水位解决已见失效之后的陈旧回填，可靠事件传播解决失效信息如何抵达，两者不能互相替代。</strong></p>
+<h2 id="五、交错顺序实验"><a href="#五、交错顺序实验" class="headerlink" title="五、交错顺序实验"></a>五、交错顺序实验</h2><h3 id="实验模型设定"><a href="#实验模型设定" class="headerlink" title="实验模型设定"></a>实验模型设定</h3><p>为了验证不同更新顺序，我使用有限事件模拟，而不是通过休眠和线程调度碰运气寻找异常。假设单个键初始数据库版本为 0，只有一个写入方将其改为版本 1，一个读取方依次完成缓存查询、数据库读取和回填。若读取方命中缓存，后两个读取步骤不产生实际动作。每个步骤在模型中都是原子的。</p>
+<p>实验分别使用两种初始状态：缓存已经保存版本 0，称为热缓存；缓存为空，称为冷缓存。四种写入策略的内部事件顺序保持不变，再枚举它们与读取方内部事件的所有合法交错（Interleaving）。如果两条事件序列长度分别为 <span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.4306em;"></span><span class="mord mathnormal">m</span></span></span></span> 和 <span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.4306em;"></span><span class="mord mathnormal">n</span></span></span></span>，合法交错的数量为：</p>
+<p><span class="katex-display"><span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:2.4em;vertical-align:-0.95em;"></span><span class="mord"><span class="mopen delimcenter" style="top:0em;"><span class="delimsizing size3">(</span></span><span class="mfrac"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:1.2603em;"><span style="top:-2.314em;"><span class="pstrut" style="height:3em;"></span><span class="mord"><span class="mord mathnormal">m</span></span></span><span style="top:-3.677em;"><span class="pstrut" style="height:3em;"></span><span class="mord"><span class="mord mathnormal">m</span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">+</span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mord mathnormal">n</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.686em;"><span></span></span></span></span></span><span class="mclose delimcenter" style="top:0em;"><span class="delimsizing size3">)</span></span></span></span></span></span></span></p>
+<p>本实验关注交错全部结束时，缓存是否存在一个低于数据库版本的条目。空缓存不属于错误回填。最终状态正确，不代表执行期间没有陈旧读取——同样，交错计数不是生产环境中竞争发生的概率。</p>
+<p>版本水位策略在该模型中将提交后的删除与水位更新视为同一个原子操作，数据库读取始终取得当时已经提交的版本。由于只有一个写入方与一个回填者，模型没有实现完整的多回填者版本比较。它是机制的最小验证，不是 Redis 或数据库的一致性测试。</p>
+<h3 id="可复现实验代码"><a href="#可复现实验代码" class="headerlink" title="可复现实验代码"></a>可复现实验代码</h3><p>将代码保存为 <code>cache_order.py</code>，用 Python 3.12.16 运行。枚举所有保持单方顺序的交错，并输出其中一个反例。</p>
+<figure class="highlight python"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br><span class="line">18</span><br><span class="line">19</span><br><span class="line">20</span><br><span class="line">21</span><br><span class="line">22</span><br><span class="line">23</span><br><span class="line">24</span><br><span class="line">25</span><br><span class="line">26</span><br><span class="line">27</span><br><span class="line">28</span><br><span class="line">29</span><br><span class="line">30</span><br><span class="line">31</span><br><span class="line">32</span><br><span class="line">33</span><br><span class="line">34</span><br><span class="line">35</span><br><span class="line">36</span><br><span class="line">37</span><br><span class="line">38</span><br><span class="line">39</span><br><span class="line">40</span><br><span class="line">41</span><br><span class="line">42</span><br><span class="line">43</span><br><span class="line">44</span><br><span class="line">45</span><br><span class="line">46</span><br><span class="line">47</span><br><span class="line">48</span><br><span class="line">49</span><br><span class="line">50</span><br><span class="line">51</span><br><span class="line">52</span><br><span class="line">53</span><br><span class="line">54</span><br><span class="line">55</span><br><span class="line">56</span><br><span class="line">57</span><br><span class="line">58</span><br><span class="line">59</span><br><span class="line">60</span><br><span class="line">61</span><br><span class="line">62</span><br><span class="line">63</span><br><span class="line">64</span><br><span class="line">65</span><br><span class="line">66</span><br><span class="line">67</span><br><span class="line">68</span><br></pre></td><td class="code"><pre><span class="line"><span class="keyword">from</span> itertools <span class="keyword">import</span> combinations</span><br><span class="line"></span><br><span class="line"></span><br><span class="line"><span class="keyword">def</span> <span class="title function_">interleave</span>(<span class="params">a, b</span>):</span><br><span class="line">    <span class="keyword">for</span> positions <span class="keyword">in</span> combinations(<span class="built_in">range</span>(<span class="built_in">len</span>(a) + <span class="built_in">len</span>(b)), <span class="built_in">len</span>(a)):</span><br><span class="line">        ai, bi = <span class="built_in">iter</span>(a), <span class="built_in">iter</span>(b)</span><br><span class="line">        selected = <span class="built_in">set</span>(positions)</span><br><span class="line">        <span class="keyword">yield</span> <span class="built_in">tuple</span>(<span class="built_in">next</span>(ai) <span class="keyword">if</span> i <span class="keyword">in</span> selected <span class="keyword">else</span> <span class="built_in">next</span>(bi)</span><br><span class="line">                    <span class="keyword">for</span> i <span class="keyword">in</span> <span class="built_in">range</span>(<span class="built_in">len</span>(a) + <span class="built_in">len</span>(b)))</span><br><span class="line"></span><br><span class="line"></span><br><span class="line"><span class="keyword">def</span> <span class="title function_">replay</span>(<span class="params">schedule, initial, fenced=<span class="literal">False</span></span>):</span><br><span class="line">    db, cache, floor = <span class="number">0</span>, initial, <span class="number">0</span></span><br><span class="line">    miss, pending = <span class="literal">False</span>, <span class="literal">None</span></span><br><span class="line">    <span class="keyword">for</span> step <span class="keyword">in</span> schedule:</span><br><span class="line">        <span class="keyword">if</span> step == <span class="string">&quot;lookup&quot;</span>:</span><br><span class="line">            miss = cache <span class="keyword">is</span> <span class="literal">None</span></span><br><span class="line">        <span class="keyword">elif</span> step == <span class="string">&quot;read&quot;</span> <span class="keyword">and</span> miss:</span><br><span class="line">            pending = db</span><br><span class="line">        <span class="keyword">elif</span> step == <span class="string">&quot;fill&quot;</span> <span class="keyword">and</span> miss:</span><br><span class="line">            <span class="keyword">assert</span> pending <span class="keyword">is</span> <span class="keyword">not</span> <span class="literal">None</span></span><br><span class="line">            <span class="keyword">if</span> <span class="keyword">not</span> fenced <span class="keyword">or</span> pending &gt;= floor:</span><br><span class="line">                cache = pending</span><br><span class="line">        <span class="keyword">elif</span> step == <span class="string">&quot;commit&quot;</span>:</span><br><span class="line">            db = <span class="number">1</span></span><br><span class="line">        <span class="keyword">elif</span> step.startswith(<span class="string">&quot;delete&quot;</span>):</span><br><span class="line">            <span class="keyword">if</span> fenced:</span><br><span class="line">                floor = <span class="built_in">max</span>(floor, db)</span><br><span class="line">            cache = <span class="literal">None</span></span><br><span class="line">    <span class="keyword">return</span> db, cache</span><br><span class="line"></span><br><span class="line"></span><br><span class="line">reader = (<span class="string">&quot;lookup&quot;</span>, <span class="string">&quot;read&quot;</span>, <span class="string">&quot;fill&quot;</span>)</span><br><span class="line">strategies = (</span><br><span class="line">    (<span class="string">&quot;delete-first&quot;</span>, (<span class="string">&quot;delete&quot;</span>, <span class="string">&quot;commit&quot;</span>), <span class="literal">False</span>),</span><br><span class="line">    (<span class="string">&quot;commit-first&quot;</span>, (<span class="string">&quot;commit&quot;</span>, <span class="string">&quot;delete&quot;</span>), <span class="literal">False</span>),</span><br><span class="line">    (<span class="string">&quot;double-delete&quot;</span>, (<span class="string">&quot;delete1&quot;</span>, <span class="string">&quot;commit&quot;</span>, <span class="string">&quot;delete2&quot;</span>), <span class="literal">False</span>),</span><br><span class="line">    (<span class="string">&quot;version-fence&quot;</span>, (<span class="string">&quot;commit&quot;</span>, <span class="string">&quot;delete&quot;</span>), <span class="literal">True</span>),</span><br><span class="line">)</span><br><span class="line"><span class="keyword">for</span> name, writer, fenced <span class="keyword">in</span> strategies:</span><br><span class="line">    <span class="keyword">for</span> label, initial <span class="keyword">in</span> ((<span class="string">&quot;warm&quot;</span>, <span class="number">0</span>), (<span class="string">&quot;cold&quot;</span>, <span class="literal">None</span>)):</span><br><span class="line">        schedules = <span class="built_in">list</span>(interleave(reader, writer))</span><br><span class="line">        stale = []</span><br><span class="line">        <span class="keyword">for</span> schedule <span class="keyword">in</span> schedules:</span><br><span class="line">            db, cache = replay(schedule, initial, fenced)</span><br><span class="line">            <span class="keyword">if</span> cache <span class="keyword">is</span> <span class="keyword">not</span> <span class="literal">None</span> <span class="keyword">and</span> cache &lt; db:</span><br><span class="line">                stale.append(schedule)</span><br><span class="line">        <span class="built_in">print</span>(<span class="string">f&quot;<span class="subst">&#123;name:<span class="number">14</span>&#125;</span> <span class="subst">&#123;label&#125;</span>: stale=<span class="subst">&#123;<span class="built_in">len</span>(stale):<span class="number">2</span>&#125;</span>/<span class="subst">&#123;<span class="built_in">len</span>(schedules)&#125;</span>&quot;</span>)</span><br><span class="line">        <span class="keyword">if</span> stale:</span><br><span class="line">            <span class="built_in">print</span>(<span class="string">&quot;  witness:&quot;</span>, <span class="string">&quot; -&gt; &quot;</span>.join(stale[<span class="number">0</span>]))</span><br><span class="line">        <span class="keyword">if</span> fenced:</span><br><span class="line">            <span class="keyword">assert</span> <span class="keyword">not</span> stale</span><br><span class="line"></span><br><span class="line"><span class="built_in">print</span>(<span class="string">&quot;crash before invalidation:&quot;</span>, replay((<span class="string">&quot;commit&quot;</span>,), <span class="number">0</span>, <span class="literal">True</span>))</span><br><span class="line"><span class="built_in">print</span>(<span class="string">&quot;late fill without fence:&quot;</span>, replay(</span><br><span class="line">    (<span class="string">&quot;lookup&quot;</span>, <span class="string">&quot;read&quot;</span>, <span class="string">&quot;commit&quot;</span>, <span class="string">&quot;delete&quot;</span>, <span class="string">&quot;fill&quot;</span>), <span class="literal">None</span>))</span><br><span class="line"><span class="built_in">print</span>(<span class="string">&quot;late fill with fence:&quot;</span>, replay(</span><br><span class="line">    (<span class="string">&quot;lookup&quot;</span>, <span class="string">&quot;read&quot;</span>, <span class="string">&quot;commit&quot;</span>, <span class="string">&quot;delete&quot;</span>, <span class="string">&quot;fill&quot;</span>), <span class="literal">None</span>, <span class="literal">True</span>))</span><br><span class="line"></span><br><span class="line"><span class="comment"># Replica lags behind a committed version.</span></span><br><span class="line"><span class="keyword">def</span> <span class="title function_">accept_fill</span>(<span class="params">floor, fetched_version</span>):</span><br><span class="line">    <span class="keyword">return</span> fetched_version &gt;= floor</span><br><span class="line"></span><br><span class="line"></span><br><span class="line"><span class="keyword">assert</span> <span class="keyword">not</span> accept_fill(<span class="number">1</span>, <span class="number">0</span>)</span><br><span class="line"><span class="keyword">assert</span> accept_fill(<span class="number">0</span>, <span class="number">0</span>)</span><br><span class="line"><span class="built_in">print</span>(<span class="string">&quot;stale replica, floor retained:&quot;</span>, accept_fill(<span class="number">1</span>, <span class="number">0</span>))</span><br><span class="line"><span class="built_in">print</span>(<span class="string">&quot;stale replica, floor lost:&quot;</span>, accept_fill(<span class="number">0</span>, <span class="number">0</span>))</span><br></pre></td></tr></table></figure>
+
+<p>执行：</p>
+<figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">python3 -W error cache_order.py</span><br></pre></td></tr></table></figure>
+
+<p>实际 stdout：</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br><span class="line">18</span><br></pre></td><td class="code"><pre><span class="line">delete-first   warm: stale= 2/10</span><br><span class="line">  witness: delete -&gt; lookup -&gt; read -&gt; fill -&gt; commit</span><br><span class="line">delete-first   cold: stale= 6/10</span><br><span class="line">  witness: lookup -&gt; read -&gt; delete -&gt; fill -&gt; commit</span><br><span class="line">commit-first   warm: stale= 0/10</span><br><span class="line">commit-first   cold: stale= 1/10</span><br><span class="line">  witness: lookup -&gt; read -&gt; commit -&gt; delete -&gt; fill</span><br><span class="line">double-delete  warm: stale= 1/20</span><br><span class="line">  witness: delete1 -&gt; lookup -&gt; read -&gt; commit -&gt; delete2 -&gt; fill</span><br><span class="line">double-delete  cold: stale= 3/20</span><br><span class="line">  witness: lookup -&gt; read -&gt; delete1 -&gt; commit -&gt; delete2 -&gt; fill</span><br><span class="line">version-fence  warm: stale= 0/10</span><br><span class="line">version-fence  cold: stale= 0/10</span><br><span class="line">crash before invalidation: (1, 0)</span><br><span class="line">late fill without fence: (1, 0)</span><br><span class="line">late fill with fence: (1, None)</span><br><span class="line">stale replica, floor retained: False</span><br><span class="line">stale replica, floor lost: True</span><br></pre></td></tr></table></figure>
+
+<h3 id="交错结果分析"><a href="#交错结果分析" class="headerlink" title="交错结果分析"></a>交错结果分析</h3><table>
+<thead>
+<tr>
+<th>策略</th>
+<th align="right">热缓存陈旧终态</th>
+<th align="right">冷缓存陈旧终态</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>先删除再提交</td>
+<td align="right">2&#x2F;10</td>
+<td align="right">6&#x2F;10</td>
+</tr>
+<tr>
+<td>先提交再删除</td>
+<td align="right">0&#x2F;10</td>
+<td align="right">1&#x2F;10</td>
+</tr>
+<tr>
+<td>双删</td>
+<td align="right">1&#x2F;20</td>
+<td align="right">3&#x2F;20</td>
+</tr>
+<tr>
+<td>提交后删除并更新水位</td>
+<td align="right">0&#x2F;10</td>
+<td align="right">0&#x2F;10</td>
+</tr>
+</tbody></table>
+<p>在这个模型中，先提交再删除避开了热缓存初始条件下的所有陈旧终态，但冷缓存下仍然存在一个旧值延迟回填反例。双删增加了一个清理动作，也增加了合法交错数量；最关键的反例仍是读者在最后一次删除之后才回填。</p>
+<p>版本水位在枚举范围内拒绝了所有作废回填。其原因可以直接从规则推导：设最后一次失效已经处理数据库版本 1。若版本 0 在失效之前填入，它会随失效被删除；若在失效之后尝试填入，它因为低于水位而被拒绝。两种情况覆盖了这份旧加载结果在模型中可能出现的位置。</p>
+<p>实验还模拟了提交之后、失效之前崩溃，以及落后副本仍返回版本 0 的情形。前者保留了旧缓存；后者在已知水位为 1 时拒绝回填，但水位丢失后可能重新接受旧版本。</p>
+<p>这个结论受到明确约束——单键、单写者、原子事件、版本正确、失效执行完成。在真实系统中，应补充多写者、缓存服务重启、元数据淘汰、数据库副本延迟和通知重放测试，不能从这组枚举数据直接推断生产故障率。</p>
+<p><strong>本质一句话：确定性地枚举合法交错比依赖随机线程调度更适合验证更新顺序是否存在结构性反例。</strong></p>
+<h2 id="六、机制失效边界"><a href="#六、机制失效边界" class="headerlink" title="六、机制失效边界"></a>六、机制失效边界</h2><h3 id="版本语义失真"><a href="#版本语义失真" class="headerlink" title="版本语义失真"></a>版本语义失真</h3><p>版本水位不是任意时间戳。若多个写入实例独立使用本地时钟生成版本，时钟偏差或回拨可能导致随后提交的值带有更小的时间戳。如果版本允许重用，系统也可能把不同生命周期的数据误认为同一状态。</p>
+<p>因此版本应在明确的键和生命周期作用域内可比较，版本的分配顺序应与它所描述的数据提交顺序相容。删除业务对象后再以相同键重建时，应避免把新对象的版本与旧对象直接混淆。</p>
+<p>同样需要注意，数据库提交版本与数据内容必须来自匹配的读取快照。如果加载多个字段时跨越了不同的提交点，给整个结果附上一份最新版本并不能证明其一致性。</p>
+<h3 id="过期时间边界"><a href="#过期时间边界" class="headerlink" title="过期时间边界"></a>过期时间边界</h3><p>生存时间（Time to Live，TTL）能够限制单次缓存填入后该条目未经刷新而持续存在的时间，并为未处理失效的场景提供恢复机会。</p>
+<p>但 TTL 不必然等于相对数据库的最大陈旧时间。一个很早取得的旧值若被延迟回填，TTL 将从新回填时刻开始计算；如果从滞后副本不断加载旧值，其存活期限还可能反复延长。</p>
+<p>如果需求是限制相对于权威数据源的最大陈旧时间，需要额外约束加载耗时、数据源的复制延迟、旧值回填及过期刷新行为。TTL 作为资源与时效管理机制很有价值，但不能在缺少前提时作为强一致性的证明。</p>
+<h3 id="事务跨越边界"><a href="#事务跨越边界" class="headerlink" title="事务跨越边界"></a>事务跨越边界</h3><p>单键版本策略只能证明某个缓存条目符合单键的最低版本约束。如果一个业务响应包含设备状态、配置版本与控制许可三个不同的数据键，分别读取各键的最新可用版本，仍可能组合出数据库从未提交过的全局状态。</p>
+<p>这种问题需要在更高层定义一致性读取边界。例如，实现聚合快照（Aggregate Snapshot）时，可以选择一个统一版本描述整个不可变视图；或者在同一数据库事务的快照内读取相关数据，再以该快照作为缓存单元。</p>
+<p>将缓存从单个字段扩展到一致性单元（Consistency Unit），会增加失效粒度与重建成本，但它可以使缓存结构与业务约束匹配——若每次读取需要完整的一致视图，相比维护大量独立键上的复杂协调，这种较粗粒度的缓存可能反而更合适。</p>
+<p><strong>本质一句话：缓存机制的安全边界由版本可信性、通知可靠性、元数据生命周期和业务一致性单元共同决定。</strong></p>
+<h2 id="七、工程选择判据"><a href="#七、工程选择判据" class="headerlink" title="七、工程选择判据"></a>七、工程选择判据</h2><h3 id="策略成本对照"><a href="#策略成本对照" class="headerlink" title="策略成本对照"></a>策略成本对照</h3><p>在开始设计一套新的缓存同步机制前，我会先判断业务是否确实需要该缓存。低频读取、数据量较小或者对实时正确性要求很高的操作，可能直接访问权威存储更适合。这样能够避免维护额外数据副本所产生的协调成本。</p>
+<p>如果缓存确实有收益，可以从以下判据选择机制。</p>
+<table>
+<thead>
+<tr>
+<th>场景</th>
+<th>优先机制</th>
+<th>需要明确的边界</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>允许短期陈旧的普通查询</td>
+<td>旁路缓存、提交后失效、TTL</td>
+<td>接受传播延迟与加载竞争风险</td>
+</tr>
+<tr>
+<td>频繁更新、并发加载同一键</td>
+<td>失效租约、版本水位</td>
+<td>原子校验、元数据回收条件</td>
+</tr>
+<tr>
+<td>更新后进程可能退出</td>
+<td>持久失效事件、事务发件箱</td>
+<td>转发恢复、事件保留与重放</td>
+</tr>
+<tr>
+<td>从数据库副本加载</td>
+<td>版本校验、必要时读取主库</td>
+<td>副本延迟与读取返回值的约束</td>
+</tr>
+<tr>
+<td>会话需要读己之写</td>
+<td>携带最低版本或绕过缓存</td>
+<td>会话标识与读取源保证</td>
+</tr>
+<tr>
+<td>多键共同构成业务状态</td>
+<td>聚合快照或事务快照</td>
+<td>一致性单元与缓存重建代价</td>
+</tr>
+<tr>
+<td>必须满足线性一致性</td>
+<td>权威读或经过验证的协调协议</td>
+<td>不能单凭异步失效承诺</td>
+</tr>
+</tbody></table>
+<p>在代码审核中，单看缓存的命中率是不够的。需要记录哪些数据拥有缓存、何时提交了新版本、何时发送与处理失效事件、哪些旧回填被拒绝以及缓存命中时的版本。不必为所有业务无限保留逐请求日志，但应能够在可控测试中重建一个异常键的完整事件关系。</p>
+<p>一个简单的故障检测方法是抽样将缓存返回的版本与权威数据源比较。比较动作本身也存在时间差，因此要区分请求相互重叠时出现的正常旧读，与写入完成后出现的违反契约的陈旧读。还应定义抽样比例、观测时延、数据源成本和异常复核规则。</p>
+<h3 id="架构决策习惯"><a href="#架构决策习惯" class="headerlink" title="架构决策习惯"></a>架构决策习惯</h3><p>许多工程讨论长期围绕先操作缓存还是先操作数据库展开。这个问题值得回答——但它只是整个设计的一部分。如果已经知道缓存是派生副本，失效是一种撤销旧读写资格的动作，那么进一步遇到回填竞争、异步通知丢失、版本倒退时，就有了可直接检索的经典概念与成熟机制。</p>
+<p>我更倾向于先采用足以满足业务契约的简单方案，再根据实际反例增加租约、水位或可靠事件传播，而不是在每个缓存接口中无条件实现一套复杂的分布式一致性协议。</p>
+<p><strong>本质一句话：设计缓存同步机制不是寻找永远正确的两个操作顺序，而是建立能够说明数据何时有效、何时必须失效、何时有权重新提交的契约。</strong></p>
+<hr>
+<p><strong>参考资料</strong>：</p>
+<ul>
+<li>Microsoft Azure Architecture Center. <a target="_blank" rel="noopener external nofollow noreferrer" href="https://learn.microsoft.com/azure/architecture/patterns/cache-aside">Cache-Aside Pattern</a>.</li>
+<li>Microsoft Azure Architecture Center. <a target="_blank" rel="noopener external nofollow noreferrer" href="https://learn.microsoft.com/en-us/azure/architecture/best-practices/caching">Caching Guidance</a>.</li>
+<li>Rajesh Nishtala et al. <a target="_blank" rel="noopener external nofollow noreferrer" href="https://www.usenix.org/conference/nsdi13/technical-sessions/presentation/nishtala">Scaling Memcache at Facebook</a>. NSDI, 2013, §3.2.1.</li>
+<li>Meta Engineering. <a target="_blank" rel="noopener external nofollow noreferrer" href="https://engineering.fb.com/2022/06/08/core-infra/cache-made-consistent/">Cache Made Consistent</a>. 2022.</li>
+<li>Chris Richardson. <a target="_blank" rel="noopener external nofollow noreferrer" href="https://microservices.io/patterns/data/transactional-outbox">Transactional Outbox</a>.</li>
+</ul>
+</article><div class="post-copyright"><div class="post-copyright__author"><span class="post-copyright-meta"><i class="fas fa-circle-user fa-fw"></i>文章作者: </span><span class="post-copyright-info"><a href="https://Hespethorn.github.io/">Hespethorn</a></span></div><div class="post-copyright__type"><span class="post-copyright-meta"><i class="fas fa-square-arrow-up-right fa-fw"></i>文章链接: </span><span class="post-copyright-info"><a href="https://hespethorn.github.io/posts/design-problem-02/">https://hespethorn.github.io/posts/design-problem-02/</a></span></div><div class="post-copyright__notice"><span class="post-copyright-meta"><i class="fas fa-circle-exclamation fa-fw"></i>版权声明: </span><span class="post-copyright-info">本博客所有文章除特别声明外，均采用 <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/" rel="external nofollow noreferrer" target="_blank">CC BY-NC-SA 4.0</a> 许可协议。转载请注明来源 <a href="https://Hespethorn.github.io" target="_blank">HespethornのBlog</a>！</span></div></div><div class="tag_share"><div class="post-meta__tag-list"><a class="post-meta__tags" href="/tags/%E7%BC%93%E5%AD%98/">缓存</a><a class="post-meta__tags" href="/tags/%E5%B9%B6%E5%8F%91/">并发</a><a class="post-meta__tags" href="/tags/%E7%B3%BB%E7%BB%9F%E8%AE%BE%E8%AE%A1/">系统设计</a><a class="post-meta__tags" href="/tags/%E6%9E%B6%E6%9E%84%E8%AE%BE%E8%AE%A1/">架构设计</a><a class="post-meta__tags" href="/tags/%E5%B7%A5%E7%A8%8B%E5%AE%9E%E8%B7%B5/">工程实践</a><a class="post-meta__tags" href="/tags/Python/">Python</a><a class="post-meta__tags" href="/tags/%E6%95%B0%E6%8D%AE%E5%BA%93/">数据库</a></div><div class="post-share"><div class="social-share" data-image="https://hespethorn.github.io/img/butterfly-icon.png" data-sites="facebook,twitter,wechat,weibo,qq"></div><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/butterfly-extsrc@1.1.4/sharejs/dist/css/share.min.css" media="print" onload="this.media='all'"><script src="https://cdn.jsdelivr.net/npm/butterfly-extsrc@1.1.4/sharejs/dist/js/social-share.min.js" defer></script></div></div><nav class="pagination-post" id="pagination"><a class="pagination-related is-prev" href="/posts/cde-02/" title="不可变数据与状态快照"><img class="pagination-art" src="/img/prev-chibi.png" alt="" loading='lazy'><div class="info"><div class="info-1"><div class="info-item-1">上一篇</div><div class="info-item-2">不可变数据与状态快照</div></div><div class="info-2"><div class="info-item-1">一、状态变化问题读取一致问题一个图像处理程序根据图像宽度计算每行像素占用的字节数。假设像素格式固定为四字节，且行内不存在额外的填充字节，则行跨度（Stride）始终等于图像宽度的四倍。 初始宽度为 4，行跨度为 16 字节。当宽度更新为 8 时，行跨度应同步更新为 32 字节。如果图像处理线程先读取到新的宽度，再...</div></div></div></a><a class="pagination-related is-next" href="/posts/egar-02/" title="如何利用 GitHub 构建可持久化的科研工作空间"><img class="pagination-art" src="/img/next-chibi.png" alt="" loading='lazy'><div class="info"><div class="info-1"><div class="info-item-1">下一篇</div><div class="info-item-2">如何利用 GitHub 构建可持久化的科研工作空间</div></div><div class="info-2"><div class="info-item-1">一个科研仓库不应只是最终代码的存放处。它也可以保存研究协议、假设、失败记录与可复现的执行入口。但版本控制并不自动保证科研结论真实。 一、文档与账本的分工README 解释项目，AGENTS 约束助手的权限，协议记录判据，任务登记表达计划。真正运行的状态另有账本：本原型的 ledger.py 在本地临时 Git 仓...</div></div></div></a></nav><div class="relatedPosts"><div class="headline"><i class="fas fa-thumbs-up fa-fw"></i><span>相关推荐</span></div><div class="relatedPosts-list"><a class="pagination-related" href="/posts/classic-engineering-04/" title="从异星工厂谈工业系统的休眠唤醒机制"><div class="cover" style="background: var(--default-bg-color)"></div><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2026-12-24</div><div class="info-item-2">从异星工厂谈工业系统的休眠唤醒机制</div></div><div class="info-2"><div class="info-item-1">一、没有变化的对象为何持续计算游戏技术考据《异星工厂》是一款围绕生产、物流、能源与自动化设施展开的模拟经营游戏。 随着工厂规模增加，游戏需要维护大量传送带、机械臂、生产设备及其相互依赖关系。即使部分对象暂时没有发生状态变化，它们也可能占用游戏引擎的计算资源。 在开发者于 2021 年 1 月 29 日发布的 Fr...</div></div></div></a><a class="pagination-related" href="/posts/design-problem-01/" title="经典程序设计与架构 01：重试风暴与故障恢复"><div class="cover" style="background: var(--default-bg-color)"></div><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2026-12-17</div><div class="info-item-2">经典程序设计与架构 01：重试风暴与故障恢复</div></div><div class="info-2"><div class="info-item-1">一、故障放大现象局部故障传播在开发需要跨进程通信的软件时，重试（Retry）往往是处理通信异常最先想到的办法。设备暂时离线、网络连接中断、服务启动尚未完成，都可能通过再次请求恢复正常。 但当调用方由一个增加到多个时，原本合理的局部行为可能产生完全不同的系统结果。假设一组客户端同时访问同一个服务，服务短暂不可用，客...</div></div></div></a><a class="pagination-related" href="/posts/princ-chapter-03/" title="计算机原则五讲（三）：责任放在哪一层"><div class="cover" style="background: var(--default-bg-color)"></div><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2026-09-18</div><div class="info-item-2">计算机原则五讲（三）：责任放在哪一层</div></div><div class="info-2"><div class="info-item-1">把五条原则放进一章，是因为它们都在回答同一个问题：一条链路上的责任，应该放在哪一层。  端到端原则说最终判定权必须留在端点，中间层只能加速、不能担保； 背压说下游的「我接不动了」必须能被上游听见，否则系统只能拿内存和延迟去顶； 鲁棒性原则说接收要宽松、发送要严格，宽容得有边界和期限； 缓存一致性说多副本这个结构必...</div></div></div></a></div></div></div><div class="aside-content" id="aside-content"><div class="post-rail"><div class="card-widget card-info text-center"><div class="avatar-img"><img src="https://hespethorn.github.io/img/butterfly-icon.png" onerror="this.onerror=null;this.src='/img/avatar-chibi.png'" alt="avatar"/ loading='lazy'></div><div class="author-info-name">Hespethorn</div><div class="site-data"><a href="/archives/"><div class="headline">文章</div><div class="length-num">860</div></a><a href="/tags/"><div class="headline">标签</div><div class="length-num">1105</div></a><a href="/categories/"><div class="headline">分类</div><div class="length-num">51</div></a></div><a id="card-info-btn" target="_blank" rel="noopener external nofollow noreferrer" href="https://github.com/Hespethorn"><i class="fab fa-github"></i><span>GitHub</span></a><div class="card-info-social-icons"><a class="social-icon" href="https://github.com/Hespethorn" rel="external nofollow noreferrer" target="_blank" title="Github"><i class="fa-brands fa-github" style="color: #24292e;"></i></a><a class="social-icon" href="mailto:17362995493@163.com" rel="external nofollow noreferrer" target="_blank" title="Email"><i class="fas fa-envelope" style="color: #007bff;"></i></a><a class="social-icon" href="#wechat" target="_blank" title="微信"><i class="fa-brands fa-weixin" style="color: #07C160;"></i></a><a class="social-icon" href="https://www.zhihu.com/people/96-40-70-62-86" rel="external nofollow noreferrer" target="_blank" title="知乎"><i class="fa-brands fa-zhihu" style="color: #0084FF;"></i></a><a class="social-icon" href="/portfolio/" target="_blank" title="主页"><i class="fas fa-house" style="color: #2f7d6d;"></i></a><a class="social-icon" href="/atom.xml" target="_blank" title="RSS"><i class="fas fa-rss" style="color: #f26522;"></i></a></div></div><div class="card-widget card-announcement"><div class="footer-other" style="display: flex; justify-content: center; align-items: center; gap: 20px;"><a href="/portfolio/" title="周成昕的个人主页"><img class="footer-image" src="/img/fox.jpg" alt="fox" style="border-radius: 50%; transition: transform 0.3s ease; width: 50px; height: 50px;" onmouseover="this.style.transform='scale(1.18)'" onmouseout="this.style.transform='scale(1)'"/ loading='lazy'></a><div class="ecg-icon"><i class="fa-solid fa-heart-pulse"></i></div><script>document.addEventListener('DOMContentLoaded', function() {
+  const heartIcon = document.querySelector('.ecg-icon .fa-heart-pulse');
+  let intervalId;
+
+  // 初始设置为每秒 70 次跳动
+  function setHeartRate(bpm) {
+    const interval = 60000 / bpm;
+    clearInterval(intervalId);
+    heartIcon.style.animation = `pulse ${interval}ms infinite`;
+    intervalId = setInterval(() => {
+      heartIcon.classList.toggle('pulse');
+    }, interval / 2);
+  }
+
+  // 初始心率 80 次/分钟
+  setHeartRate(80);
+
+  // 鼠标移入事件，设置为 100 次/分钟
+  heartIcon.parentElement.addEventListener('mouseover', function() {
+    setHeartRate(100);
+  });
+
+  // 鼠标移出事件，恢复为 70 次/分钟
+  heartIcon.parentElement.addEventListener('mouseout', function() {
+    setHeartRate(80);
+  });
+});
+// 添加关键帧动画
+const style = document.createElement('style');
+style.textContent = `
+  @keyframes pulse {
+    0% { transform: scale(1.5); }
+    50% { transform: scale(1.8); }
+    100% { transform: scale(1.5); }
+  }
+  .fa-heart-pulse {
+    color: red; /* 设置心图标为红色 */
+  }
+  .fa-heart-pulse.pulse {
+    animation: pulse;
+  }
+`;
+document.head.appendChild(style);</script><img class="footer-image" src="/img/ciwei.jpg" alt="ciwei" style="border-radius: 50%; transition: transform 0.3s ease; width: 50px; height: 50px;" onmouseover="this.style.transform='scale(1.18)'" onmouseout="this.style.transform='scale(1)'"/ loading='lazy'></div><!-- 确保显示相爱时间元素--><div class="footer-other" style="display: flex; justify-content: center; align-items: center; gap: 15px;"><div id="love-time" style="text-align: center;" data-love-since="2021-08-08T00:00:00"></div><script>// 起点统一读 _config.butterfly.yml 的 love_since，避免与首页侧栏漂移
+const loveTimeElement = document.getElementById('love-time');
+const startDate = new Date(loveTimeElement.dataset.loveSince || '2021-08-08T00:00:00');
+
+function updateLoveTime() {
+  const now = new Date();
+  const diff = now - startDate;
+
+  const seconds = Math.floor(diff / 1000) % 60;
+  const minutes = Math.floor(diff / (1000 * 60)) % 60;
+  const hours = Math.floor(diff / (1000 * 60 * 60)) % 24;
+  const days = Math.floor(diff / (1000 * 60 * 60 * 24));
+  // 使用 innerHTML 结合 <br> 实现换行
+  loveTimeElement.innerHTML = `情丝初系，相思始长<br>${days} 天 ${hours} 时 ${minutes} 分 ${seconds} 秒`;
+}
+
+// 初始调用
+updateLoveTime();
+// 每秒更新一次
+setInterval(updateLoveTime, 1000);</script></div></div><div class="sticky_layout"><div class="card-widget" id="card-toc"><div class="item-headline"><i class="fas fa-stream"></i><span>目录</span><span class="toc-percentage"></span></div><div class="toc-content is-expand"><ol class="toc"><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%B8%80%E3%80%81%E6%95%B0%E6%8D%AE%E5%89%AF%E6%9C%AC%E5%86%B2%E7%AA%81"><span class="toc-number">1.</span> <span class="toc-text">一、数据副本冲突</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#%E6%95%B0%E6%8D%AE%E6%9D%83%E5%A8%81%E5%85%B3%E7%B3%BB"><span class="toc-number">1.1.</span> <span class="toc-text">数据权威关系</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#%E4%B8%80%E8%87%B4%E6%80%A7%E5%A5%91%E7%BA%A6"><span class="toc-number">1.2.</span> <span class="toc-text">一致性契约</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%BA%8C%E3%80%81%E6%9B%B4%E6%96%B0%E9%A1%BA%E5%BA%8F%E7%BC%BA%E9%99%B7"><span class="toc-number">2.</span> <span class="toc-text">二、更新顺序缺陷</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#%E5%8F%8C%E5%86%99%E7%AB%9E%E4%BA%89%E7%AA%97%E5%8F%A3"><span class="toc-number">2.1.</span> <span class="toc-text">双写竞争窗口</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#%E5%88%A0%E9%99%A4%E9%A1%BA%E5%BA%8F%E5%86%B2%E7%AA%81"><span class="toc-number">2.2.</span> <span class="toc-text">删除顺序冲突</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#%E5%BB%B6%E8%BF%9F%E5%88%A0%E9%99%A4%E8%BE%B9%E7%95%8C"><span class="toc-number">2.3.</span> <span class="toc-text">延迟删除边界</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%B8%89%E3%80%81%E7%BB%8F%E5%85%B8%E6%9C%BA%E5%88%B6%E6%BA%AF%E6%BA%90"><span class="toc-number">3.</span> <span class="toc-text">三、经典机制溯源</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#%E6%97%81%E8%B7%AF%E7%BC%93%E5%AD%98%E6%A8%A1%E5%BC%8F"><span class="toc-number">3.1.</span> <span class="toc-text">旁路缓存模式</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#%E7%A7%9F%E7%BA%A6%E5%9B%9E%E5%A1%AB%E6%9C%BA%E5%88%B6"><span class="toc-number">3.2.</span> <span class="toc-text">租约回填机制</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#%E5%B7%A5%E4%B8%9A%E4%B8%80%E8%87%B4%E6%80%A7%E6%A1%88%E4%BE%8B"><span class="toc-number">3.3.</span> <span class="toc-text">工业一致性案例</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E5%9B%9B%E3%80%81%E7%89%88%E6%9C%AC%E7%BA%A6%E6%9D%9F%E6%9C%BA%E5%88%B6"><span class="toc-number">4.</span> <span class="toc-text">四、版本约束机制</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#%E7%89%88%E6%9C%AC%E6%B0%B4%E4%BD%8D%E7%BB%B4%E6%8A%A4"><span class="toc-number">4.1.</span> <span class="toc-text">版本水位维护</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#%E5%A4%B1%E6%95%88%E9%80%81%E8%BE%BE%E7%BA%A6%E6%9D%9F"><span class="toc-number">4.2.</span> <span class="toc-text">失效送达约束</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%BA%94%E3%80%81%E4%BA%A4%E9%94%99%E9%A1%BA%E5%BA%8F%E5%AE%9E%E9%AA%8C"><span class="toc-number">5.</span> <span class="toc-text">五、交错顺序实验</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#%E5%AE%9E%E9%AA%8C%E6%A8%A1%E5%9E%8B%E8%AE%BE%E5%AE%9A"><span class="toc-number">5.1.</span> <span class="toc-text">实验模型设定</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#%E5%8F%AF%E5%A4%8D%E7%8E%B0%E5%AE%9E%E9%AA%8C%E4%BB%A3%E7%A0%81"><span class="toc-number">5.2.</span> <span class="toc-text">可复现实验代码</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#%E4%BA%A4%E9%94%99%E7%BB%93%E6%9E%9C%E5%88%86%E6%9E%90"><span class="toc-number">5.3.</span> <span class="toc-text">交错结果分析</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E5%85%AD%E3%80%81%E6%9C%BA%E5%88%B6%E5%A4%B1%E6%95%88%E8%BE%B9%E7%95%8C"><span class="toc-number">6.</span> <span class="toc-text">六、机制失效边界</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#%E7%89%88%E6%9C%AC%E8%AF%AD%E4%B9%89%E5%A4%B1%E7%9C%9F"><span class="toc-number">6.1.</span> <span class="toc-text">版本语义失真</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#%E8%BF%87%E6%9C%9F%E6%97%B6%E9%97%B4%E8%BE%B9%E7%95%8C"><span class="toc-number">6.2.</span> <span class="toc-text">过期时间边界</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#%E4%BA%8B%E5%8A%A1%E8%B7%A8%E8%B6%8A%E8%BE%B9%E7%95%8C"><span class="toc-number">6.3.</span> <span class="toc-text">事务跨越边界</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%B8%83%E3%80%81%E5%B7%A5%E7%A8%8B%E9%80%89%E6%8B%A9%E5%88%A4%E6%8D%AE"><span class="toc-number">7.</span> <span class="toc-text">七、工程选择判据</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#%E7%AD%96%E7%95%A5%E6%88%90%E6%9C%AC%E5%AF%B9%E7%85%A7"><span class="toc-number">7.1.</span> <span class="toc-text">策略成本对照</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#%E6%9E%B6%E6%9E%84%E5%86%B3%E7%AD%96%E4%B9%A0%E6%83%AF"><span class="toc-number">7.2.</span> <span class="toc-text">架构决策习惯</span></a></li></ol></li></ol></div></div><div class="card-widget card-post-series"><div class="item-headline"><i class="fa-solid fa-layer-group"></i><span>系列文章</span></div><div class="aside-list"><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/design-problem-01/" title="经典程序设计与架构 01：重试风暴与故障恢复">经典程序设计与架构 01：重试风暴与故障恢复</a><time datetime="2026-12-16T16:00:00.000Z" title="发表于 2026-12-17 00:00:00">2026-12-17</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/design-problem-02/" title="经典程序设计与架构 02：缓存与数据库的更新顺序">经典程序设计与架构 02：缓存与数据库的更新顺序</a><time datetime="2026-12-22T16:00:00.000Z" title="发表于 2026-12-23 00:00:00">2026-12-23</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/design-problem-00/" title="经典程序设计与架构：专栏介绍">经典程序设计与架构：专栏介绍</a><time datetime="2026-12-20T16:00:00.000Z" title="发表于 2026-12-21 00:00:00">2026-12-21</time></div></div></div></div><div class="card-widget card-recent-post"><div class="item-headline"><i class="fas fa-history"></i><span>最新文章</span></div><div class="aside-list"><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/classic-engineering-04/" title="从异星工厂谈工业系统的休眠唤醒机制">从异星工厂谈工业系统的休眠唤醒机制</a><time datetime="2026-12-23T16:00:00.000Z" title="发表于 2026-12-24 00:00:00">2026-12-24</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/classic-engineering-05/" title="从编译器中间表示谈具身智能的意图表达">从编译器中间表示谈具身智能的意图表达</a><time datetime="2026-12-22T16:00:00.000Z" title="发表于 2026-12-23 00:00:00">2026-12-23</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/cde-02/" title="不可变数据与状态快照">不可变数据与状态快照</a><time datetime="2026-12-22T16:00:00.000Z" title="发表于 2026-12-23 00:00:00">2026-12-23</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/design-problem-02/" title="经典程序设计与架构 02：缓存与数据库的更新顺序">经典程序设计与架构 02：缓存与数据库的更新顺序</a><time datetime="2026-12-22T16:00:00.000Z" title="发表于 2026-12-23 00:00:00">2026-12-23</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/egar-02/" title="如何利用 GitHub 构建可持久化的科研工作空间">如何利用 GitHub 构建可持久化的科研工作空间</a><time datetime="2026-12-22T16:00:00.000Z" title="发表于 2026-12-23 00:00:00">2026-12-23</time></div></div></div></div></div></div></div></main><footer id="footer"><div id="footer-wrap"><div class="footer-code-wrap"><div class="footer-elegant-code elegant-code" data-elegant-code="data-elegant-code"></div></div></div></footer></div><div id="rightside"><div id="rightside-config-hide"><button id="readmode" type="button" title="阅读模式"><i class="fas fa-book-open"></i></button><button id="darkmode" type="button" title="日间和夜间模式切换"><i class="fas fa-adjust"></i></button><button id="hide-aside-btn" type="button" title="单栏和双栏切换"><i class="fas fa-arrows-alt-h"></i></button></div><div id="rightside-config-show"><button id="rightside-config" type="button" title="设置"><i class="fas fa-cog fa-spin"></i></button><button class="close" id="mobile-toc-button" type="button" title="目录"><i class="fas fa-list-ul"></i></button><a id="to_footer" href="#footer-wrap" title="直达页脚" aria-label="直达页脚"><i class="fas fa-arrow-down"></i></a><button id="go-up" type="button" title="回到顶部"><span class="scroll-percent"></span><i class="fas fa-arrow-up"></i></button></div></div><div><script src="https://cdn.jsdelivr.net/npm/hexo-theme-butterfly@5.3.4/source/js/utils.min.js"></script><script src="https://cdn.jsdelivr.net/npm/hexo-theme-butterfly@5.3.4/source/js/main.min.js"></script><script src="https://cdn.jsdelivr.net/npm/medium-zoom@1.1.0/dist/medium-zoom.min.js"></script><script src="https://cdn.jsdelivr.net/npm/instant.page@5.2.0/instantpage.min.js" type="module"></script><div class="js-pjax"><script>(async () => {
+  const showKatex = () => {
+    document.querySelectorAll('#article-container .katex').forEach(el => el.classList.add('katex-show'))
+  }
+
+  if (!window.katex_js_css) {
+    window.katex_js_css = true
+    await btf.getCSS('https://cdn.jsdelivr.net/npm/katex@0.16.21/dist/katex.min.css')
+    if (false) {
+      await btf.getScript('https://cdn.jsdelivr.net/npm/katex@0.16.21/dist/contrib/copy-tex.min.js')
+    }
+  }
+
+  showKatex()
+})()</script><script>(() => {
+  const runMermaid = ele => {
+    window.loadMermaid = true
+    const theme = document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'default'
+
+    ele.forEach((item, index) => {
+      const mermaidSrc = item.firstElementChild
+      const mermaidThemeConfig = `%%{init:{ 'theme':'${theme}'}}%%\n`
+      const mermaidID = `mermaid-${index}`
+      const mermaidDefinition = mermaidThemeConfig + mermaidSrc.textContent
+
+      const renderFn = mermaid.render(mermaidID, mermaidDefinition)
+      const renderMermaid = svg => {
+        mermaidSrc.insertAdjacentHTML('afterend', svg)
+      }
+
+      // mermaid v9 and v10 compatibility
+      typeof renderFn === 'string' ? renderMermaid(renderFn) : renderFn.then(({ svg }) => renderMermaid(svg))
+    })
+  }
+
+  const codeToMermaid = () => {
+    const codeMermaidEle = document.querySelectorAll('pre > code.mermaid')
+    if (codeMermaidEle.length === 0) return
+
+    codeMermaidEle.forEach(ele => {
+      const preEle = document.createElement('pre')
+      preEle.className = 'mermaid-src'
+      preEle.hidden = true
+      preEle.textContent = ele.textContent
+      const newEle = document.createElement('div')
+      newEle.className = 'mermaid-wrap'
+      newEle.appendChild(preEle)
+      ele.parentNode.replaceWith(newEle)
+    })
+  }
+
+  const loadMermaid = () => {
+    if (true) codeToMermaid()
+    const $mermaid = document.querySelectorAll('#article-container .mermaid-wrap')
+    if ($mermaid.length === 0) return
+
+    const runMermaidFn = () => runMermaid($mermaid)
+    btf.addGlobalFn('themeChange', runMermaidFn, 'mermaid')
+    window.loadMermaid ? runMermaidFn() : btf.getScript('https://cdn.jsdelivr.net/npm/mermaid@11.4.1/dist/mermaid.min.js').then(runMermaidFn)
+  }
+
+  btf.addGlobalFn('encrypt', loadMermaid, 'mermaid')
+  window.pjax ? loadMermaid() : document.addEventListener('DOMContentLoaded', loadMermaid)
+})()</script><script>(() => {
+  const applyThemeDefaultsConfig = theme => {
+    if (theme === 'dark-mode') {
+      Chart.defaults.color = "rgba(255, 255, 255, 0.8)"
+      Chart.defaults.borderColor = "rgba(255, 255, 255, 0.2)"
+      Chart.defaults.scale.ticks.backdropColor = "transparent"
+    } else {
+      Chart.defaults.color = "rgba(0, 0, 0, 0.8)"
+      Chart.defaults.borderColor = "rgba(0, 0, 0, 0.1)"
+      Chart.defaults.scale.ticks.backdropColor = "transparent"
+    }
+  }
+
+  // Recursively traverse the config object and automatically apply theme-specific color schemes
+  const applyThemeConfig = (obj, theme) => {
+    if (typeof obj !== 'object' || obj === null) return
+
+    Object.keys(obj).forEach(key => {
+      const value = obj[key]
+      // If the property is an object and has theme-specific options, apply them
+      if (typeof value === 'object' && value !== null) {
+        if (value[theme]) {
+          obj[key] = value[theme] // Apply the value for the current theme
+        } else {
+          // Recursively process child objects
+          applyThemeConfig(value, theme)
+        }
+      }
+    })
+  }
+
+  const runChartJS = ele => {
+    window.loadChartJS = true
+
+    Array.from(ele).forEach((item, index) => {
+      const chartSrc = item.firstElementChild
+      const chartID = item.getAttribute('data-chartjs-id') || ('chartjs-' + index) // Use custom ID or default ID
+      const width = item.getAttribute('data-width')
+      const existingCanvas = document.getElementById(chartID)
+
+      // If a canvas already exists, remove it to avoid rendering duplicates
+      if (existingCanvas) {
+          existingCanvas.parentNode.remove()
+      }
+
+      const chartDefinition = chartSrc.textContent
+      const canvas = document.createElement('canvas')
+      canvas.id = chartID
+
+      const div = document.createElement('div')
+      div.className = 'chartjs-wrap'
+
+      if (width) {
+        div.style.width = width
+      }
+
+      div.appendChild(canvas)
+      chartSrc.insertAdjacentElement('afterend', div)
+
+      const ctx = document.getElementById(chartID).getContext('2d')
+
+      const config = JSON.parse(chartDefinition)
+
+      const theme = document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark-mode' : 'light-mode'
+
+      // Set default styles (initial setup)
+      applyThemeDefaultsConfig(theme)
+
+      // Automatically traverse the config and apply dual-mode color schemes
+      applyThemeConfig(config, theme)
+
+      new Chart(ctx, config)
+    })
+  }
+
+  const loadChartJS = () => {
+    const chartJSEle = document.querySelectorAll('#article-container .chartjs-container')
+    if (chartJSEle.length === 0) return
+
+    window.loadChartJS ? runChartJS(chartJSEle) : btf.getScript('https://cdn.jsdelivr.net/npm/chart.js@4.4.8/dist/chart.umd.min.js').then(() => runChartJS(chartJSEle))
+  }
+
+  // Listen for theme change events
+  btf.addGlobalFn('themeChange', loadChartJS, 'chartjs')
+  btf.addGlobalFn('encrypt', loadChartJS, 'chartjs')
+
+  window.pjax ? loadChartJS() : document.addEventListener('DOMContentLoaded', loadChartJS)
+})()</script></div><script data-pjax src="/self/link-loader.js"></script><script data-pjax src="/self/bubble-animation.js"></script><script data-pjax src="/self/contact-popup.js"></script><script data-pjax src="/self/elegant-code.js"></script><script data-pjax src="/self/footer-jump.js"></script><script data-pjax src="/self/home-rail-love.js"></script><script data-pjax src="/self/post-rail.js"></script><script src="https://cdn.jsdelivr.net/npm/butterfly-extsrc@1.1.4/dist/activate-power-mode.min.js"></script><script>POWERMODE.colorful = false;
+POWERMODE.shake = false;
+POWERMODE.mobile = false;
+document.body.addEventListener('input', POWERMODE);
+</script><script src="https://cdn.jsdelivr.net/npm/pjax@0.2.8/pjax.min.js"></script><script>(() => {
+  const pjaxSelectors = ["head > title","#config-diff","#body-wrap","#rightside-config-hide","#rightside-config-show",".js-pjax"]
+
+  window.pjax = new Pjax({
+    elements: 'a:not([target="_blank"]):not([href="/portfolio/"])',
+    selectors: pjaxSelectors,
+    cacheBust: false,
+    analytics: true,
+    scrollRestoration: false
+  })
+
+  const triggerPjaxFn = (val) => {
+    if (!val) return
+    Object.values(val).forEach(fn => fn())
+  }
+
+  document.addEventListener('pjax:send', () => {
+    // removeEventListener
+    btf.removeGlobalFnEvent('pjaxSendOnce')
+    btf.removeGlobalFnEvent('themeChange')
+
+    // reset readmode
+    const $bodyClassList = document.body.classList
+    if ($bodyClassList.contains('read-mode')) $bodyClassList.remove('read-mode')
+
+    triggerPjaxFn(window.globalFn.pjaxSend)
+  })
+
+  document.addEventListener('pjax:complete', () => {
+    btf.removeGlobalFnEvent('pjaxCompleteOnce')
+    document.querySelectorAll('script[data-pjax]').forEach(item => {
+      const newScript = document.createElement('script')
+      const content = item.text || item.textContent || item.innerHTML || ""
+      Array.from(item.attributes).forEach(attr => newScript.setAttribute(attr.name, attr.value))
+      newScript.appendChild(document.createTextNode(content))
+      item.parentNode.replaceChild(newScript, item)
+    })
+
+    triggerPjaxFn(window.globalFn.pjaxComplete)
+  })
+
+  document.addEventListener('pjax:error', e => {
+    if (e.request.status === 404) {
+      const usePjax = true
+      true 
+        ? (usePjax ? pjax.loadUrl('/404') : window.location.href = '/404')
+        : window.location.href = e.request.responseURL
+    }
+  })
+})()</script><div id="local-search"><div class="search-dialog"><nav class="search-nav"><span class="search-dialog-title">搜索</span><span id="loading-status"></span><button class="search-close-button"><i class="fas fa-times"></i></button></nav><div class="text-center" id="loading-database"><i class="fas fa-spinner fa-pulse"></i><span>  数据加载中</span></div><div class="search-wrap"><div id="local-search-input"><div class="local-search-box"><input class="local-search-box--input" placeholder="搜索文章" type="text"/></div></div><hr/><div id="local-search-results"></div><div id="local-search-stats-wrap"></div></div></div><div id="search-mask"></div><script src="/js/search/local-search.js"></script></div></div></body></html>
