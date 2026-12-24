@@ -1,0 +1,707 @@
+<!DOCTYPE html><html lang="zh-CN" data-theme="light"><head><meta charset="UTF-8"><meta http-equiv="X-UA-Compatible" content="IE=edge"><meta name="viewport" content="width=device-width, initial-scale=1.0,viewport-fit=cover"><title>CSAPP 09：虚拟内存的概念、页与地址翻译 | HespethornのBlog</title><meta name="author" content="Hespethorn"><meta name="copyright" content="Hespethorn"><meta name="format-detection" content="telephone=no"><meta name="theme-color" content="#F4F7F4"><meta name="description" content="一、地址空间隔离同一段程序在两个进程里可以使用完全相同的虚拟地址，却落到不同的物理内存上。这不是巧合，而是操作系统为每个进程维护独立地址空间的结果。若没有这层隔离，一个进程写错指针就可能改写另一个进程的数据，多任务环境也无法成立。 对系统程序员来说，虚拟内存带来三个必须回答的问题：进程看到的地址如何变成物理位置、访问为何有时触发缺页、以及虚拟地址为何不能直接当作硬件地址使用。这些问题的答案都落在「">
+<meta property="og:type" content="article">
+<meta property="og:title" content="CSAPP 09：虚拟内存的概念、页与地址翻译">
+<meta property="og:url" content="https://hespethorn.github.io/posts/csapp0109/">
+<meta property="og:site_name" content="HespethornのBlog">
+<meta property="og:description" content="一、地址空间隔离同一段程序在两个进程里可以使用完全相同的虚拟地址，却落到不同的物理内存上。这不是巧合，而是操作系统为每个进程维护独立地址空间的结果。若没有这层隔离，一个进程写错指针就可能改写另一个进程的数据，多任务环境也无法成立。 对系统程序员来说，虚拟内存带来三个必须回答的问题：进程看到的地址如何变成物理位置、访问为何有时触发缺页、以及虚拟地址为何不能直接当作硬件地址使用。这些问题的答案都落在「">
+<meta property="og:locale" content="zh_CN">
+<meta property="og:image" content="https://hespethorn.github.io/img/butterfly-icon.png">
+<meta property="article:published_time" content="2025-07-06T16:00:00.000Z">
+<meta property="article:modified_time" content="2026-12-24T09:33:31.762Z">
+<meta property="article:author" content="Hespethorn">
+<meta property="article:tag" content="内存管理">
+<meta property="article:tag" content="操作系统">
+<meta property="article:tag" content="虚拟内存">
+<meta property="article:tag" content="C语言">
+<meta property="article:tag" content="Linux">
+<meta name="twitter:card" content="summary">
+<meta name="twitter:image" content="https://hespethorn.github.io/img/butterfly-icon.png"><script type="application/ld+json">{
+  "@context": "https://schema.org",
+  "@type": "BlogPosting",
+  "headline": "CSAPP 09：虚拟内存的概念、页与地址翻译",
+  "url": "https://hespethorn.github.io/posts/csapp0109/",
+  "image": "https://hespethorn.github.io/img/butterfly-icon.png",
+  "datePublished": "2025-07-06T16:00:00.000Z",
+  "dateModified": "2026-12-24T09:33:31.762Z",
+  "author": [
+    {
+      "@type": "Person",
+      "name": "Hespethorn",
+      "url": "https://Hespethorn.github.io/"
+    }
+  ]
+}</script><link rel="shortcut icon" href="/img/favicon.png"><link rel="canonical" href="https://hespethorn.github.io/posts/csapp0109/"><link rel="preconnect" href="//cdn.jsdelivr.net"/><link rel="preconnect" href="//www.google-analytics.com" crossorigin=""/><meta/><meta/><meta/><!-- 引入 ECharts 库--><script src="https://cdn.jsdelivr.net/npm/echarts@5.4.3/dist/echarts.min.js"></script><link rel="stylesheet" href="/css/index.css?v=5.3.4"><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fortawesome/fontawesome-free@6.7.2/css/all.min.css"><script>
+    (() => {
+      
+    const saveToLocal = {
+      set: (key, value, ttl) => {
+        if (!ttl) return
+        const expiry = Date.now() + ttl * 86400000
+        localStorage.setItem(key, JSON.stringify({ value, expiry }))
+      },
+      get: key => {
+        const itemStr = localStorage.getItem(key)
+        if (!itemStr) return undefined
+        const { value, expiry } = JSON.parse(itemStr)
+        if (Date.now() > expiry) {
+          localStorage.removeItem(key)
+          return undefined
+        }
+        return value
+      }
+    }
+
+    window.btf = {
+      saveToLocal,
+      getScript: (url, attr = {}) => new Promise((resolve, reject) => {
+        const script = document.createElement('script')
+        script.src = url
+        script.async = true
+        Object.entries(attr).forEach(([key, val]) => script.setAttribute(key, val))
+        script.onload = script.onreadystatechange = () => {
+          if (!script.readyState || /loaded|complete/.test(script.readyState)) resolve()
+        }
+        script.onerror = reject
+        document.head.appendChild(script)
+      }),
+      getCSS: (url, id) => new Promise((resolve, reject) => {
+        const link = document.createElement('link')
+        link.rel = 'stylesheet'
+        link.href = url
+        if (id) link.id = id
+        link.onload = link.onreadystatechange = () => {
+          if (!link.readyState || /loaded|complete/.test(link.readyState)) resolve()
+        }
+        link.onerror = reject
+        document.head.appendChild(link)
+      }),
+      addGlobalFn: (key, fn, name = false, parent = window) => {
+        if (!true && key.startsWith('pjax')) return
+        const globalFn = parent.globalFn || {}
+        globalFn[key] = globalFn[key] || {}
+        globalFn[key][name || Object.keys(globalFn[key]).length] = fn
+        parent.globalFn = globalFn
+      }
+    }
+  
+      
+      const activateDarkMode = () => {
+        document.documentElement.setAttribute('data-theme', 'dark')
+        if (document.querySelector('meta[name="theme-color"]') !== null) {
+          document.querySelector('meta[name="theme-color"]').setAttribute('content', '#1E3A33')
+        }
+      }
+      const activateLightMode = () => {
+        document.documentElement.setAttribute('data-theme', 'light')
+        if (document.querySelector('meta[name="theme-color"]') !== null) {
+          document.querySelector('meta[name="theme-color"]').setAttribute('content', '#F4F7F4')
+        }
+      }
+
+      btf.activateDarkMode = activateDarkMode
+      btf.activateLightMode = activateLightMode
+
+      const theme = saveToLocal.get('theme')
+    
+          const mediaQueryDark = window.matchMedia('(prefers-color-scheme: dark)')
+          const mediaQueryLight = window.matchMedia('(prefers-color-scheme: light)')
+
+          if (theme === undefined) {
+            if (mediaQueryLight.matches) activateLightMode()
+            else if (mediaQueryDark.matches) activateDarkMode()
+            else {
+              const hour = new Date().getHours()
+              const isNight = hour <= 8 || hour >= 22
+              isNight ? activateDarkMode() : activateLightMode()
+            }
+            mediaQueryDark.addEventListener('change', () => {
+              if (saveToLocal.get('theme') === undefined) {
+                e.matches ? activateDarkMode() : activateLightMode()
+              }
+            })
+          } else {
+            theme === 'light' ? activateLightMode() : activateDarkMode()
+          }
+        
+      
+      const asideStatus = saveToLocal.get('aside-status')
+      if (asideStatus !== undefined) {
+        document.documentElement.classList.toggle('hide-aside', asideStatus === 'hide')
+      }
+    
+      
+    const detectApple = () => {
+      if (/iPad|iPhone|iPod|Macintosh/.test(navigator.userAgent)) {
+        document.documentElement.classList.add('apple')
+      }
+    }
+    detectApple()
+  
+    })()
+  </script><script async="async" src="https://www.googletagmanager.com/gtag/js?id=G-3GPB0TM8JH"></script><script>window.dataLayer = window.dataLayer || []
+function gtag(){dataLayer.push(arguments)}
+gtag('js', new Date())
+gtag('config', 'G-3GPB0TM8JH')
+btf.addGlobalFn('pjaxComplete', () => {
+  gtag('config', 'G-3GPB0TM8JH', {'page_path': window.location.pathname})
+}, 'google_analytics')
+</script><script>const GLOBAL_CONFIG = {
+  root: '/',
+  algolia: undefined,
+  localSearch: {"path":"/search.xml","preload":false,"top_n_per_article":1,"unescape":false,"languages":{"hits_empty":"未找到符合您查询的内容：${query}","hits_stats":"共找到 ${hits} 篇文章"}},
+  translate: undefined,
+  highlight: {"plugin":"highlight.js","highlightCopy":true,"highlightLang":true,"highlightHeightLimit":null,"highlightFullpage":true,"highlightMacStyle":true},
+  copy: {
+    success: '复制成功',
+    error: '复制失败',
+    noSupport: '浏览器不支持'
+  },
+  relativeDate: {
+    homepage: false,
+    post: false
+  },
+  runtime: '天',
+  dateSuffix: {
+    just: '刚刚',
+    min: '分钟前',
+    hour: '小时前',
+    day: '天前',
+    month: '个月前'
+  },
+  copyright: undefined,
+  lightbox: 'medium_zoom',
+  Snackbar: undefined,
+  infinitegrid: {
+    js: 'https://cdn.jsdelivr.net/npm/@egjs/infinitegrid@4.12.0/dist/infinitegrid.min.js',
+    buttonText: '加载更多'
+  },
+  isPhotoFigcaption: false,
+  islazyloadPlugin: false,
+  isAnchor: false,
+  percent: {
+    toc: true,
+    rightside: true,
+  },
+  autoDarkmode: true
+}</script><script id="config-diff">var GLOBAL_CONFIG_SITE = {
+  title: 'CSAPP 09：虚拟内存的概念、页与地址翻译',
+  isHighlightShrink: false,
+  isToc: true,
+  pageType: 'post'
+}</script><link href="/self/btf.css" rel="stylesheet"><link href="/self/base.css" rel="stylesheet"><link href="/self/redesign.css" rel="stylesheet"><link href="/self/contact-popup.css" rel="stylesheet"><link href="/self/elegant-code.css" rel="stylesheet"><link href="/self/line-pages.css" rel="stylesheet"><script src="https://cdn.jsdelivr.net/npm/jquery@3.6.0/dist/jquery.min.js"></script><link rel="alternate" href="/atom.xml" title="HespethornのBlog" type="application/atom+xml">
+</head><body><div id="web_bg" style="background-color: #edf2ec;"></div><div id="sidebar"><div id="menu-mask"></div><div id="sidebar-menus"><div class="avatar-img text-center"><img src="https://hespethorn.github.io/img/butterfly-icon.png" onerror="this.onerror=null;this.src='/img/avatar-chibi.png'" alt="avatar"/ loading='lazy'></div><div class="site-data text-center"><a href="/archives/"><div class="headline">文章</div><div class="length-num">908</div></a><a href="/tags/"><div class="headline">标签</div><div class="length-num">1119</div></a><a href="/categories/"><div class="headline">分类</div><div class="length-num">50</div></a></div><div class="menus_items"><div class="menus_item"><a class="site-page" href="/"><i class="fa-fw fas fa-home"></i><span> 首页</span></a></div><div class="menus_item"><a class="site-page" href="/categories/"><i class="fa-fw fas fa-layer-group"></i><span> 目录</span></a></div><div class="menus_item"><a class="site-page" href="/archives/"><i class="fa-fw fas fa-file-lines"></i><span> 归档</span></a></div><div class="menus_item"><a class="site-page" href="/tags/"><i class="fa-fw fas fa-tags"></i><span> 标签</span></a></div><div class="menus_item"><a class="site-page" href="/about/"><i class="fa-fw fas fa-user"></i><span> 关于</span></a></div><div class="menus_item"><a class="site-page" href="/portfolio/"><i class="fa-fw fas fa-id-card"></i><span> 个人主页</span></a></div><div class="menus_item"><span class="site-page group"><i class="fa-fw fas fa-envelope"></i><span> 家书</span><i class="fas fa-chevron-down"></i></span><ul class="menus_item_child"><li><a class="site-page child" href="/posts/FamilyProse/"><i class="fa-fw fas fa-book"></i><span> 父亲的与子书</span></a></li><li><a class="site-page child" href="/posts/LoveDays/"><i class="fa-fw fas fa-heart"></i><span> 给女友的情书</span></a></li></ul></div></div></div></div><div class="post" id="body-wrap"><header class="post-bg" id="page-header" style="background-image: url(/img/hero-fuhua.jpg);"><nav id="nav"><span id="blog-info"><a class="nav-site-title" href="/"><img class="site-icon" src="/img/chibi-2.png" alt="Logo" loading='lazy'><span class="site-name">HespethornのBlog</span></a><a class="nav-page-title" href="/"><span class="site-name">CSAPP 09：虚拟内存的概念、页与地址翻译</span></a></span><div id="menus"><div id="search-button"><span class="site-page social-icon search"><i class="fas fa-search fa-fw"></i><span> 搜索</span></span></div><div class="menus_items"><div class="menus_item"><a class="site-page" href="/"><i class="fa-fw fas fa-home"></i><span> 首页</span></a></div><div class="menus_item"><a class="site-page" href="/categories/"><i class="fa-fw fas fa-layer-group"></i><span> 目录</span></a></div><div class="menus_item"><a class="site-page" href="/archives/"><i class="fa-fw fas fa-file-lines"></i><span> 归档</span></a></div><div class="menus_item"><a class="site-page" href="/tags/"><i class="fa-fw fas fa-tags"></i><span> 标签</span></a></div><div class="menus_item"><a class="site-page" href="/about/"><i class="fa-fw fas fa-user"></i><span> 关于</span></a></div><div class="menus_item"><a class="site-page" href="/portfolio/"><i class="fa-fw fas fa-id-card"></i><span> 个人主页</span></a></div><div class="menus_item"><span class="site-page group"><i class="fa-fw fas fa-envelope"></i><span> 家书</span><i class="fas fa-chevron-down"></i></span><ul class="menus_item_child"><li><a class="site-page child" href="/posts/FamilyProse/"><i class="fa-fw fas fa-book"></i><span> 父亲的与子书</span></a></li><li><a class="site-page child" href="/posts/LoveDays/"><i class="fa-fw fas fa-heart"></i><span> 给女友的情书</span></a></li></ul></div></div><div id="toggle-menu"><span class="site-page"><i class="fas fa-bars fa-fw"></i></span></div></div></nav><div class="hero-corner-mask"></div><div id="post-info"><h1 class="post-title">CSAPP 09：虚拟内存的概念、页与地址翻译</h1><div id="post-meta"><div class="meta-firstline"><span class="post-meta-date"><i class="fa-fw post-meta-icon far fa-calendar-alt"></i><span class="post-meta-label">发表于</span><time datetime="2025-07-06T16:00:00.000Z" title="发表于 2025-07-07 00:00:00">2025-07-07</time></span><span class="post-meta-categories"><span class="post-meta-separator">|</span><i class="fas fa-inbox fa-fw post-meta-icon"></i><a class="post-meta-categories" href="/categories/CS-Fundamentals/">CS-Fundamentals</a><i class="fas fa-angle-right post-meta-separator"></i><i class="fas fa-inbox fa-fw post-meta-icon"></i><a class="post-meta-categories" href="/categories/CS-Fundamentals/CSAPP/">CSAPP</a></span></div><div class="meta-secondline"><span class="post-meta-separator">|</span><span class="post-meta-wordcount"><i class="far fa-file-word fa-fw post-meta-icon"></i><span class="post-meta-label">总字数:</span><span class="word-count">3.5k</span><span class="post-meta-separator">|</span><i class="far fa-clock fa-fw post-meta-icon"></i><span class="post-meta-label">阅读时长:</span><span>11分钟</span></span></div></div></div></header><main class="layout" id="content-inner"><div id="post"><article class="container post-content" id="article-container"><h2 id="一、地址空间隔离"><a href="#一、地址空间隔离" class="headerlink" title="一、地址空间隔离"></a>一、地址空间隔离</h2><p>同一段程序在两个进程里可以使用完全相同的虚拟地址，却落到不同的物理内存上。这不是巧合，而是操作系统为每个进程维护独立地址空间的结果。若没有这层隔离，一个进程写错指针就可能改写另一个进程的数据，多任务环境也无法成立。</p>
+<p>对系统程序员来说，虚拟内存带来三个必须回答的问题：进程看到的地址如何变成物理位置、访问为何有时触发缺页、以及虚拟地址为何不能直接当作硬件地址使用。这些问题的答案都落在「页」这一级映射上。</p>
+<p><strong>虚拟内存的本质是地址转换、权限检查与资源调度三者的结合，而不是一块比内存更慢的磁盘空间。</strong></p>
+<p>下面的讨论以固定页大小的简化模型为主，用以建立可手算、可证伪的推导；真实 x86-64 系统还支持大页、多级页表与多种保护位，本文不把它们混进基本模型。</p>
+<h2 id="二、分页字段拆分"><a href="#二、分页字段拆分" class="headerlink" title="二、分页字段拆分"></a>二、分页字段拆分</h2><p>分页把虚拟地址切成两段：高位是虚拟页号 VPN（Virtual Page Number），低位是页内偏移 offset。页大小 <span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.6833em;"></span><span class="mord mathnormal" style="margin-right:0.13889em;">P</span></span></span></span> 取 2 的幂，因此拆分可以用移位与掩码完成，不必做除法。</p>
+<p>设虚拟地址宽度为 <span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.4306em;"></span><span class="mord mathnormal">n</span></span></span></span> 位、页大小为 <span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.6833em;"></span><span class="mord mathnormal" style="margin-right:0.13889em;">P</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.6644em;"></span><span class="mord"><span class="mord">2</span><span class="msupsub"><span class="vlist-t"><span class="vlist-r"><span class="vlist" style="height:0.6644em;"><span style="top:-3.063em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord mathnormal mtight">p</span></span></span></span></span></span></span></span></span></span></span></span> 字节，则页内偏移占 <span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.625em;vertical-align:-0.1944em;"></span><span class="mord mathnormal">p</span></span></span></span> 位，虚拟页号占 <span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.6667em;vertical-align:-0.0833em;"></span><span class="mord mathnormal">n</span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">−</span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="base"><span class="strut" style="height:0.625em;vertical-align:-0.1944em;"></span><span class="mord mathnormal">p</span></span></span></span> 位：</p>
+<p><span class="katex-display"><span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.6833em;"></span><span class="mord mathnormal" style="margin-right:0.22222em;">V</span><span class="mord mathnormal">A</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.7667em;vertical-align:-0.0833em;"></span><span class="mord text"><span class="mord">VPN</span></span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">×</span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="base"><span class="strut" style="height:0.7667em;vertical-align:-0.0833em;"></span><span class="mord mathnormal" style="margin-right:0.13889em;">P</span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">+</span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="base"><span class="strut" style="height:0.8889em;vertical-align:-0.1944em;"></span><span class="mord text"><span class="mord">offset</span></span><span class="mpunct">,</span><span class="mspace" style="margin-right:2em;"></span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mord text"><span class="mord">VPN</span></span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:2.4em;vertical-align:-0.95em;"></span><span class="minner"><span class="mopen delimcenter" style="top:0em;"><span class="delimsizing size3">⌊</span></span><span class="mord"><span class="mopen nulldelimiter"></span><span class="mfrac"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:1.3603em;"><span style="top:-2.314em;"><span class="pstrut" style="height:3em;"></span><span class="mord"><span class="mord mathnormal" style="margin-right:0.13889em;">P</span></span></span><span style="top:-3.23em;"><span class="pstrut" style="height:3em;"></span><span class="frac-line" style="border-bottom-width:0.04em;"></span></span><span style="top:-3.677em;"><span class="pstrut" style="height:3em;"></span><span class="mord"><span class="mord mathnormal" style="margin-right:0.22222em;">V</span><span class="mord mathnormal">A</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.686em;"><span></span></span></span></span></span><span class="mclose nulldelimiter"></span></span><span class="mclose delimcenter" style="top:0em;"><span class="delimsizing size3">⌋</span></span></span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mpunct">,</span><span class="mspace" style="margin-right:1em;"></span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mord text"><span class="mord">offset</span></span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.6944em;"></span><span class="mord mathnormal" style="margin-right:0.22222em;">V</span><span class="mord mathnormal">A</span><span class="mspace" style="margin-right:0.0556em;"></span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin"><span class="mord"><span class="mord mathrm">mod</span></span></span><span class="mspace" style="margin-right:0.0556em;"></span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="base"><span class="strut" style="height:0.6833em;"></span><span class="mord mathnormal" style="margin-right:0.13889em;">P</span></span></span></span></span></p>
+<p>当页面按 <span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.6833em;"></span><span class="mord mathnormal" style="margin-right:0.13889em;">P</span></span></span></span> 字节对齐时，物理页号 PPN 与页内偏移拼出物理地址：</p>
+<p><span class="katex-display"><span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.6833em;"></span><span class="mord mathnormal" style="margin-right:0.13889em;">P</span><span class="mord mathnormal">A</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.7667em;vertical-align:-0.0833em;"></span><span class="mord text"><span class="mord">PPN</span></span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">×</span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="base"><span class="strut" style="height:0.7667em;vertical-align:-0.0833em;"></span><span class="mord mathnormal" style="margin-right:0.13889em;">P</span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">+</span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="base"><span class="strut" style="height:0.6944em;"></span><span class="mord text"><span class="mord">offset</span></span></span></span></span></span></p>
+<p>关键性质体现在第二条式子中：<strong>地址转换只替换页号，页内偏移原样保留</strong>。这意味着同一页内的相邻字节在物理上也相邻，页是映射与保护的最小粒度。</p>
+<table>
+<thead>
+<tr>
+<th>概念</th>
+<th>英文</th>
+<th>含义</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>虚拟地址</td>
+<td>virtual address</td>
+<td>当前进程指令操作、指针保存的地址</td>
+</tr>
+<tr>
+<td>物理地址</td>
+<td>physical address</td>
+<td>地址转换后指向实际存储的地址</td>
+</tr>
+<tr>
+<td>页</td>
+<td>page</td>
+<td>映射、分配与权限管理的基本单位</td>
+</tr>
+<tr>
+<td>页表项</td>
+<td>page table entry</td>
+<td>记录映射目标与权限等控制信息</td>
+</tr>
+<tr>
+<td>缺页</td>
+<td>page fault</td>
+<td>转换或权限条件不满足引发的异常</td>
+</tr>
+</tbody></table>
+<p>页大小 <span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.6833em;"></span><span class="mord mathnormal" style="margin-right:0.13889em;">P</span></span></span></span> 是一个权衡参数。<span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.6833em;"></span><span class="mord mathnormal" style="margin-right:0.13889em;">P</span></span></span></span> 越大，页表项数量 <span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.7713em;"></span><span class="mord"><span class="mord">2</span><span class="msupsub"><span class="vlist-t"><span class="vlist-r"><span class="vlist" style="height:0.7713em;"><span style="top:-3.063em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord mathnormal mtight">n</span><span class="mbin mtight">−</span><span class="mord mathnormal mtight">p</span></span></span></span></span></span></span></span></span></span></span></span> 越少、单次转换覆盖的范围越大，但页内浪费与分配粒度也随之增大；<span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.6833em;"></span><span class="mord mathnormal" style="margin-right:0.13889em;">P</span></span></span></span> 越小，映射更精细，页表本身却更占空间。以 <span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.4306em;"></span><span class="mord mathnormal">n</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.6444em;"></span><span class="mord">48</span></span></span></span> 为例，<span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.625em;vertical-align:-0.1944em;"></span><span class="mord mathnormal">p</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.6444em;"></span><span class="mord">12</span></span></span></span> 时虚拟页数为 <span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.8141em;"></span><span class="mord"><span class="mord">2</span><span class="msupsub"><span class="vlist-t"><span class="vlist-r"><span class="vlist" style="height:0.8141em;"><span style="top:-3.063em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord mtight">36</span></span></span></span></span></span></span></span></span></span></span></span>，而 <span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.625em;vertical-align:-0.1944em;"></span><span class="mord mathnormal">p</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.6444em;"></span><span class="mord">21</span></span></span></span>（2 MiB 大页）时降到 <span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.8141em;"></span><span class="mord"><span class="mord">2</span><span class="msupsub"><span class="vlist-t"><span class="vlist-r"><span class="vlist" style="height:0.8141em;"><span style="top:-3.063em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord mtight">27</span></span></span></span></span></span></span></span></span></span></span></span>，两者相差 512 倍。</p>
+<p>我在手算模型里固定 <span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.6833em;"></span><span class="mord mathnormal" style="margin-right:0.13889em;">P</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.6444em;"></span><span class="mord">4096</span></span></span></span>，是为了让「页号 + 偏移」的拆分一眼可核验；换成其他 <span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.625em;vertical-align:-0.1944em;"></span><span class="mord mathnormal">p</span></span></span></span> 时，只需替换移位位数，转换结构本身不变。</p>
+<h2 id="三、页表映射"><a href="#三、页表映射" class="headerlink" title="三、页表映射"></a>三、页表映射</h2><p>页表是 VPN 到 PPN 的映射表，每一项除目标页号外还带有 present、读写执行权限、用户态&#x2F;内核态等控制位。转换时硬件用 VPN 作索引取出页表项，检查有效位与权限，再把页内偏移拼到物理页号之后。</p>
+<div><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 680 250" width="100%" font-family="system-ui, sans-serif"> <rect width="680" height="250" rx="12" fill="#f7f9fc"/> <text x="340" y="27" text-anchor="middle" font-size="17" font-weight="bold" fill="#1f2933">虚拟地址到物理地址的页表转换</text> <rect x="30" y="48" width="150" height="44" rx="6" fill="#dbeafe"/> <rect x="186" y="48" width="120" height="44" rx="6" fill="#fef3c7"/> <text x="105" y="75" text-anchor="middle" font-size="14" fill="#1f2933">VPN</text> <text x="246" y="75" text-anchor="middle" font-size="14" fill="#1f2933">offset</text> <text x="30" y="112" font-size="12" fill="#64748b">虚拟地址 VA</text> <path d="M105 92 L105 126" stroke="#64748b" stroke-width="2" fill="none"/> <polygon points="105,133 99,123 111,123" fill="#64748b"/> <rect x="230" y="133" width="220" height="52" rx="7" fill="#d1fae5"/> <text x="340" y="155" text-anchor="middle" font-size="14" fill="#1f2933">页表：VPN → PPN + 权限位</text> <text x="340" y="176" text-anchor="middle" font-size="12" fill="#475569">检查 present 与读写执行权限</text> <path d="M246 92 L246 215 L480 215" stroke="#64748b" stroke-width="2" fill="none"/> <text x="360" y="207" text-anchor="middle" font-size="12" fill="#64748b">offset 原样旁路</text> <path d="M450 159 L480 159" stroke="#64748b" stroke-width="2" fill="none"/> <polygon points="487,159 477,154 477,164" fill="#64748b"/> <rect x="494" y="137" width="150" height="44" rx="6" fill="#bfdbfe"/> <text x="569" y="164" text-anchor="middle" font-size="14" fill="#1f2933">PPN</text> <rect x="494" y="193" width="150" height="44" rx="6" fill="#fef3c7"/> <text x="569" y="220" text-anchor="middle" font-size="14" fill="#1f2933">offset</text> <text x="494" y="112" font-size="12" fill="#64748b">物理地址 PA</text> </svg></div>
+
+
+
+<p>页表项里的有效位把「这段虚拟地址有没有映射」变成可检查的状态。若 present 为 0，硬件不会凭空猜一个物理页号，而是把控制权交给操作系统。这也解释了为什么两个进程的同名 VPN 可以指向不同 PPN，甚至共享同一个 PPN 却带不同权限。</p>
+<p>一个典型的页表项除物理页号外还携带若干控制位，它们共同决定一次访问是否放行：</p>
+<table>
+<thead>
+<tr>
+<th>字段</th>
+<th>作用</th>
+<th>不满足时的后果</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>present &#x2F; valid</td>
+<td>该页是否已建立有效映射</td>
+<td>触发缺页，由内核判断按需补齐或报错</td>
+</tr>
+<tr>
+<td>R &#x2F; W</td>
+<td>只读或可写</td>
+<td>对只读页执行写操作触发保护异常</td>
+</tr>
+<tr>
+<td>U &#x2F; S</td>
+<td>用户态是否可访问</td>
+<td>用户态访问内核页触发保护异常</td>
+</tr>
+<tr>
+<td>NX &#x2F; XD</td>
+<td>是否允许取指执行</td>
+<td>在数据页执行代码触发保护异常</td>
+</tr>
+<tr>
+<td>dirty</td>
+<td>页面写入后是否被修改</td>
+<td>换出时决定是否需要写回后备存储</td>
+</tr>
+<tr>
+<td>accessed</td>
+<td>页面是否被访问过</td>
+<td>供页面置换算法统计近期使用情况</td>
+</tr>
+</tbody></table>
+<p>present 位与权限位回答的是两个不同问题：前者问「映射在不在」，后者问「这次访问被不被允许」。把两者分开，才能解释为什么同一条虚拟地址在用户态读成功、写却失败，或者为何映射存在仍可能触发异常。</p>
+<h2 id="四、区域权限"><a href="#四、区域权限" class="headerlink" title="四、区域权限"></a>四、区域权限</h2><p>进程看到的虚拟地址空间并非一整块连续区域，而是由若干逻辑区域拼成：可执行映像的代码段与数据段、运行时增长的堆、文件与匿名映射区、线程栈，以及内核空间。每个区域记录起始地址、长度、权限和映射来源。</p>
+<div><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 680 300" width="100%" font-family="system-ui, sans-serif"> <rect width="680" height="300" rx="12" fill="#f7f9fc"/> <text x="340" y="27" text-anchor="middle" font-size="17" font-weight="bold" fill="#1f2933">进程虚拟地址空间的区域与空洞</text> <text x="30" y="62" font-size="13" fill="#475569">高地址</text> <rect x="140" y="44" width="420" height="34" rx="5" fill="#fecaca"/> <text x="350" y="66" text-anchor="middle" font-size="13" fill="#1f2933">内核空间（用户态不可直接访问）</text> <rect x="140" y="86" width="420" height="30" rx="5" fill="#f1f5f9" stroke="#cbd5e1" stroke-dasharray="4 3"/> <text x="350" y="106" text-anchor="middle" font-size="12" fill="#64748b">未映射空洞</text> <rect x="140" y="124" width="420" height="32" rx="5" fill="#fed7aa"/> <text x="350" y="145" text-anchor="middle" font-size="13" fill="#1f2933">线程栈（向低地址增长）</text> <rect x="140" y="164" width="420" height="32" rx="5" fill="#fef3c7"/> <text x="350" y="185" text-anchor="middle" font-size="13" fill="#1f2933">共享库与 mmap 映射区</text> <rect x="140" y="204" width="420" height="32" rx="5" fill="#d1fae5"/> <text x="350" y="225" text-anchor="middle" font-size="13" fill="#1f2933">堆（向高地址增长）</text> <rect x="140" y="244" width="420" height="32" rx="5" fill="#dbeafe"/> <text x="350" y="265" text-anchor="middle" font-size="13" fill="#1f2933">可执行映像：代码段 / 数据段</text> <text x="30" y="265" font-size="13" fill="#475569">低地址</text> </svg></div>
+
+
+
+<p>地址空间里的空洞没有对应映射，并不意味着那里「物理内存尚未准备好」；它根本不属于任何合法区域。区分「空洞」与「已映射但尚未驻留的页」，是正确理解缺页的前提。</p>
+<h2 id="五、缺页分类"><a href="#五、缺页分类" class="headerlink" title="五、缺页分类"></a>五、缺页分类</h2><p>缺页是硬件在地址转换无法完成时抛出的一类异常，它至少包含两种性质完全不同的情形。操作系统检查触发地址是否落在某个合法区域、以及该区域的权限和映射状态，再决定是补上映射还是向进程报告错误。</p>
+<table>
+<thead>
+<tr>
+<th>触发情形</th>
+<th>区域与页表状态</th>
+<th>内核处理</th>
+<th>进程视角</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>匿名映射首次写入</td>
+<td>合法区域，页表项未就绪</td>
+<td>分配物理页并建立映射</td>
+<td>恢复执行，无感知</td>
+</tr>
+<tr>
+<td>文件映射首次访问</td>
+<td>合法区域，页未驻留</td>
+<td>读入文件页并建立映射</td>
+<td>恢复执行，无感知</td>
+</tr>
+<tr>
+<td>写时复制写入</td>
+<td>合法区域，只读共享映射</td>
+<td>复制私有页并更新映射</td>
+<td>恢复执行，无感知</td>
+</tr>
+<tr>
+<td>访问空洞</td>
+<td>不在任何合法区域</td>
+<td>不建立映射</td>
+<td>段错误</td>
+</tr>
+<tr>
+<td>违反区域权限</td>
+<td>合法区域，如向代码段写</td>
+<td>不放宽权限</td>
+<td>段错误</td>
+</tr>
+</tbody></table>
+<p><strong>缺页的本质是一次受控的异常，它既可能是按需分配的正常入口，也可能是越界访问的终止信号；判断依据是区域与页表状态，而非「发生了缺页」这一事实本身。</strong></p>
+<p>因此「缺页」不是一种单一错误类型。把两种情形混为一谈，会导致两种相反的误判：要么把合法按需分配当成程序缺陷，要么以为所有缺页都能靠加载一个页修复。</p>
+<h3 id="缺页处理路径"><a href="#缺页处理路径" class="headerlink" title="缺页处理路径"></a>缺页处理路径</h3><p>一次缺页从硬件陷入到指令重启，中间经过几步固定的判断。理解这条路径，能把「按需分配」从一句概念变成可追踪的流程：</p>
+<div><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 680 300" width="100%" font-family="system-ui, sans-serif"> <rect width="680" height="300" rx="12" fill="#f7f9fc"/> <text x="340" y="27" text-anchor="middle" font-size="17" font-weight="bold" fill="#1f2933">缺页异常的判定与处理路径</text> <rect x="220" y="46" width="240" height="40" rx="6" fill="#fecaca"/> <text x="340" y="71" text-anchor="middle" font-size="14" fill="#1f2933">地址转换触发异常</text> <path d="M340 86 L340 108" stroke="#64748b" stroke-width="2" fill="none"/> <polygon points="340,115 334,105 346,105" fill="#64748b"/> <rect x="190" y="115" width="300" height="44" rx="6" fill="#fef3c7"/> <text x="340" y="135" text-anchor="middle" font-size="14" fill="#1f2933">地址落在合法区域且权限允许？</text> <text x="340" y="152" text-anchor="middle" font-size="12" fill="#475569">结合 VMA 权限与页表状态判断</text> <path d="M190 137 L95 137 L95 200" stroke="#dc2626" stroke-width="2" fill="none"/> <text x="142" y="129" text-anchor="middle" font-size="12" fill="#dc2626">否</text> <polygon points="95,207 89,197 101,197" fill="#dc2626"/> <rect x="25" y="207" width="140" height="50" rx="6" fill="#fecaca"/> <text x="95" y="229" text-anchor="middle" font-size="13" fill="#1f2933">向进程报告</text> <text x="95" y="247" text-anchor="middle" font-size="12" fill="#475569">段错误 / 终止</text> <path d="M490 137 L585 137 L585 200" stroke="#64748b" stroke-width="2" fill="none"/> <text x="538" y="129" text-anchor="middle" font-size="12" fill="#475569">是</text> <polygon points="585,207 579,197 591,197" fill="#64748b"/> <rect x="505" y="207" width="150" height="50" rx="6" fill="#d1fae5"/> <text x="580" y="229" text-anchor="middle" font-size="13" fill="#1f2933">分配物理页</text> <text x="580" y="247" text-anchor="middle" font-size="12" fill="#475569">建立映射，重启指令</text> </svg></div>
+
+
+
+<p>图中「重启指令」意味着处理器会重新执行刚才失败的那条访存，此时页表已就绪，转换得以完成。对应用程序而言，这次异常的延迟被隐藏在一次普通读写背后，因此按需分配的开销并不体现在返回值里，却会体现在访问延迟上。</p>
+<h2 id="六、地址演算"><a href="#六、地址演算" class="headerlink" title="六、地址演算"></a>六、地址演算</h2><p>取固定页大小 <span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.6833em;"></span><span class="mord mathnormal" style="margin-right:0.13889em;">P</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.6444em;"></span><span class="mord">4096</span></span></span></span>（<span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.8141em;"></span><span class="mord"><span class="mord">2</span><span class="msupsub"><span class="vlist-t"><span class="vlist-r"><span class="vlist" style="height:0.8141em;"><span style="top:-3.063em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord mtight">12</span></span></span></span></span></span></span></span></span></span></span></span>）字节。虚拟地址 <span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.6444em;"></span><span class="mord">0</span><span class="mord text"><span class="mord">x</span></span><span class="mord">1234</span></span></span></span> 的页号与页内偏移为：</p>
+<p><span class="katex-display"><span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.6833em;"></span><span class="mord text"><span class="mord">VPN</span></span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:2.4em;vertical-align:-0.95em;"></span><span class="minner"><span class="mopen delimcenter" style="top:0em;"><span class="delimsizing size3">⌊</span></span><span class="mord"><span class="mopen nulldelimiter"></span><span class="mfrac"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:1.3214em;"><span style="top:-2.314em;"><span class="pstrut" style="height:3em;"></span><span class="mord"><span class="mord">4096</span></span></span><span style="top:-3.23em;"><span class="pstrut" style="height:3em;"></span><span class="frac-line" style="border-bottom-width:0.04em;"></span></span><span style="top:-3.677em;"><span class="pstrut" style="height:3em;"></span><span class="mord"><span class="mord">0</span><span class="mord text"><span class="mord">x</span></span><span class="mord">1234</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.686em;"><span></span></span></span></span></span><span class="mclose nulldelimiter"></span></span><span class="mclose delimcenter" style="top:0em;"><span class="delimsizing size3">⌋</span></span></span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.8889em;vertical-align:-0.1944em;"></span><span class="mord">1</span><span class="mpunct">,</span><span class="mspace" style="margin-right:2em;"></span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mord text"><span class="mord">offset</span></span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.6944em;"></span><span class="mord">0</span><span class="mord text"><span class="mord">x</span></span><span class="mord">1234</span><span class="mspace" style="margin-right:0.0556em;"></span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin"><span class="mord"><span class="mord mathrm">mod</span></span></span><span class="mspace" style="margin-right:0.0556em;"></span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="base"><span class="strut" style="height:0.6444em;"></span><span class="mord">4096</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.6444em;"></span><span class="mord">0</span><span class="mord text"><span class="mord">x</span></span><span class="mord">234</span></span></span></span></span></p>
+<p>若页表把 VPN 1 映射到 PPN 7，则物理地址为：</p>
+<p><span class="katex-display"><span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.6833em;"></span><span class="mord mathnormal" style="margin-right:0.13889em;">P</span><span class="mord mathnormal">A</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.7278em;vertical-align:-0.0833em;"></span><span class="mord">7</span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">×</span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="base"><span class="strut" style="height:0.7278em;vertical-align:-0.0833em;"></span><span class="mord">4096</span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">+</span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="base"><span class="strut" style="height:0.6444em;"></span><span class="mord">0</span><span class="mord text"><span class="mord">x</span></span><span class="mord">234</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.7278em;vertical-align:-0.0833em;"></span><span class="mord">0</span><span class="mord text"><span class="mord">x</span></span><span class="mord">7000</span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">+</span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="base"><span class="strut" style="height:0.6444em;"></span><span class="mord">0</span><span class="mord text"><span class="mord">x</span></span><span class="mord">234</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.6444em;"></span><span class="mord">0</span><span class="mord text"><span class="mord">x</span></span><span class="mord">7234</span></span></span></span></span></p>
+<p>页号占多少位，取决于地址宽度与页大小的比值。在 <span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.4306em;"></span><span class="mord mathnormal">n</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.6444em;"></span><span class="mord">32</span></span></span></span>、<span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.6833em;"></span><span class="mord mathnormal" style="margin-right:0.13889em;">P</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.8141em;"></span><span class="mord"><span class="mord">2</span><span class="msupsub"><span class="vlist-t"><span class="vlist-r"><span class="vlist" style="height:0.8141em;"><span style="top:-3.063em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord mtight">12</span></span></span></span></span></span></span></span></span></span></span></span> 的模型下，偏移占 12 位、VPN 占 20 位，可寻址 <span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.8141em;"></span><span class="mord"><span class="mord">2</span><span class="msupsub"><span class="vlist-t"><span class="vlist-r"><span class="vlist" style="height:0.8141em;"><span style="top:-3.063em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord mtight">20</span></span></span></span></span></span></span></span></span></span></span></span> 个虚拟页：</p>
+<p><span class="katex-display"><span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.6833em;"></span><span class="mord text"><span class="mord">VPN </span><span class="mord cjk_fallback">位数</span></span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.6667em;vertical-align:-0.0833em;"></span><span class="mord mathnormal">n</span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">−</span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="base"><span class="strut" style="height:0.625em;vertical-align:-0.1944em;"></span><span class="mord mathnormal">p</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.7278em;vertical-align:-0.0833em;"></span><span class="mord">32</span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">−</span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="base"><span class="strut" style="height:0.6444em;"></span><span class="mord">12</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.8778em;vertical-align:-0.1944em;"></span><span class="mord">20</span><span class="mpunct">,</span><span class="mspace" style="margin-right:2em;"></span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mord text"><span class="mord cjk_fallback">页数</span></span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.8641em;"></span><span class="mord"><span class="mord">2</span><span class="msupsub"><span class="vlist-t"><span class="vlist-r"><span class="vlist" style="height:0.8641em;"><span style="top:-3.113em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord mtight">20</span></span></span></span></span></span></span></span></span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.6444em;"></span><span class="mord">1</span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mord">048</span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mord">576</span></span></span></span></span></p>
+<p>这套演算是确定性的：给定 <span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.6833em;"></span><span class="mord mathnormal" style="margin-right:0.13889em;">P</span></span></span></span> 与映射关系，虚拟地址到物理地址的转换没有歧义。反过来，仅凭一个虚拟地址的数值，无法推断它对应的物理页号，因为映射由进程页表决定，且实际系统通常不向普通应用暴露物理地址。</p>
+<h2 id="七、实测核验"><a href="#七、实测核验" class="headerlink" title="七、实测核验"></a>七、实测核验</h2><p>实验先用固定 4 KiB 模型做一次地址分解与合成，再调用 <code>mmap</code> 分配两个匿名虚拟页，验证返回地址按实际页大小对齐，并分别写入两个页面。它不查询物理地址，也不统计缺页次数。</p>
+<p><strong>demo.c</strong></p>
+<figure class="highlight c"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br><span class="line">18</span><br><span class="line">19</span><br><span class="line">20</span><br></pre></td><td class="code"><pre><span class="line"><span class="meta">#<span class="keyword">define</span> _DEFAULT_SOURCE</span></span><br><span class="line"><span class="meta">#<span class="keyword">include</span> <span class="string">&lt;stdio.h&gt;</span></span></span><br><span class="line"><span class="meta">#<span class="keyword">include</span> <span class="string">&lt;unistd.h&gt;</span></span></span><br><span class="line"><span class="meta">#<span class="keyword">include</span> <span class="string">&lt;stdint.h&gt;</span></span></span><br><span class="line"><span class="meta">#<span class="keyword">include</span> <span class="string">&lt;sys/mman.h&gt;</span></span></span><br><span class="line"><span class="type">int</span> <span class="title function_">main</span><span class="params">(<span class="type">void</span>)</span> &#123;</span><br><span class="line">    <span class="type">unsigned</span> va=<span class="number">0x1234</span>, vpn=va/<span class="number">4096</span>, offset=va%<span class="number">4096</span>;</span><br><span class="line">    <span class="built_in">printf</span>(<span class="string">&quot;model vpn=%u offset=0x%x pa=0x%x\n&quot;</span>,vpn,offset,<span class="number">7</span>*<span class="number">4096</span>+offset);</span><br><span class="line">    <span class="type">long</span> p=sysconf(_SC_PAGESIZE);</span><br><span class="line">    <span class="keyword">if</span>(p&lt;=<span class="number">0</span>) <span class="keyword">return</span> <span class="number">1</span>;</span><br><span class="line">    <span class="type">size_t</span> page=(<span class="type">size_t</span>)p;</span><br><span class="line">    <span class="type">unsigned</span> <span class="type">char</span> *mem=mmap(<span class="literal">NULL</span>,<span class="number">2</span>*page,PROT_READ|PROT_WRITE,</span><br><span class="line">                            MAP_PRIVATE|MAP_ANONYMOUS,<span class="number">-1</span>,<span class="number">0</span>);</span><br><span class="line">    <span class="keyword">if</span>(mem==MAP_FAILED) &#123; perror(<span class="string">&quot;mmap&quot;</span>); <span class="keyword">return</span> <span class="number">1</span>; &#125;</span><br><span class="line">    <span class="built_in">printf</span>(<span class="string">&quot;page=%zu aligned=%s\n&quot;</span>,page,</span><br><span class="line">           ((<span class="type">uintptr_t</span>)mem%page)==<span class="number">0</span>?<span class="string">&quot;yes&quot;</span>:<span class="string">&quot;no&quot;</span>);</span><br><span class="line">    mem[<span class="number">0</span>]=<span class="number">17</span>; mem[page]=<span class="number">23</span>;</span><br><span class="line">    <span class="built_in">printf</span>(<span class="string">&quot;two page values=%u,%u\n&quot;</span>,mem[<span class="number">0</span>],mem[page]);</span><br><span class="line">    <span class="keyword">return</span> munmap(mem,<span class="number">2</span>*page)!=<span class="number">0</span>;</span><br><span class="line">&#125;</span><br></pre></td></tr></table></figure>
+
+<p><strong>复现命令</strong></p>
+<figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br></pre></td><td class="code"><pre><span class="line">gcc -std=c11 -O2 -Wall -Wextra -Werror demo.c -o demo</span><br><span class="line">./demo</span><br></pre></td></tr></table></figure>
+
+<p><strong>实际输出</strong>（本次环境的结果，不是跨平台普遍保证）</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br></pre></td><td class="code"><pre><span class="line"><span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.7778em;vertical-align:-0.1944em;"></span><span class="mord mathnormal" style="margin-right:0.03588em;">g</span><span class="mord mathnormal">cc</span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">−</span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="base"><span class="strut" style="height:0.6944em;"></span><span class="mord mathnormal">s</span><span class="mord mathnormal">t</span><span class="mord mathnormal">d</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.7278em;vertical-align:-0.0833em;"></span><span class="mord mathnormal">c</span><span class="mord">11</span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">−</span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="base"><span class="strut" style="height:0.7667em;vertical-align:-0.0833em;"></span><span class="mord mathnormal" style="margin-right:0.02778em;">O</span><span class="mord">2</span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">−</span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="base"><span class="strut" style="height:0.7778em;vertical-align:-0.0833em;"></span><span class="mord mathnormal">Wa</span><span class="mord mathnormal" style="margin-right:0.01968em;">ll</span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">−</span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="base"><span class="strut" style="height:0.7667em;vertical-align:-0.0833em;"></span><span class="mord mathnormal" style="margin-right:0.13889em;">W</span><span class="mord mathnormal">e</span><span class="mord mathnormal">x</span><span class="mord mathnormal">t</span><span class="mord mathnormal" style="margin-right:0.02778em;">r</span><span class="mord mathnormal">a</span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">−</span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="base"><span class="strut" style="height:0.7778em;vertical-align:-0.0833em;"></span><span class="mord mathnormal" style="margin-right:0.13889em;">W</span><span class="mord mathnormal" style="margin-right:0.02778em;">error</span><span class="mord mathnormal">d</span><span class="mord mathnormal">e</span><span class="mord mathnormal">m</span><span class="mord mathnormal">o</span><span class="mord">.</span><span class="mord mathnormal">c</span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">−</span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="base"><span class="strut" style="height:0.7335em;vertical-align:-0.0391em;"></span><span class="mord mathnormal">o</span><span class="mord mathnormal">d</span><span class="mord mathnormal">e</span><span class="mord mathnormal">m</span><span class="mord mathnormal">o</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">&lt;</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:1em;vertical-align:-0.25em;"></span><span class="mord">/</span><span class="mord mathnormal">s</span><span class="mord mathnormal">p</span><span class="mord mathnormal">an</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">&gt;&lt;</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.7335em;vertical-align:-0.0391em;"></span><span class="mord mathnormal">b</span><span class="mord mathnormal" style="margin-right:0.02778em;">r</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">&gt;&lt;</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.8889em;vertical-align:-0.1944em;"></span><span class="mord mathnormal">s</span><span class="mord mathnormal">p</span><span class="mord mathnormal">an</span><span class="mord mathnormal">c</span><span class="mord mathnormal" style="margin-right:0.01968em;">l</span><span class="mord mathnormal">a</span><span class="mord mathnormal">ss</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.7335em;vertical-align:-0.0391em;"></span><span class="mord">&quot;</span><span class="mord mathnormal" style="margin-right:0.01968em;">l</span><span class="mord mathnormal">in</span><span class="mord mathnormal">e</span><span class="mord">&quot;</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">&gt;&lt;</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:1em;vertical-align:-0.25em;"></span><span class="mord">/</span><span class="mord mathnormal">s</span><span class="mord mathnormal">p</span><span class="mord mathnormal">an</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">&gt;&lt;</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.7335em;vertical-align:-0.0391em;"></span><span class="mord mathnormal">b</span><span class="mord mathnormal" style="margin-right:0.02778em;">r</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">&gt;&lt;</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.8889em;vertical-align:-0.1944em;"></span><span class="mord mathnormal">s</span><span class="mord mathnormal">p</span><span class="mord mathnormal">an</span><span class="mord mathnormal">c</span><span class="mord mathnormal" style="margin-right:0.01968em;">l</span><span class="mord mathnormal">a</span><span class="mord mathnormal">ss</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.7335em;vertical-align:-0.0391em;"></span><span class="mord">&quot;</span><span class="mord mathnormal" style="margin-right:0.01968em;">l</span><span class="mord mathnormal">in</span><span class="mord mathnormal">e</span><span class="mord">&quot;</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">&gt;</span></span></span></span> ./demo</span><br><span class="line">model vpn=1 offset=0x234 pa=0x7234</span><br><span class="line">page=4096 aligned=yes</span><br><span class="line">two page values=17,23</span><br></pre></td></tr></table></figure>
+
+<p>逐项对照推导核验：</p>
+<table>
+<thead>
+<tr>
+<th>验证项目</th>
+<th>实际结果</th>
+<th>依据</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>vpn</code> &#x2F; <code>offset</code></td>
+<td>1 &#x2F; 0x234</td>
+<td><code>0x1234 / 4096</code> 与 <code>0x1234 % 4096</code></td>
+</tr>
+<tr>
+<td>合成地址 <code>pa</code></td>
+<td>0x7234</td>
+<td><code>7×4096 + 0x234</code>，页内偏移保持不变</td>
+</tr>
+<tr>
+<td><code>sysconf(_SC_PAGESIZE)</code></td>
+<td>4096</td>
+<td>本次 Linux 环境页大小</td>
+</tr>
+<tr>
+<td>返回地址对齐</td>
+<td>yes</td>
+<td><code>mmap</code> 返回页对齐的虚拟地址</td>
+</tr>
+<tr>
+<td>两页独立写入</td>
+<td>17,23</td>
+<td><code>mem[0]</code> 与 <code>mem[page]</code> 分属不同虚拟页</td>
+</tr>
+</tbody></table>
+<p>第一行只是演算模型的地址分解与合成，第二行开始才是本次 Linux 用户态观察。两个页面可以独立存放值，地址满足 <code>mmap</code> 的页面对齐契约。不能从该输出推断物理页相邻、页面在何时实际分配，或产生了多少次缺页。</p>
+<p>若确实要测量缺页，可以观察 Linux 按进程累计的缺页计数器，但必须先设基线、控制工作集与干扰变量；本次实验没有执行这类测量，因此不给出任何缺页数量结论。</p>
+<h2 id="八、推演练习"><a href="#八、推演练习" class="headerlink" title="八、推演练习"></a>八、推演练习</h2><p>用纸笔把模型推到边界，可以检验对「页号 + 偏移」拆分的掌握程度，而不依赖任何实测环境：</p>
+<ol>
+<li>在 <span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.6833em;"></span><span class="mord mathnormal" style="margin-right:0.13889em;">P</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.6444em;"></span><span class="mord">4096</span></span></span></span> 下分解 <span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.6944em;"></span><span class="mord">0</span><span class="mord text"><span class="mord">x</span></span><span class="mord">2</span><span class="mord text"><span class="mord">fff</span></span></span></span></span> 与 <span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.6444em;"></span><span class="mord">0</span><span class="mord text"><span class="mord">x</span></span><span class="mord">3000</span></span></span></span>，观察跨页边界时 VPN 与 offset 的跳变。</li>
+<li>把 <span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.6833em;"></span><span class="mord mathnormal" style="margin-right:0.13889em;">P</span></span></span></span> 换成 8192，重复上面的分解与物理地址合成，核对偏移位数从 12 变为 13。</li>
+<li>画出两个进程的不同 VPN 映射到同一物理页的示意图，再说明二者为何可以拥有不同权限。</li>
+<li>解释为什么分配一个很大的虚拟区域，实际物理内存占用却可能远小于区域长度。</li>
+</ol>
+<h2 id="九、工程边界"><a href="#九、工程边界" class="headerlink" title="九、工程边界"></a>九、工程边界</h2><p>把一次简单模型的结果当成普遍规律，会在跨平台、跨权限和性能分析上产生系统性偏差。</p>
+<table>
+<thead>
+<tr>
+<th>易错判断</th>
+<th>更准确的说法</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>虚拟地址就是物理内存位置</td>
+<td>虚拟地址需经页表转换，应用通常看不到物理页号</td>
+</tr>
+<tr>
+<td>页表项未就绪等价于非法地址</td>
+<td>前者可能由内核按需补齐，后者无法靠加载页修复</td>
+</tr>
+<tr>
+<td>所有平台页大小固定 4 KiB</td>
+<td>页大小由系统与页表配置决定，需运行时查询</td>
+</tr>
+<tr>
+<td><code>mmap</code> 成功等于全部区域已物理驻留</td>
+<td>成功只建立虚拟映射，物理页可按需分配</td>
+</tr>
+<tr>
+<td>虚拟内存必须依赖交换分区</td>
+<td>按需分页与地址隔离并不以交换分区为前提</td>
+</tr>
+<tr>
+<td>虚拟页相邻则物理页相邻</td>
+<td>页号映射可以任意重排，相邻性不被保证</td>
+</tr>
+</tbody></table>
+<p>在涉及共享映射与写时复制的工程场景里，还需注意「同一虚拟页号在两个进程中指向同一物理页」并不等于权限相同：一个进程可读，另一个进程可能在首次写入时触发写时复制，得到一份私有副本。把共享性简化为「地址一样」，会误判内存占用与修改可见性。</p>
+<p><strong>页表把连续的虚拟地址空间映射成可重排、可保护的物理页集合；只有显式查询页大小与映射状态，才能把模型推导落到具体平台。</strong></p>
+<hr>
+<p><strong>相关阅读</strong>：</p>
+<ul>
+<li><a href="/posts/csapp0104/">CSAPP 04：数组、结构体与数据的内存布局</a></li>
+<li><a href="/posts/csapp0108/">CSAPP 08：高速缓存映射、组相联与替换</a></li>
+<li><a href="/posts/csapp0110/">CSAPP 10：多级页表、TLB 与转换缓存</a></li>
+</ul>
+</article><div class="post-copyright"><div class="post-copyright__author"><span class="post-copyright-meta"><i class="fas fa-circle-user fa-fw"></i>文章作者: </span><span class="post-copyright-info"><a href="https://Hespethorn.github.io/">Hespethorn</a></span></div><div class="post-copyright__type"><span class="post-copyright-meta"><i class="fas fa-square-arrow-up-right fa-fw"></i>文章链接: </span><span class="post-copyright-info"><a href="https://hespethorn.github.io/posts/csapp0109/">https://hespethorn.github.io/posts/csapp0109/</a></span></div><div class="post-copyright__notice"><span class="post-copyright-meta"><i class="fas fa-circle-exclamation fa-fw"></i>版权声明: </span><span class="post-copyright-info">本博客所有文章除特别声明外，均采用 <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/" rel="external nofollow noreferrer" target="_blank">CC BY-NC-SA 4.0</a> 许可协议。转载请注明来源 <a href="https://Hespethorn.github.io" target="_blank">HespethornのBlog</a>！</span></div></div><div class="tag_share"><div class="post-meta__tag-list"><a class="post-meta__tags" href="/tags/%E5%86%85%E5%AD%98%E7%AE%A1%E7%90%86/">内存管理</a><a class="post-meta__tags" href="/tags/%E6%93%8D%E4%BD%9C%E7%B3%BB%E7%BB%9F/">操作系统</a><a class="post-meta__tags" href="/tags/%E8%99%9A%E6%8B%9F%E5%86%85%E5%AD%98/">虚拟内存</a><a class="post-meta__tags" href="/tags/C%E8%AF%AD%E8%A8%80/">C语言</a><a class="post-meta__tags" href="/tags/Linux/">Linux</a></div><div class="post-share"><div class="social-share" data-image="https://hespethorn.github.io/img/butterfly-icon.png" data-sites="facebook,twitter,wechat,weibo,qq"></div><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/butterfly-extsrc@1.1.4/sharejs/dist/css/share.min.css" media="print" onload="this.media='all'"><script src="https://cdn.jsdelivr.net/npm/butterfly-extsrc@1.1.4/sharejs/dist/js/social-share.min.js" defer></script></div></div><nav class="pagination-post" id="pagination"><a class="pagination-related is-prev" href="/posts/87c54594/" title="Redis 缓存三大故障 - 缓存穿透"><img class="pagination-art" src="/img/prev-chibi.png" alt="" loading='lazy'><div class="info"><div class="info-1"><div class="info-item-1">上一篇</div><div class="info-item-2">Redis 缓存三大故障 - 缓存穿透</div></div><div class="info-2"><div class="info-item-1">导言在分布式系统中，Redis 作为高性能分布式缓存，可有效减轻数据库压力、提升接口响应速度，但高并发场景下，缓存雪崩、缓存击穿、缓存穿透三类异常易引发系统稳定性问题。 一、缓存穿透 ——“不存在数据” 的持续穿透1. 核心定义缓存穿透是指查询的数据在缓存和数据库中均不存在（如查询不存在的 ID、非法参数），导致...</div></div></div></a><a class="pagination-related is-next" href="/posts/csapp0110/" title="CSAPP 10：多级页表、TLB 与转换缓存"><img class="pagination-art" src="/img/next-chibi.png" alt="" loading='lazy'><div class="info"><div class="info-1"><div class="info-item-1">下一篇</div><div class="info-item-2">CSAPP 10：多级页表、TLB 与转换缓存</div></div><div class="info-2"><div class="info-item-1">一、转换开销每条访存指令给出的都是虚拟地址，处理器必须先查出对应的物理页号，才能真正读写数据。如果每次转换都要到内存里查一张完整的页表，那么一次原本只需一次访存的操作会被放大成多次访存，代价难以接受。 这里存在两个彼此独立的问题。第一，稀疏的虚拟地址空间若用一张平坦大表表示，会浪费大量存储；第二，即便表结构紧凑，...</div></div></div></a></nav><div class="relatedPosts"><div class="headline"><i class="fas fa-thumbs-up fa-fw"></i><span>相关推荐</span></div><div class="relatedPosts-list"><a class="pagination-related" href="/posts/csapp0110/" title="CSAPP 10：多级页表、TLB 与转换缓存"><div class="cover" style="background: var(--default-bg-color)"></div><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2025-07-10</div><div class="info-item-2">CSAPP 10：多级页表、TLB 与转换缓存</div></div><div class="info-2"><div class="info-item-1">一、转换开销每条访存指令给出的都是虚拟地址，处理器必须先查出对应的物理页号，才能真正读写数据。如果每次转换都要到内存里查一张完整的页表，那么一次原本只需一次访存的操作会被放大成多次访存，代价难以接受。 这里存在两个彼此独立的问题。第一，稀疏的虚拟地址空间若用一张平坦大表表示，会浪费大量存储；第二，即便表结构紧凑，...</div></div></div></a><a class="pagination-related" href="/posts/csapp0112/" title="CSAPP 12：动态内存分配：对象生命周期与堆块"><div class="cover" style="background: var(--default-bg-color)"></div><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2025-07-17</div><div class="info-item-2">CSAPP 12：动态内存分配：对象生命周期与堆块</div></div><div class="info-2"><div class="info-item-1">一、对象生命周期静态存储与栈上的对象，其大小和存活区间通常在编译期或进入作用域时就已确定；而许多程序要到运行时才知道需要多少个元素、要保存多久。动态分配把「何时创建、创建多大、何时销毁」交给程序在运行期决定，代价是调用者必须显式维护所有权与释放时机。 malloc 与 free 不只是两个库函数，而是一套由调用者...</div></div></div></a><a class="pagination-related" href="/posts/csapp0113/" title="CSAPP 13：分配器的查找、分裂、合并与碎片"><div class="cover" style="background: var(--default-bg-color)"></div><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2025-07-21</div><div class="info-item-2">CSAPP 13：分配器的查找、分裂、合并与碎片</div></div><div class="info-2"><div class="info-item-1">一、总量与连续空闲内存总量大于请求量，并不代表存在一块足够大的连续空闲空间。这是理解分配器行为的第一道关口：总量是聚合指标，位置关系才决定某个具体请求能否被满足。 设全部空闲块长度之和为 F，最大连续空闲块长度为 Lmax​，请求长度为 n，则一次连续分配可行的充要条件是： n≤Lmax​≤F 仅看 F≥n 会漏...</div></div></div></a></div></div></div><div class="aside-content" id="aside-content"><div class="post-rail"><div class="card-widget card-info text-center"><div class="avatar-img"><img src="https://hespethorn.github.io/img/butterfly-icon.png" onerror="this.onerror=null;this.src='/img/avatar-chibi.png'" alt="avatar"/ loading='lazy'></div><div class="author-info-name">Hespethorn</div><div class="site-data"><a href="/archives/"><div class="headline">文章</div><div class="length-num">908</div></a><a href="/tags/"><div class="headline">标签</div><div class="length-num">1119</div></a><a href="/categories/"><div class="headline">分类</div><div class="length-num">50</div></a></div><a id="card-info-btn" target="_blank" rel="noopener external nofollow noreferrer" href="https://github.com/Hespethorn"><i class="fab fa-github"></i><span>GitHub</span></a><div class="card-info-social-icons"><a class="social-icon" href="https://github.com/Hespethorn" rel="external nofollow noreferrer" target="_blank" title="Github"><i class="fa-brands fa-github" style="color: #24292e;"></i></a><a class="social-icon" href="mailto:17362995493@163.com" rel="external nofollow noreferrer" target="_blank" title="Email"><i class="fas fa-envelope" style="color: #007bff;"></i></a><a class="social-icon" href="#wechat" target="_blank" title="微信"><i class="fa-brands fa-weixin" style="color: #07C160;"></i></a><a class="social-icon" href="https://www.zhihu.com/people/96-40-70-62-86" rel="external nofollow noreferrer" target="_blank" title="知乎"><i class="fa-brands fa-zhihu" style="color: #0084FF;"></i></a><a class="social-icon" href="/portfolio/" target="_blank" title="主页"><i class="fas fa-house" style="color: #2f7d6d;"></i></a><a class="social-icon" href="/atom.xml" target="_blank" title="RSS"><i class="fas fa-rss" style="color: #f26522;"></i></a></div></div><div class="card-widget card-announcement"><div class="footer-other" style="display: flex; justify-content: center; align-items: center; gap: 20px;"><a href="/portfolio/" title="周成昕的个人主页"><img class="footer-image" src="/img/fox.jpg" alt="fox" style="border-radius: 50%; transition: transform 0.3s ease; width: 50px; height: 50px;" onmouseover="this.style.transform='scale(1.18)'" onmouseout="this.style.transform='scale(1)'"/ loading='lazy'></a><div class="ecg-icon"><i class="fa-solid fa-heart-pulse"></i></div><script>document.addEventListener('DOMContentLoaded', function() {
+  const heartIcon = document.querySelector('.ecg-icon .fa-heart-pulse');
+  let intervalId;
+
+  // 初始设置为每秒 70 次跳动
+  function setHeartRate(bpm) {
+    const interval = 60000 / bpm;
+    clearInterval(intervalId);
+    heartIcon.style.animation = `pulse ${interval}ms infinite`;
+    intervalId = setInterval(() => {
+      heartIcon.classList.toggle('pulse');
+    }, interval / 2);
+  }
+
+  // 初始心率 80 次/分钟
+  setHeartRate(80);
+
+  // 鼠标移入事件，设置为 100 次/分钟
+  heartIcon.parentElement.addEventListener('mouseover', function() {
+    setHeartRate(100);
+  });
+
+  // 鼠标移出事件，恢复为 70 次/分钟
+  heartIcon.parentElement.addEventListener('mouseout', function() {
+    setHeartRate(80);
+  });
+});
+// 添加关键帧动画
+const style = document.createElement('style');
+style.textContent = `
+  @keyframes pulse {
+    0% { transform: scale(1.5); }
+    50% { transform: scale(1.8); }
+    100% { transform: scale(1.5); }
+  }
+  .fa-heart-pulse {
+    color: red; /* 设置心图标为红色 */
+  }
+  .fa-heart-pulse.pulse {
+    animation: pulse;
+  }
+`;
+document.head.appendChild(style);</script><img class="footer-image" src="/img/ciwei.jpg" alt="ciwei" style="border-radius: 50%; transition: transform 0.3s ease; width: 50px; height: 50px;" onmouseover="this.style.transform='scale(1.18)'" onmouseout="this.style.transform='scale(1)'"/ loading='lazy'></div><!-- 确保显示相爱时间元素--><div class="footer-other" style="display: flex; justify-content: center; align-items: center; gap: 15px;"><div id="love-time" style="text-align: center;" data-love-since="2021-08-08T00:00:00"></div><script>// 起点统一读 _config.butterfly.yml 的 love_since，避免与首页侧栏漂移
+const loveTimeElement = document.getElementById('love-time');
+const startDate = new Date(loveTimeElement.dataset.loveSince || '2021-08-08T00:00:00');
+
+function updateLoveTime() {
+  const now = new Date();
+  const diff = now - startDate;
+
+  const seconds = Math.floor(diff / 1000) % 60;
+  const minutes = Math.floor(diff / (1000 * 60)) % 60;
+  const hours = Math.floor(diff / (1000 * 60 * 60)) % 24;
+  const days = Math.floor(diff / (1000 * 60 * 60 * 24));
+  // 使用 innerHTML 结合 <br> 实现换行
+  loveTimeElement.innerHTML = `情丝初系，相思始长<br>${days} 天 ${hours} 时 ${minutes} 分 ${seconds} 秒`;
+}
+
+// 初始调用
+updateLoveTime();
+// 每秒更新一次
+setInterval(updateLoveTime, 1000);</script></div></div><div class="sticky_layout"><div class="card-widget" id="card-toc"><div class="item-headline"><i class="fas fa-stream"></i><span>目录</span><span class="toc-percentage"></span></div><div class="toc-content is-expand"><ol class="toc"><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%B8%80%E3%80%81%E5%9C%B0%E5%9D%80%E7%A9%BA%E9%97%B4%E9%9A%94%E7%A6%BB"><span class="toc-number">1.</span> <span class="toc-text">一、地址空间隔离</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%BA%8C%E3%80%81%E5%88%86%E9%A1%B5%E5%AD%97%E6%AE%B5%E6%8B%86%E5%88%86"><span class="toc-number">2.</span> <span class="toc-text">二、分页字段拆分</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%B8%89%E3%80%81%E9%A1%B5%E8%A1%A8%E6%98%A0%E5%B0%84"><span class="toc-number">3.</span> <span class="toc-text">三、页表映射</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E5%9B%9B%E3%80%81%E5%8C%BA%E5%9F%9F%E6%9D%83%E9%99%90"><span class="toc-number">4.</span> <span class="toc-text">四、区域权限</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%BA%94%E3%80%81%E7%BC%BA%E9%A1%B5%E5%88%86%E7%B1%BB"><span class="toc-number">5.</span> <span class="toc-text">五、缺页分类</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#%E7%BC%BA%E9%A1%B5%E5%A4%84%E7%90%86%E8%B7%AF%E5%BE%84"><span class="toc-number">5.1.</span> <span class="toc-text">缺页处理路径</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E5%85%AD%E3%80%81%E5%9C%B0%E5%9D%80%E6%BC%94%E7%AE%97"><span class="toc-number">6.</span> <span class="toc-text">六、地址演算</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%B8%83%E3%80%81%E5%AE%9E%E6%B5%8B%E6%A0%B8%E9%AA%8C"><span class="toc-number">7.</span> <span class="toc-text">七、实测核验</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E5%85%AB%E3%80%81%E6%8E%A8%E6%BC%94%E7%BB%83%E4%B9%A0"><span class="toc-number">8.</span> <span class="toc-text">八、推演练习</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%B9%9D%E3%80%81%E5%B7%A5%E7%A8%8B%E8%BE%B9%E7%95%8C"><span class="toc-number">9.</span> <span class="toc-text">九、工程边界</span></a></li></ol></div></div><div class="card-widget card-post-series"><div class="item-headline"><i class="fa-solid fa-layer-group"></i><span>系列文章</span></div><div class="aside-list"><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/csapp-01/" title="CSAPP 01：位、字节与整数表示">CSAPP 01：位、字节与整数表示</a><time datetime="2025-06-07T16:00:00.000Z" title="发表于 2025-06-08 00:00:00">2025-06-08</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/csapp0102/" title="CSAPP 02：从 C 表达式到 x86-64 指令与控制流">CSAPP 02：从 C 表达式到 x86-64 指令与控制流</a><time datetime="2025-06-11T16:00:00.000Z" title="发表于 2025-06-12 00:00:00">2025-06-12</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/csapp0103/" title="CSAPP 03：函数调用、栈帧与系统 ABI">CSAPP 03：函数调用、栈帧与系统 ABI</a><time datetime="2025-06-15T16:00:00.000Z" title="发表于 2025-06-16 00:00:00">2025-06-16</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/csapp0104/" title="CSAPP 04：数组、结构体与数据的内存布局">CSAPP 04：数组、结构体与数据的内存布局</a><time datetime="2025-06-18T16:00:00.000Z" title="发表于 2025-06-19 00:00:00">2025-06-19</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/csapp0105/" title="CSAPP 05：设计、调试与机器级安全边界">CSAPP 05：设计、调试与机器级安全边界</a><time datetime="2025-06-22T16:00:00.000Z" title="发表于 2025-06-23 00:00:00">2025-06-23</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/csapp0106/" title="CSAPP 06：编译、链接与目标文件中的符号">CSAPP 06：编译、链接与目标文件中的符号</a><time datetime="2025-06-25T16:00:00.000Z" title="发表于 2025-06-26 00:00:00">2025-06-26</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/csapp0107/" title="CSAPP 07：存储层次结构与局部性">CSAPP 07：存储层次结构与局部性</a><time datetime="2025-06-29T16:00:00.000Z" title="发表于 2025-06-30 00:00:00">2025-06-30</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/csapp0108/" title="CSAPP 08：高速缓存映射、组相联与替换">CSAPP 08：高速缓存映射、组相联与替换</a><time datetime="2025-07-02T16:00:00.000Z" title="发表于 2025-07-03 00:00:00">2025-07-03</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/csapp0109/" title="CSAPP 09：虚拟内存的概念、页与地址翻译">CSAPP 09：虚拟内存的概念、页与地址翻译</a><time datetime="2025-07-06T16:00:00.000Z" title="发表于 2025-07-07 00:00:00">2025-07-07</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/csapp0110/" title="CSAPP 10：多级页表、TLB 与转换缓存">CSAPP 10：多级页表、TLB 与转换缓存</a><time datetime="2025-07-09T16:00:00.000Z" title="发表于 2025-07-10 00:00:00">2025-07-10</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/csapp0111/" title="CSAPP 11：程序优化：成本模型、依赖链与测量">CSAPP 11：程序优化：成本模型、依赖链与测量</a><time datetime="2025-07-13T16:00:00.000Z" title="发表于 2025-07-14 00:00:00">2025-07-14</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/csapp0112/" title="CSAPP 12：动态内存分配：对象生命周期与堆块">CSAPP 12：动态内存分配：对象生命周期与堆块</a><time datetime="2025-07-16T16:00:00.000Z" title="发表于 2025-07-17 00:00:00">2025-07-17</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/csapp0113/" title="CSAPP 13：分配器的查找、分裂、合并与碎片">CSAPP 13：分配器的查找、分裂、合并与碎片</a><time datetime="2025-07-20T16:00:00.000Z" title="发表于 2025-07-21 00:00:00">2025-07-21</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/csapp0114/" title="CSAPP 14：进程、多任务与异常控制流">CSAPP 14：进程、多任务与异常控制流</a><time datetime="2025-07-23T16:00:00.000Z" title="发表于 2025-07-24 00:00:00">2025-07-24</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/csapp0115/" title="CSAPP 15：系统级 IO、文件描述符与文件系统抽象">CSAPP 15：系统级 IO、文件描述符与文件系统抽象</a><time datetime="2025-07-27T16:00:00.000Z" title="发表于 2025-07-28 00:00:00">2025-07-28</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/csapp0116/" title="CSAPP 16：网络编程：字节流、套接字与应用协议">CSAPP 16：网络编程：字节流、套接字与应用协议</a><time datetime="2025-07-30T16:00:00.000Z" title="发表于 2025-07-31 00:00:00">2025-07-31</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/csapp0117/" title="CSAPP 17：并发程序、共享状态与基础同步">CSAPP 17：并发程序、共享状态与基础同步</a><time datetime="2025-08-03T16:00:00.000Z" title="发表于 2025-08-04 00:00:00">2025-08-04</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/csapp0118/" title="CSAPP 18：高级同步、条件变量与线程级并行">CSAPP 18：高级同步、条件变量与线程级并行</a><time datetime="2025-08-06T16:00:00.000Z" title="发表于 2025-08-07 00:00:00">2025-08-07</time></div></div></div></div><div class="card-widget card-recent-post"><div class="item-headline"><i class="fas fa-history"></i><span>最新文章</span></div><div class="aside-list"><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/classic-engineering-04/" title="从异星工厂谈工业系统的休眠唤醒机制">从异星工厂谈工业系统的休眠唤醒机制</a><time datetime="2026-12-23T16:00:00.000Z" title="发表于 2026-12-24 00:00:00">2026-12-24</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/classic-engineering-05/" title="从编译器中间表示谈具身智能的意图表达">从编译器中间表示谈具身智能的意图表达</a><time datetime="2026-12-22T16:00:00.000Z" title="发表于 2026-12-23 00:00:00">2026-12-23</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/cde-02/" title="不可变数据与状态快照">不可变数据与状态快照</a><time datetime="2026-12-22T16:00:00.000Z" title="发表于 2026-12-23 00:00:00">2026-12-23</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/design-problem-02/" title="经典程序设计与架构 02：缓存与数据库的更新顺序">经典程序设计与架构 02：缓存与数据库的更新顺序</a><time datetime="2026-12-22T16:00:00.000Z" title="发表于 2026-12-23 00:00:00">2026-12-23</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/egar-02/" title="如何利用 GitHub 构建可持久化的科研工作空间">如何利用 GitHub 构建可持久化的科研工作空间</a><time datetime="2026-12-22T16:00:00.000Z" title="发表于 2026-12-23 00:00:00">2026-12-23</time></div></div></div></div></div></div></div></main><footer id="footer"><div id="footer-wrap"><div class="footer-code-wrap"><div class="footer-elegant-code elegant-code" data-elegant-code="data-elegant-code"></div></div></div></footer></div><div id="rightside"><div id="rightside-config-hide"><button id="readmode" type="button" title="阅读模式"><i class="fas fa-book-open"></i></button><button id="darkmode" type="button" title="日间和夜间模式切换"><i class="fas fa-adjust"></i></button><button id="hide-aside-btn" type="button" title="单栏和双栏切换"><i class="fas fa-arrows-alt-h"></i></button></div><div id="rightside-config-show"><button id="rightside-config" type="button" title="设置"><i class="fas fa-cog fa-spin"></i></button><button class="close" id="mobile-toc-button" type="button" title="目录"><i class="fas fa-list-ul"></i></button><a id="to_footer" href="#footer-wrap" title="直达页脚" aria-label="直达页脚"><i class="fas fa-arrow-down"></i></a><button id="go-up" type="button" title="回到顶部"><span class="scroll-percent"></span><i class="fas fa-arrow-up"></i></button></div></div><div><script src="https://cdn.jsdelivr.net/npm/hexo-theme-butterfly@5.3.4/source/js/utils.min.js"></script><script src="https://cdn.jsdelivr.net/npm/hexo-theme-butterfly@5.3.4/source/js/main.min.js"></script><script src="https://cdn.jsdelivr.net/npm/medium-zoom@1.1.0/dist/medium-zoom.min.js"></script><script src="https://cdn.jsdelivr.net/npm/instant.page@5.2.0/instantpage.min.js" type="module"></script><div class="js-pjax"><script>(async () => {
+  const showKatex = () => {
+    document.querySelectorAll('#article-container .katex').forEach(el => el.classList.add('katex-show'))
+  }
+
+  if (!window.katex_js_css) {
+    window.katex_js_css = true
+    await btf.getCSS('https://cdn.jsdelivr.net/npm/katex@0.16.21/dist/katex.min.css')
+    if (false) {
+      await btf.getScript('https://cdn.jsdelivr.net/npm/katex@0.16.21/dist/contrib/copy-tex.min.js')
+    }
+  }
+
+  showKatex()
+})()</script><script>(() => {
+  const runMermaid = ele => {
+    window.loadMermaid = true
+    const theme = document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'default'
+
+    ele.forEach((item, index) => {
+      const mermaidSrc = item.firstElementChild
+      const mermaidThemeConfig = `%%{init:{ 'theme':'${theme}'}}%%\n`
+      const mermaidID = `mermaid-${index}`
+      const mermaidDefinition = mermaidThemeConfig + mermaidSrc.textContent
+
+      const renderFn = mermaid.render(mermaidID, mermaidDefinition)
+      const renderMermaid = svg => {
+        mermaidSrc.insertAdjacentHTML('afterend', svg)
+      }
+
+      // mermaid v9 and v10 compatibility
+      typeof renderFn === 'string' ? renderMermaid(renderFn) : renderFn.then(({ svg }) => renderMermaid(svg))
+    })
+  }
+
+  const codeToMermaid = () => {
+    const codeMermaidEle = document.querySelectorAll('pre > code.mermaid')
+    if (codeMermaidEle.length === 0) return
+
+    codeMermaidEle.forEach(ele => {
+      const preEle = document.createElement('pre')
+      preEle.className = 'mermaid-src'
+      preEle.hidden = true
+      preEle.textContent = ele.textContent
+      const newEle = document.createElement('div')
+      newEle.className = 'mermaid-wrap'
+      newEle.appendChild(preEle)
+      ele.parentNode.replaceWith(newEle)
+    })
+  }
+
+  const loadMermaid = () => {
+    if (true) codeToMermaid()
+    const $mermaid = document.querySelectorAll('#article-container .mermaid-wrap')
+    if ($mermaid.length === 0) return
+
+    const runMermaidFn = () => runMermaid($mermaid)
+    btf.addGlobalFn('themeChange', runMermaidFn, 'mermaid')
+    window.loadMermaid ? runMermaidFn() : btf.getScript('https://cdn.jsdelivr.net/npm/mermaid@11.4.1/dist/mermaid.min.js').then(runMermaidFn)
+  }
+
+  btf.addGlobalFn('encrypt', loadMermaid, 'mermaid')
+  window.pjax ? loadMermaid() : document.addEventListener('DOMContentLoaded', loadMermaid)
+})()</script><script>(() => {
+  const applyThemeDefaultsConfig = theme => {
+    if (theme === 'dark-mode') {
+      Chart.defaults.color = "rgba(255, 255, 255, 0.8)"
+      Chart.defaults.borderColor = "rgba(255, 255, 255, 0.2)"
+      Chart.defaults.scale.ticks.backdropColor = "transparent"
+    } else {
+      Chart.defaults.color = "rgba(0, 0, 0, 0.8)"
+      Chart.defaults.borderColor = "rgba(0, 0, 0, 0.1)"
+      Chart.defaults.scale.ticks.backdropColor = "transparent"
+    }
+  }
+
+  // Recursively traverse the config object and automatically apply theme-specific color schemes
+  const applyThemeConfig = (obj, theme) => {
+    if (typeof obj !== 'object' || obj === null) return
+
+    Object.keys(obj).forEach(key => {
+      const value = obj[key]
+      // If the property is an object and has theme-specific options, apply them
+      if (typeof value === 'object' && value !== null) {
+        if (value[theme]) {
+          obj[key] = value[theme] // Apply the value for the current theme
+        } else {
+          // Recursively process child objects
+          applyThemeConfig(value, theme)
+        }
+      }
+    })
+  }
+
+  const runChartJS = ele => {
+    window.loadChartJS = true
+
+    Array.from(ele).forEach((item, index) => {
+      const chartSrc = item.firstElementChild
+      const chartID = item.getAttribute('data-chartjs-id') || ('chartjs-' + index) // Use custom ID or default ID
+      const width = item.getAttribute('data-width')
+      const existingCanvas = document.getElementById(chartID)
+
+      // If a canvas already exists, remove it to avoid rendering duplicates
+      if (existingCanvas) {
+          existingCanvas.parentNode.remove()
+      }
+
+      const chartDefinition = chartSrc.textContent
+      const canvas = document.createElement('canvas')
+      canvas.id = chartID
+
+      const div = document.createElement('div')
+      div.className = 'chartjs-wrap'
+
+      if (width) {
+        div.style.width = width
+      }
+
+      div.appendChild(canvas)
+      chartSrc.insertAdjacentElement('afterend', div)
+
+      const ctx = document.getElementById(chartID).getContext('2d')
+
+      const config = JSON.parse(chartDefinition)
+
+      const theme = document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark-mode' : 'light-mode'
+
+      // Set default styles (initial setup)
+      applyThemeDefaultsConfig(theme)
+
+      // Automatically traverse the config and apply dual-mode color schemes
+      applyThemeConfig(config, theme)
+
+      new Chart(ctx, config)
+    })
+  }
+
+  const loadChartJS = () => {
+    const chartJSEle = document.querySelectorAll('#article-container .chartjs-container')
+    if (chartJSEle.length === 0) return
+
+    window.loadChartJS ? runChartJS(chartJSEle) : btf.getScript('https://cdn.jsdelivr.net/npm/chart.js@4.4.8/dist/chart.umd.min.js').then(() => runChartJS(chartJSEle))
+  }
+
+  // Listen for theme change events
+  btf.addGlobalFn('themeChange', loadChartJS, 'chartjs')
+  btf.addGlobalFn('encrypt', loadChartJS, 'chartjs')
+
+  window.pjax ? loadChartJS() : document.addEventListener('DOMContentLoaded', loadChartJS)
+})()</script></div><script data-pjax src="/self/link-loader.js"></script><script data-pjax src="/self/bubble-animation.js"></script><script data-pjax src="/self/contact-popup.js"></script><script data-pjax src="/self/elegant-code.js"></script><script data-pjax src="/self/footer-jump.js"></script><script data-pjax src="/self/home-rail-love.js"></script><script data-pjax src="/self/post-rail.js"></script><script src="https://cdn.jsdelivr.net/npm/butterfly-extsrc@1.1.4/dist/activate-power-mode.min.js"></script><script>POWERMODE.colorful = false;
+POWERMODE.shake = false;
+POWERMODE.mobile = false;
+document.body.addEventListener('input', POWERMODE);
+</script><script src="https://cdn.jsdelivr.net/npm/pjax@0.2.8/pjax.min.js"></script><script>(() => {
+  const pjaxSelectors = ["head > title","#config-diff","#body-wrap","#rightside-config-hide","#rightside-config-show",".js-pjax"]
+
+  window.pjax = new Pjax({
+    elements: 'a:not([target="_blank"]):not([href="/portfolio/"])',
+    selectors: pjaxSelectors,
+    cacheBust: false,
+    analytics: true,
+    scrollRestoration: false
+  })
+
+  const triggerPjaxFn = (val) => {
+    if (!val) return
+    Object.values(val).forEach(fn => fn())
+  }
+
+  document.addEventListener('pjax:send', () => {
+    // removeEventListener
+    btf.removeGlobalFnEvent('pjaxSendOnce')
+    btf.removeGlobalFnEvent('themeChange')
+
+    // reset readmode
+    const $bodyClassList = document.body.classList
+    if ($bodyClassList.contains('read-mode')) $bodyClassList.remove('read-mode')
+
+    triggerPjaxFn(window.globalFn.pjaxSend)
+  })
+
+  document.addEventListener('pjax:complete', () => {
+    btf.removeGlobalFnEvent('pjaxCompleteOnce')
+    document.querySelectorAll('script[data-pjax]').forEach(item => {
+      const newScript = document.createElement('script')
+      const content = item.text || item.textContent || item.innerHTML || ""
+      Array.from(item.attributes).forEach(attr => newScript.setAttribute(attr.name, attr.value))
+      newScript.appendChild(document.createTextNode(content))
+      item.parentNode.replaceChild(newScript, item)
+    })
+
+    triggerPjaxFn(window.globalFn.pjaxComplete)
+  })
+
+  document.addEventListener('pjax:error', e => {
+    if (e.request.status === 404) {
+      const usePjax = true
+      true 
+        ? (usePjax ? pjax.loadUrl('/404') : window.location.href = '/404')
+        : window.location.href = e.request.responseURL
+    }
+  })
+})()</script><div id="local-search"><div class="search-dialog"><nav class="search-nav"><span class="search-dialog-title">搜索</span><span id="loading-status"></span><button class="search-close-button"><i class="fas fa-times"></i></button></nav><div class="text-center" id="loading-database"><i class="fas fa-spinner fa-pulse"></i><span>  数据加载中</span></div><div class="search-wrap"><div id="local-search-input"><div class="local-search-box"><input class="local-search-box--input" placeholder="搜索文章" type="text"/></div></div><hr/><div id="local-search-results"></div><div id="local-search-stats-wrap"></div></div></div><div id="search-mask"></div><script src="/js/search/local-search.js"></script></div></div></body></html>

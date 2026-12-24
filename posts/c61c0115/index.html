@@ -1,0 +1,751 @@
+<!DOCTYPE html><html lang="zh-CN" data-theme="light"><head><meta charset="UTF-8"><meta http-equiv="X-UA-Compatible" content="IE=edge"><meta name="viewport" content="width=device-width, initial-scale=1.0,viewport-fit=cover"><title>CS61C 15：缓存局部性、平均访问时间与地址拆分 | HespethornのBlog</title><meta name="author" content="Hespethorn"><meta name="copyright" content="Hespethorn"><meta name="format-detection" content="telephone=no"><meta name="theme-color" content="#F4F7F4"><meta name="description" content="一、局部性引入访问同一个数组，有时每个元素只需几个周期，有时却慢得多。C 语言的数组语义没有变，变的是机器内存层次的命中情况：数据若在高速缓存里，访问很快；若每次都要回主存取，延迟会高出一个数量级。 这种差异能被利用，前提是程序的访问呈现局部性。时间局部性指近期访问过的内容很可能再次被访问，例如循环计数器与反复使用的累加变量；空间局部性指邻近地址很可能随后被访问，例如按行顺序遍历数组。它们是典型程">
+<meta property="og:type" content="article">
+<meta property="og:title" content="CS61C 15：缓存局部性、平均访问时间与地址拆分">
+<meta property="og:url" content="https://hespethorn.github.io/posts/c61c0115/">
+<meta property="og:site_name" content="HespethornのBlog">
+<meta property="og:description" content="一、局部性引入访问同一个数组，有时每个元素只需几个周期，有时却慢得多。C 语言的数组语义没有变，变的是机器内存层次的命中情况：数据若在高速缓存里，访问很快；若每次都要回主存取，延迟会高出一个数量级。 这种差异能被利用，前提是程序的访问呈现局部性。时间局部性指近期访问过的内容很可能再次被访问，例如循环计数器与反复使用的累加变量；空间局部性指邻近地址很可能随后被访问，例如按行顺序遍历数组。它们是典型程">
+<meta property="og:locale" content="zh_CN">
+<meta property="og:image" content="https://hespethorn.github.io/img/butterfly-icon.png">
+<meta property="article:published_time" content="2025-05-18T16:00:00.000Z">
+<meta property="article:modified_time" content="2026-12-24T09:33:31.760Z">
+<meta property="article:author" content="Hespethorn">
+<meta property="article:tag" content="性能优化">
+<meta property="article:tag" content="缓存">
+<meta property="article:tag" content="内存管理">
+<meta property="article:tag" content="单元测试">
+<meta name="twitter:card" content="summary">
+<meta name="twitter:image" content="https://hespethorn.github.io/img/butterfly-icon.png"><script type="application/ld+json">{
+  "@context": "https://schema.org",
+  "@type": "BlogPosting",
+  "headline": "CS61C 15：缓存局部性、平均访问时间与地址拆分",
+  "url": "https://hespethorn.github.io/posts/c61c0115/",
+  "image": "https://hespethorn.github.io/img/butterfly-icon.png",
+  "datePublished": "2025-05-18T16:00:00.000Z",
+  "dateModified": "2026-12-24T09:33:31.760Z",
+  "author": [
+    {
+      "@type": "Person",
+      "name": "Hespethorn",
+      "url": "https://Hespethorn.github.io/"
+    }
+  ]
+}</script><link rel="shortcut icon" href="/img/favicon.png"><link rel="canonical" href="https://hespethorn.github.io/posts/c61c0115/"><link rel="preconnect" href="//cdn.jsdelivr.net"/><link rel="preconnect" href="//www.google-analytics.com" crossorigin=""/><meta/><meta/><meta/><!-- 引入 ECharts 库--><script src="https://cdn.jsdelivr.net/npm/echarts@5.4.3/dist/echarts.min.js"></script><link rel="stylesheet" href="/css/index.css?v=5.3.4"><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fortawesome/fontawesome-free@6.7.2/css/all.min.css"><script>
+    (() => {
+      
+    const saveToLocal = {
+      set: (key, value, ttl) => {
+        if (!ttl) return
+        const expiry = Date.now() + ttl * 86400000
+        localStorage.setItem(key, JSON.stringify({ value, expiry }))
+      },
+      get: key => {
+        const itemStr = localStorage.getItem(key)
+        if (!itemStr) return undefined
+        const { value, expiry } = JSON.parse(itemStr)
+        if (Date.now() > expiry) {
+          localStorage.removeItem(key)
+          return undefined
+        }
+        return value
+      }
+    }
+
+    window.btf = {
+      saveToLocal,
+      getScript: (url, attr = {}) => new Promise((resolve, reject) => {
+        const script = document.createElement('script')
+        script.src = url
+        script.async = true
+        Object.entries(attr).forEach(([key, val]) => script.setAttribute(key, val))
+        script.onload = script.onreadystatechange = () => {
+          if (!script.readyState || /loaded|complete/.test(script.readyState)) resolve()
+        }
+        script.onerror = reject
+        document.head.appendChild(script)
+      }),
+      getCSS: (url, id) => new Promise((resolve, reject) => {
+        const link = document.createElement('link')
+        link.rel = 'stylesheet'
+        link.href = url
+        if (id) link.id = id
+        link.onload = link.onreadystatechange = () => {
+          if (!link.readyState || /loaded|complete/.test(link.readyState)) resolve()
+        }
+        link.onerror = reject
+        document.head.appendChild(link)
+      }),
+      addGlobalFn: (key, fn, name = false, parent = window) => {
+        if (!true && key.startsWith('pjax')) return
+        const globalFn = parent.globalFn || {}
+        globalFn[key] = globalFn[key] || {}
+        globalFn[key][name || Object.keys(globalFn[key]).length] = fn
+        parent.globalFn = globalFn
+      }
+    }
+  
+      
+      const activateDarkMode = () => {
+        document.documentElement.setAttribute('data-theme', 'dark')
+        if (document.querySelector('meta[name="theme-color"]') !== null) {
+          document.querySelector('meta[name="theme-color"]').setAttribute('content', '#1E3A33')
+        }
+      }
+      const activateLightMode = () => {
+        document.documentElement.setAttribute('data-theme', 'light')
+        if (document.querySelector('meta[name="theme-color"]') !== null) {
+          document.querySelector('meta[name="theme-color"]').setAttribute('content', '#F4F7F4')
+        }
+      }
+
+      btf.activateDarkMode = activateDarkMode
+      btf.activateLightMode = activateLightMode
+
+      const theme = saveToLocal.get('theme')
+    
+          const mediaQueryDark = window.matchMedia('(prefers-color-scheme: dark)')
+          const mediaQueryLight = window.matchMedia('(prefers-color-scheme: light)')
+
+          if (theme === undefined) {
+            if (mediaQueryLight.matches) activateLightMode()
+            else if (mediaQueryDark.matches) activateDarkMode()
+            else {
+              const hour = new Date().getHours()
+              const isNight = hour <= 8 || hour >= 22
+              isNight ? activateDarkMode() : activateLightMode()
+            }
+            mediaQueryDark.addEventListener('change', () => {
+              if (saveToLocal.get('theme') === undefined) {
+                e.matches ? activateDarkMode() : activateLightMode()
+              }
+            })
+          } else {
+            theme === 'light' ? activateLightMode() : activateDarkMode()
+          }
+        
+      
+      const asideStatus = saveToLocal.get('aside-status')
+      if (asideStatus !== undefined) {
+        document.documentElement.classList.toggle('hide-aside', asideStatus === 'hide')
+      }
+    
+      
+    const detectApple = () => {
+      if (/iPad|iPhone|iPod|Macintosh/.test(navigator.userAgent)) {
+        document.documentElement.classList.add('apple')
+      }
+    }
+    detectApple()
+  
+    })()
+  </script><script async="async" src="https://www.googletagmanager.com/gtag/js?id=G-3GPB0TM8JH"></script><script>window.dataLayer = window.dataLayer || []
+function gtag(){dataLayer.push(arguments)}
+gtag('js', new Date())
+gtag('config', 'G-3GPB0TM8JH')
+btf.addGlobalFn('pjaxComplete', () => {
+  gtag('config', 'G-3GPB0TM8JH', {'page_path': window.location.pathname})
+}, 'google_analytics')
+</script><script>const GLOBAL_CONFIG = {
+  root: '/',
+  algolia: undefined,
+  localSearch: {"path":"/search.xml","preload":false,"top_n_per_article":1,"unescape":false,"languages":{"hits_empty":"未找到符合您查询的内容：${query}","hits_stats":"共找到 ${hits} 篇文章"}},
+  translate: undefined,
+  highlight: {"plugin":"highlight.js","highlightCopy":true,"highlightLang":true,"highlightHeightLimit":null,"highlightFullpage":true,"highlightMacStyle":true},
+  copy: {
+    success: '复制成功',
+    error: '复制失败',
+    noSupport: '浏览器不支持'
+  },
+  relativeDate: {
+    homepage: false,
+    post: false
+  },
+  runtime: '天',
+  dateSuffix: {
+    just: '刚刚',
+    min: '分钟前',
+    hour: '小时前',
+    day: '天前',
+    month: '个月前'
+  },
+  copyright: undefined,
+  lightbox: 'medium_zoom',
+  Snackbar: undefined,
+  infinitegrid: {
+    js: 'https://cdn.jsdelivr.net/npm/@egjs/infinitegrid@4.12.0/dist/infinitegrid.min.js',
+    buttonText: '加载更多'
+  },
+  isPhotoFigcaption: false,
+  islazyloadPlugin: false,
+  isAnchor: false,
+  percent: {
+    toc: true,
+    rightside: true,
+  },
+  autoDarkmode: true
+}</script><script id="config-diff">var GLOBAL_CONFIG_SITE = {
+  title: 'CS61C 15：缓存局部性、平均访问时间与地址拆分',
+  isHighlightShrink: false,
+  isToc: true,
+  pageType: 'post'
+}</script><link href="/self/btf.css" rel="stylesheet"><link href="/self/base.css" rel="stylesheet"><link href="/self/redesign.css" rel="stylesheet"><link href="/self/contact-popup.css" rel="stylesheet"><link href="/self/elegant-code.css" rel="stylesheet"><link href="/self/line-pages.css" rel="stylesheet"><script src="https://cdn.jsdelivr.net/npm/jquery@3.6.0/dist/jquery.min.js"></script><link rel="alternate" href="/atom.xml" title="HespethornのBlog" type="application/atom+xml">
+</head><body><div id="web_bg" style="background-color: #edf2ec;"></div><div id="sidebar"><div id="menu-mask"></div><div id="sidebar-menus"><div class="avatar-img text-center"><img src="https://hespethorn.github.io/img/butterfly-icon.png" onerror="this.onerror=null;this.src='/img/avatar-chibi.png'" alt="avatar"/ loading='lazy'></div><div class="site-data text-center"><a href="/archives/"><div class="headline">文章</div><div class="length-num">908</div></a><a href="/tags/"><div class="headline">标签</div><div class="length-num">1119</div></a><a href="/categories/"><div class="headline">分类</div><div class="length-num">50</div></a></div><div class="menus_items"><div class="menus_item"><a class="site-page" href="/"><i class="fa-fw fas fa-home"></i><span> 首页</span></a></div><div class="menus_item"><a class="site-page" href="/categories/"><i class="fa-fw fas fa-layer-group"></i><span> 目录</span></a></div><div class="menus_item"><a class="site-page" href="/archives/"><i class="fa-fw fas fa-file-lines"></i><span> 归档</span></a></div><div class="menus_item"><a class="site-page" href="/tags/"><i class="fa-fw fas fa-tags"></i><span> 标签</span></a></div><div class="menus_item"><a class="site-page" href="/about/"><i class="fa-fw fas fa-user"></i><span> 关于</span></a></div><div class="menus_item"><a class="site-page" href="/portfolio/"><i class="fa-fw fas fa-id-card"></i><span> 个人主页</span></a></div><div class="menus_item"><span class="site-page group"><i class="fa-fw fas fa-envelope"></i><span> 家书</span><i class="fas fa-chevron-down"></i></span><ul class="menus_item_child"><li><a class="site-page child" href="/posts/FamilyProse/"><i class="fa-fw fas fa-book"></i><span> 父亲的与子书</span></a></li><li><a class="site-page child" href="/posts/LoveDays/"><i class="fa-fw fas fa-heart"></i><span> 给女友的情书</span></a></li></ul></div></div></div></div><div class="post" id="body-wrap"><header class="post-bg" id="page-header" style="background-image: url(/img/hero-fuhua.jpg);"><nav id="nav"><span id="blog-info"><a class="nav-site-title" href="/"><img class="site-icon" src="/img/chibi-2.png" alt="Logo" loading='lazy'><span class="site-name">HespethornのBlog</span></a><a class="nav-page-title" href="/"><span class="site-name">CS61C 15：缓存局部性、平均访问时间与地址拆分</span></a></span><div id="menus"><div id="search-button"><span class="site-page social-icon search"><i class="fas fa-search fa-fw"></i><span> 搜索</span></span></div><div class="menus_items"><div class="menus_item"><a class="site-page" href="/"><i class="fa-fw fas fa-home"></i><span> 首页</span></a></div><div class="menus_item"><a class="site-page" href="/categories/"><i class="fa-fw fas fa-layer-group"></i><span> 目录</span></a></div><div class="menus_item"><a class="site-page" href="/archives/"><i class="fa-fw fas fa-file-lines"></i><span> 归档</span></a></div><div class="menus_item"><a class="site-page" href="/tags/"><i class="fa-fw fas fa-tags"></i><span> 标签</span></a></div><div class="menus_item"><a class="site-page" href="/about/"><i class="fa-fw fas fa-user"></i><span> 关于</span></a></div><div class="menus_item"><a class="site-page" href="/portfolio/"><i class="fa-fw fas fa-id-card"></i><span> 个人主页</span></a></div><div class="menus_item"><span class="site-page group"><i class="fa-fw fas fa-envelope"></i><span> 家书</span><i class="fas fa-chevron-down"></i></span><ul class="menus_item_child"><li><a class="site-page child" href="/posts/FamilyProse/"><i class="fa-fw fas fa-book"></i><span> 父亲的与子书</span></a></li><li><a class="site-page child" href="/posts/LoveDays/"><i class="fa-fw fas fa-heart"></i><span> 给女友的情书</span></a></li></ul></div></div><div id="toggle-menu"><span class="site-page"><i class="fas fa-bars fa-fw"></i></span></div></div></nav><div class="hero-corner-mask"></div><div id="post-info"><h1 class="post-title">CS61C 15：缓存局部性、平均访问时间与地址拆分</h1><div id="post-meta"><div class="meta-firstline"><span class="post-meta-date"><i class="fa-fw post-meta-icon far fa-calendar-alt"></i><span class="post-meta-label">发表于</span><time datetime="2025-05-18T16:00:00.000Z" title="发表于 2025-05-19 00:00:00">2025-05-19</time></span><span class="post-meta-categories"><span class="post-meta-separator">|</span><i class="fas fa-inbox fa-fw post-meta-icon"></i><a class="post-meta-categories" href="/categories/CS-Fundamentals/">CS-Fundamentals</a><i class="fas fa-angle-right post-meta-separator"></i><i class="fas fa-inbox fa-fw post-meta-icon"></i><a class="post-meta-categories" href="/categories/CS-Fundamentals/CS61C/">CS61C</a></span></div><div class="meta-secondline"><span class="post-meta-separator">|</span><span class="post-meta-wordcount"><i class="far fa-file-word fa-fw post-meta-icon"></i><span class="post-meta-label">总字数:</span><span class="word-count">3.2k</span><span class="post-meta-separator">|</span><i class="far fa-clock fa-fw post-meta-icon"></i><span class="post-meta-label">阅读时长:</span><span>11分钟</span></span></div></div></div></header><main class="layout" id="content-inner"><div id="post"><article class="container post-content" id="article-container"><h2 id="一、局部性引入"><a href="#一、局部性引入" class="headerlink" title="一、局部性引入"></a>一、局部性引入</h2><p>访问同一个数组，有时每个元素只需几个周期，有时却慢得多。C 语言的数组语义没有变，变的是机器内存层次的命中情况：数据若在高速缓存里，访问很快；若每次都要回主存取，延迟会高出一个数量级。</p>
+<p>这种差异能被利用，前提是程序的访问呈现局部性。时间局部性指近期访问过的内容很可能再次被访问，例如循环计数器与反复使用的累加变量；空间局部性指邻近地址很可能随后被访问，例如按行顺序遍历数组。它们是典型程序的行为倾向，不是任意访问序列的保证。</p>
+<p><strong>缓存的本质是利用程序访问的时间与空间局部性，用小容量高速存储遮蔽慢速主存的访问延迟；命中判定依赖有效位与标签，而不是数据数值本身。</strong></p>
+<h2 id="二、存储层次"><a href="#二、存储层次" class="headerlink" title="二、存储层次"></a>二、存储层次</h2><p>处理器寄存器、L1&#x2F;L2&#x2F;L3 缓存、主存与持久存储在速度、容量与单位存储成本之间存在权衡：越靠近处理器越快、越小、每字节越贵；越远离则越慢、越大、越便宜。缓存的作用，是把当前最可能用到的数据块保留在离处理器更近的一层。</p>
+<table>
+<thead>
+<tr>
+<th>层次</th>
+<th>典型容量</th>
+<th>典型访问延迟</th>
+<th>由谁管理</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>寄存器</td>
+<td>数十到数百字节</td>
+<td>1 周期</td>
+<td>编译器</td>
+</tr>
+<tr>
+<td>L1 缓存</td>
+<td>数十 KiB</td>
+<td>数周期</td>
+<td>硬件</td>
+</tr>
+<tr>
+<td>L2 缓存</td>
+<td>数百 KiB 到数 MiB</td>
+<td>十余周期</td>
+<td>硬件</td>
+</tr>
+<tr>
+<td>L3 缓存</td>
+<td>数 MiB 到数十 MiB</td>
+<td>数十周期</td>
+<td>硬件</td>
+</tr>
+<tr>
+<td>主存</td>
+<td>数 GiB</td>
+<td>数百周期</td>
+<td>硬件 + 操作系统</td>
+</tr>
+<tr>
+<td>持久存储</td>
+<td>数百 GiB 以上</td>
+<td>微秒到毫秒</td>
+<td>操作系统 + 文件系统</td>
+</tr>
+</tbody></table>
+<p>缓存以「块」（cache line）为单位从下一层搬运数据，而不是按单个字节。一次取一个块，正好把空间局部性转化为后续访问的命中：第一次访问某个字时把整块载入，块内其余字随后被访问就直接命中。</p>
+<div><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 680 250" width="100%" font-family="system-ui, sans-serif"> <rect width="680" height="250" rx="12" fill="#f7f9fc"/> <text x="340" y="27" text-anchor="middle" font-size="17" font-weight="bold" fill="#1f2933">存储层次的速度与容量权衡</text> <rect x="40" y="52" width="150" height="34" rx="5" fill="#d1fae5"/> <text x="115" y="74" text-anchor="middle" font-size="13" fill="#1f2933">寄存器：最快最小</text> <rect x="40" y="94" width="250" height="34" rx="5" fill="#dbeafe"/> <text x="165" y="116" text-anchor="middle" font-size="13" fill="#1f2933">L1 缓存</text> <rect x="40" y="136" width="360" height="34" rx="5" fill="#bfdbfe"/> <text x="220" y="158" text-anchor="middle" font-size="13" fill="#1f2933">L2 / L3 缓存</text> <rect x="40" y="178" width="470" height="34" rx="5" fill="#fef3c7"/> <text x="275" y="200" text-anchor="middle" font-size="13" fill="#1f2933">主存</text> <rect x="40" y="216" width="580" height="26" rx="5" fill="#fed7aa"/> <text x="330" y="234" text-anchor="middle" font-size="13" fill="#1f2933">持久存储：最慢最大</text> <line x1="40" y1="44" x2="620" y2="44" stroke="#94a3b8" stroke-width="1"/> <text x="130" y="38" text-anchor="middle" font-size="12" fill="#475569">快 · 小 · 贵</text> <text x="540" y="38" text-anchor="middle" font-size="12" fill="#475569">慢 · 大 · 便宜</text> <text x="500" y="112" font-size="12" fill="#64748b">每级以块为单位</text> <text x="500" y="130" font-size="12" fill="#64748b">向下一层请求数据</text> </svg></div>
+
+
+
+<h2 id="三、平均访问时间"><a href="#三、平均访问时间" class="headerlink" title="三、平均访问时间"></a>三、平均访问时间</h2><p>把命中与缺失的代价合并，就得到平均访问时间（AMAT）：</p>
+<p><span class="katex-display"><span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.6833em;"></span><span class="mord"><span class="mord mathrm">AMAT</span></span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.7651em;vertical-align:-0.15em;"></span><span class="mord"><span class="mord mathnormal">t</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3361em;"><span style="top:-2.55em;margin-left:0em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord text mtight"><span class="mord mtight">hit</span></span></span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">+</span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="base"><span class="strut" style="height:0.6667em;vertical-align:-0.0833em;"></span><span class="mord mathnormal">m</span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">×</span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="base"><span class="strut" style="height:0.9012em;vertical-align:-0.2861em;"></span><span class="mord"><span class="mord mathnormal">t</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3361em;"><span style="top:-2.55em;margin-left:0em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord text mtight"><span class="mord mtight">penalty</span></span></span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.2861em;"><span></span></span></span></span></span></span></span></span></span></span></p>
+<p>其中 <span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.7651em;vertical-align:-0.15em;"></span><span class="mord"><span class="mord mathnormal">t</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3361em;"><span style="top:-2.55em;margin-left:0em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord text mtight"><span class="mord mtight">hit</span></span></span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span></span></span></span> 是命中时的访问时间，<span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.4306em;"></span><span class="mord mathnormal">m</span></span></span></span> 是缺失率，<span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.9012em;vertical-align:-0.2861em;"></span><span class="mord"><span class="mord mathnormal">t</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3361em;"><span style="top:-2.55em;margin-left:0em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord text mtight"><span class="mord mtight">penalty</span></span></span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.2861em;"><span></span></span></span></span></span></span></span></span></span> 是发生缺失时相对于正常命中的额外成本。例如 <span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.7651em;vertical-align:-0.15em;"></span><span class="mord"><span class="mord mathnormal">t</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3361em;"><span style="top:-2.55em;margin-left:0em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord text mtight"><span class="mord mtight">hit</span></span></span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.6444em;"></span><span class="mord">1</span><span class="mspace"> </span><span class="mord text"><span class="mord">ns</span></span></span></span></span>、<span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.4306em;"></span><span class="mord mathnormal">m</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.8056em;vertical-align:-0.0556em;"></span><span class="mord">5%</span></span></span></span>、<span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.9012em;vertical-align:-0.2861em;"></span><span class="mord"><span class="mord mathnormal">t</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3361em;"><span style="top:-2.55em;margin-left:0em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord text mtight"><span class="mord mtight">penalty</span></span></span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.2861em;"><span></span></span></span></span></span></span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.6444em;"></span><span class="mord">50</span><span class="mspace"> </span><span class="mord text"><span class="mord">ns</span></span></span></span></span>，则 <span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.6833em;"></span><span class="mord"><span class="mord mathrm">AMAT</span></span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.7278em;vertical-align:-0.0833em;"></span><span class="mord">1</span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">+</span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="base"><span class="strut" style="height:0.7278em;vertical-align:-0.0833em;"></span><span class="mord">0.05</span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">×</span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="base"><span class="strut" style="height:0.6444em;"></span><span class="mord">50</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.6444em;"></span><span class="mord">3.5</span><span class="mspace"> </span><span class="mord text"><span class="mord">ns</span></span></span></span></span>。缺失率只需 5%，平均访问时间就翻了两倍多，可见缺失代价的主导作用。</p>
+<p>多级缓存应写成递归形式，把下一层的 AMAT 作为上一层的缺失惩罚：</p>
+<p><span class="katex-display"><span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.8333em;vertical-align:-0.15em;"></span><span class="mord"><span class="mord"><span class="mord mathrm">AMAT</span></span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3011em;"><span style="top:-2.55em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord mtight">1</span></span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.9012em;vertical-align:-0.2861em;"></span><span class="mord"><span class="mord mathnormal">t</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3361em;"><span style="top:-2.55em;margin-left:0em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord text mtight"><span class="mord mtight">hit</span></span><span class="mpunct mtight">,</span><span class="mord mtight">1</span></span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.2861em;"><span></span></span></span></span></span></span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">+</span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="base"><span class="strut" style="height:0.7333em;vertical-align:-0.15em;"></span><span class="mord"><span class="mord mathnormal">m</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3011em;"><span style="top:-2.55em;margin-left:0em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord mtight">1</span></span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">×</span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="base"><span class="strut" style="height:1.2em;vertical-align:-0.35em;"></span><span class="mopen"><span class="delimsizing size1">(</span></span><span class="mord"><span class="mord mathnormal">t</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3361em;"><span style="top:-2.55em;margin-left:0em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord text mtight"><span class="mord mtight">hit</span></span><span class="mpunct mtight">,</span><span class="mord mtight">2</span></span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.2861em;"><span></span></span></span></span></span></span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">+</span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="base"><span class="strut" style="height:0.7333em;vertical-align:-0.15em;"></span><span class="mord"><span class="mord mathnormal">m</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3011em;"><span style="top:-2.55em;margin-left:0em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord mtight">2</span></span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">×</span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="base"><span class="strut" style="height:1.2em;vertical-align:-0.35em;"></span><span class="mord"><span class="mord mathnormal">t</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3361em;"><span style="top:-2.55em;margin-left:0em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord text mtight"><span class="mord mtight">penalty</span></span><span class="mpunct mtight">,</span><span class="mord mtight">2</span></span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.2861em;"><span></span></span></span></span></span></span><span class="mclose"><span class="delimsizing size1">)</span></span></span></span></span></span></p>
+<p>这里的 <span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.5806em;vertical-align:-0.15em;"></span><span class="mord"><span class="mord mathnormal">m</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3011em;"><span style="top:-2.55em;margin-left:0em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="sizing reset-size6 size3 mtight"><span class="mord mtight">1</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span></span></span></span>、<span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.5806em;vertical-align:-0.15em;"></span><span class="mord"><span class="mord mathnormal">m</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3011em;"><span style="top:-2.55em;margin-left:0em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="sizing reset-size6 size3 mtight"><span class="mord mtight">2</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span></span></span></span> 都是<strong>局部缺失率</strong>（在该层所有访问中缺失的比例）。若手头是<strong>全局缺失率</strong>（相对最初全部访问），代入前必须先换算，切勿把局部与全局缺失率混进同一公式。</p>
+<table>
+<thead>
+<tr>
+<th>符号</th>
+<th>含义</th>
+<th>示例值</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.7651em;vertical-align:-0.15em;"></span><span class="mord"><span class="mord mathnormal">t</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3361em;"><span style="top:-2.55em;margin-left:0em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord text mtight"><span class="mord mtight">hit</span></span></span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span></span></span></span></td>
+<td>命中访问时间</td>
+<td>1 ns</td>
+</tr>
+<tr>
+<td><span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.4306em;"></span><span class="mord mathnormal">m</span></span></span></span></td>
+<td>局部缺失率</td>
+<td>5%</td>
+</tr>
+<tr>
+<td><span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.9012em;vertical-align:-0.2861em;"></span><span class="mord"><span class="mord mathnormal">t</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3361em;"><span style="top:-2.55em;margin-left:0em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord text mtight"><span class="mord mtight">penalty</span></span></span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.2861em;"><span></span></span></span></span></span></span></span></span></span></td>
+<td>相对命中的额外缺失成本</td>
+<td>50 ns</td>
+</tr>
+<tr>
+<td><span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.6833em;"></span><span class="mord"><span class="mord mathrm">AMAT</span></span></span></span></span></td>
+<td>平均访问时间</td>
+<td>3.5 ns</td>
+</tr>
+</tbody></table>
+<p>命中率 <span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.6944em;"></span><span class="mord mathnormal">h</span></span></span></span> 与缺失率 <span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.4306em;"></span><span class="mord mathnormal">m</span></span></span></span> 互补，即 <span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.4306em;"></span><span class="mord mathnormal">m</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.7278em;vertical-align:-0.0833em;"></span><span class="mord">1</span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">−</span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="base"><span class="strut" style="height:0.6944em;"></span><span class="mord mathnormal">h</span></span></span></span>，因此 AMAT 也可写成：</p>
+<p><span class="katex-display"><span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.6833em;"></span><span class="mord"><span class="mord mathrm">AMAT</span></span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.6944em;"></span><span class="mord mathnormal">h</span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">⋅</span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="base"><span class="strut" style="height:0.7651em;vertical-align:-0.15em;"></span><span class="mord"><span class="mord mathnormal">t</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3361em;"><span style="top:-2.55em;margin-left:0em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord text mtight"><span class="mord mtight">hit</span></span></span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">+</span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="base"><span class="strut" style="height:1em;vertical-align:-0.25em;"></span><span class="mopen">(</span><span class="mord">1</span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">−</span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="base"><span class="strut" style="height:1em;vertical-align:-0.25em;"></span><span class="mord mathnormal">h</span><span class="mclose">)</span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">⋅</span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="base"><span class="strut" style="height:1.2em;vertical-align:-0.35em;"></span><span class="mopen"><span class="delimsizing size1">(</span></span><span class="mord"><span class="mord mathnormal">t</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3361em;"><span style="top:-2.55em;margin-left:0em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord text mtight"><span class="mord mtight">hit</span></span></span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">+</span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="base"><span class="strut" style="height:1.2em;vertical-align:-0.35em;"></span><span class="mord"><span class="mord mathnormal">t</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3361em;"><span style="top:-2.55em;margin-left:0em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord text mtight"><span class="mord mtight">penalty</span></span></span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.2861em;"><span></span></span></span></span></span></span><span class="mclose"><span class="delimsizing size1">)</span></span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.7651em;vertical-align:-0.15em;"></span><span class="mord"><span class="mord mathnormal">t</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3361em;"><span style="top:-2.55em;margin-left:0em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord text mtight"><span class="mord mtight">hit</span></span></span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">+</span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="base"><span class="strut" style="height:1em;vertical-align:-0.25em;"></span><span class="mopen">(</span><span class="mord">1</span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">−</span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="base"><span class="strut" style="height:1em;vertical-align:-0.25em;"></span><span class="mord mathnormal">h</span><span class="mclose">)</span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">⋅</span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="base"><span class="strut" style="height:0.9012em;vertical-align:-0.2861em;"></span><span class="mord"><span class="mord mathnormal">t</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3361em;"><span style="top:-2.55em;margin-left:0em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord text mtight"><span class="mord mtight">penalty</span></span></span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.2861em;"><span></span></span></span></span></span></span></span></span></span></span></p>
+<p>两种写法等价，后者把「命中」与「缺失」两类访问分别按概率加权，更便于从实测命中率反推平均时间。需要留意的是，命中率高的缓存未必更快：若命中时间 <span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.7651em;vertical-align:-0.15em;"></span><span class="mord"><span class="mord mathnormal">t</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3361em;"><span style="top:-2.55em;margin-left:0em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord text mtight"><span class="mord mtight">hit</span></span></span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span></span></span></span> 因容量或相联度增大而上升，或者剩余缺失的 <span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.9012em;vertical-align:-0.2861em;"></span><span class="mord"><span class="mord mathnormal">t</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3361em;"><span style="top:-2.55em;margin-left:0em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord text mtight"><span class="mord mtight">penalty</span></span></span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.2861em;"><span></span></span></span></span></span></span></span></span></span> 特别大，整体 AMAT 仍可能变差。</p>
+<h2 id="四、地址拆分"><a href="#四、地址拆分" class="headerlink" title="四、地址拆分"></a>四、地址拆分</h2><p>直接映射缓存把每个主存块固定映射到一个缓存行。假定字节地址 32 位、缓存容量 <span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.6833em;"></span><span class="mord mathnormal" style="margin-right:0.07153em;">C</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.6833em;"></span><span class="mord">64</span><span class="mspace"> </span><span class="mord text"><span class="mord">B</span></span></span></span></span>、块尺寸 <span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.6833em;"></span><span class="mord mathnormal" style="margin-right:0.05017em;">B</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.6833em;"></span><span class="mord">16</span><span class="mspace"> </span><span class="mord text"><span class="mord">B</span></span></span></span></span>，不计标签与有效位等元数据，则共有 <span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:1em;vertical-align:-0.25em;"></span><span class="mord mathnormal" style="margin-right:0.07153em;">C</span><span class="mord">/</span><span class="mord mathnormal" style="margin-right:0.05017em;">B</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.6444em;"></span><span class="mord">4</span></span></span></span> 行。地址被切成三段：</p>
+<p><span class="katex-display"><span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.6944em;"></span><span class="mord"><span class="mord mathrm">offset</span></span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.9386em;vertical-align:-0.2441em;"></span><span class="mop"><span class="mop">lo<span style="margin-right:0.01389em;">g</span></span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.207em;"><span style="top:-2.4559em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="sizing reset-size6 size3 mtight"><span class="mord mtight">2</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.2441em;"><span></span></span></span></span></span></span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mord mathnormal" style="margin-right:0.05017em;">B</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.8889em;vertical-align:-0.1944em;"></span><span class="mord">4</span><span class="mpunct">,</span><span class="mspace" style="margin-right:2em;"></span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mord"><span class="mord mathrm">index</span></span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:2.0463em;vertical-align:-0.686em;"></span><span class="mop"><span class="mop">lo<span style="margin-right:0.01389em;">g</span></span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.207em;"><span style="top:-2.4559em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="sizing reset-size6 size3 mtight"><span class="mord mtight">2</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.2441em;"><span></span></span></span></span></span></span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mord"><span class="mopen nulldelimiter"></span><span class="mfrac"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:1.3603em;"><span style="top:-2.314em;"><span class="pstrut" style="height:3em;"></span><span class="mord"><span class="mord mathnormal" style="margin-right:0.05017em;">B</span></span></span><span style="top:-3.23em;"><span class="pstrut" style="height:3em;"></span><span class="frac-line" style="border-bottom-width:0.04em;"></span></span><span style="top:-3.677em;"><span class="pstrut" style="height:3em;"></span><span class="mord"><span class="mord mathnormal" style="margin-right:0.07153em;">C</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.686em;"><span></span></span></span></span></span><span class="mclose nulldelimiter"></span></span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.8389em;vertical-align:-0.1944em;"></span><span class="mord">2</span><span class="mpunct">,</span><span class="mspace" style="margin-right:2em;"></span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mord"><span class="mord mathrm" style="margin-right:0.01389em;">tag</span></span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.7278em;vertical-align:-0.0833em;"></span><span class="mord">32</span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">−</span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="base"><span class="strut" style="height:0.7778em;vertical-align:-0.0833em;"></span><span class="mord"><span class="mord mathrm">offset</span></span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">−</span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="base"><span class="strut" style="height:0.6944em;"></span><span class="mord"><span class="mord mathrm">index</span></span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.6444em;"></span><span class="mord">26</span></span></span></span></span></p>
+<p>低 4 位是块内偏移 <code>block offset</code>，定位块内的某个字节；中间 2 位是行索引 <code>index</code>，选择 4 行中的一行；高 26 位是标签 <code>tag</code>，用来区分那些映射到同一行但来自不同主存块的访问。</p>
+<div><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 680 230" width="100%" font-family="system-ui, sans-serif"> <rect width="680" height="230" rx="12" fill="#f7f9fc"/> <text x="340" y="27" text-anchor="middle" font-size="17" font-weight="bold" fill="#1f2933">32 位地址拆分（64B 容量 / 16B 块 / 直接映射）</text> <rect x="40" y="56" width="460" height="48" rx="5" fill="#dbeafe"/> <rect x="500" y="56" width="70" height="48" rx="5" fill="#fef3c7"/> <rect x="570" y="56" width="70" height="48" rx="5" fill="#d1fae5"/> <text x="270" y="85" text-anchor="middle" font-size="15" fill="#1f2933">tag（26 位）</text> <text x="535" y="85" text-anchor="middle" font-size="14" fill="#1f2933">index（2 位）</text> <text x="605" y="85" text-anchor="middle" font-size="13" fill="#1f2933">offset（4 位）</text> <text x="40" y="45" font-size="12" fill="#64748b">31</text> <text x="500" y="45" font-size="12" fill="#64748b">5</text> <text x="570" y="45" font-size="12" fill="#64748b">3</text> <text x="625" y="45" font-size="12" fill="#64748b">0</text> <text x="40" y="140" font-size="13" fill="#475569">块号</text> <text x="40" y="166" font-size="13" fill="#475569">行选择</text> <text x="40" y="192" font-size="13" fill="#475569">块内字节</text> <rect x="150" y="124" width="420" height="26" rx="4" fill="#f1f5f9"/> <text x="360" y="142" text-anchor="middle" font-size="12" fill="#1f2933">block = A / 16，tag = block / 4，index = block mod 4</text> <text x="150" y="168" font-size="12" fill="#475569">index 决定访问哪一行；tag 与行内保存的 tag 比较以判定命中</text> <text x="150" y="194" font-size="12" fill="#475569">行内还需 valid 位，否则上电后残留标签可能造成假命中</text> </svg></div>
+
+
+
+<p>把地址 <span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.6833em;"></span><span class="mord mathnormal">A</span></span></span></span> 拆成三段的计算与验证程序中的 <code>divmod</code> 完全一致：</p>
+<p><span class="katex-display"><span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.6944em;"></span><span class="mord"><span class="mord mathrm">block</span></span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:2.4em;vertical-align:-0.95em;"></span><span class="minner"><span class="mopen delimcenter" style="top:0em;"><span class="delimsizing size3">⌊</span></span><span class="mord"><span class="mopen nulldelimiter"></span><span class="mfrac"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:1.3603em;"><span style="top:-2.314em;"><span class="pstrut" style="height:3em;"></span><span class="mord"><span class="mord mathnormal" style="margin-right:0.05017em;">B</span></span></span><span style="top:-3.23em;"><span class="pstrut" style="height:3em;"></span><span class="frac-line" style="border-bottom-width:0.04em;"></span></span><span style="top:-3.677em;"><span class="pstrut" style="height:3em;"></span><span class="mord"><span class="mord mathnormal">A</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.686em;"><span></span></span></span></span></span><span class="mclose nulldelimiter"></span></span><span class="mclose delimcenter" style="top:0em;"><span class="delimsizing size3">⌋</span></span></span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mpunct">,</span><span class="mspace" style="margin-right:2em;"></span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mord"><span class="mord mathrm">index</span></span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.6944em;"></span><span class="mord"><span class="mord mathrm">block</span></span><span class="mspace" style="margin-right:0.0556em;"></span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin"><span class="mord"><span class="mord mathrm">mod</span></span></span><span class="mspace" style="margin-right:0.0556em;"></span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="base"><span class="strut" style="height:2.0463em;vertical-align:-0.686em;"></span><span class="mord"><span class="mopen nulldelimiter"></span><span class="mfrac"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:1.3603em;"><span style="top:-2.314em;"><span class="pstrut" style="height:3em;"></span><span class="mord"><span class="mord mathnormal" style="margin-right:0.05017em;">B</span></span></span><span style="top:-3.23em;"><span class="pstrut" style="height:3em;"></span><span class="frac-line" style="border-bottom-width:0.04em;"></span></span><span style="top:-3.677em;"><span class="pstrut" style="height:3em;"></span><span class="mord"><span class="mord mathnormal" style="margin-right:0.07153em;">C</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.686em;"><span></span></span></span></span></span><span class="mclose nulldelimiter"></span></span><span class="mpunct">,</span><span class="mspace" style="margin-right:2em;"></span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mord"><span class="mord mathrm" style="margin-right:0.01389em;">tag</span></span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:2.4em;vertical-align:-0.95em;"></span><span class="minner"><span class="mopen delimcenter" style="top:0em;"><span class="delimsizing size3">⌊</span></span><span class="mord"><span class="mopen nulldelimiter"></span><span class="mfrac"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:1.3714em;"><span style="top:-2.314em;"><span class="pstrut" style="height:3em;"></span><span class="mord"><span class="mord mathnormal" style="margin-right:0.07153em;">C</span><span class="mord">/</span><span class="mord mathnormal" style="margin-right:0.05017em;">B</span></span></span><span style="top:-3.23em;"><span class="pstrut" style="height:3em;"></span><span class="frac-line" style="border-bottom-width:0.04em;"></span></span><span style="top:-3.677em;"><span class="pstrut" style="height:3em;"></span><span class="mord"><span class="mord"><span class="mord mathrm">block</span></span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.936em;"><span></span></span></span></span></span><span class="mclose nulldelimiter"></span></span><span class="mclose delimcenter" style="top:0em;"><span class="delimsizing size3">⌋</span></span></span></span></span></span></span></p>
+<p>缓存行必须保存 <code>valid</code> 与 <code>tag</code>：只有有效位为 1 且标签相等才算命中，不能用数据数值相等来推断命中。地址 0 与 64 的块号分别是 0 与 4，索引都是 <span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.6944em;"></span><span class="mord">0</span><span class="mspace" style="margin-right:0.0556em;"></span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin"><span class="mord"><span class="mord mathrm">mod</span></span></span><span class="mspace" style="margin-right:0.0556em;"></span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="base"><span class="strut" style="height:0.6444em;"></span><span class="mord">4</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.6444em;"></span><span class="mord">0</span></span></span></span>，但标签分别是 0 与 1。两者交替访问时，同一行被反复替换，产生冲突缺失——即使只用两个块、总量远小于 64 B 容量。</p>
+<p><strong>容量充足不是避免缺失的充分条件：映射规则决定哪些块会争用同一位置。</strong></p>
+<h3 id="命中判定流程"><a href="#命中判定流程" class="headerlink" title="命中判定流程"></a>命中判定流程</h3><p>一次访问的完整过程是：先用 <code>index</code> 找到唯一候选行，检查该行的 <code>valid</code> 位，再把地址高位 <code>tag</code> 与行内保存的 <code>tag</code> 比较；两者同时满足才取 <code>offset</code> 位置的字作为命中结果，否则触发缺失并从下一层载入整个块。</p>
+<table>
+<thead>
+<tr>
+<th align="right">地址</th>
+<th align="right">块号</th>
+<th align="right">tag</th>
+<th align="right">index</th>
+<th align="right">offset</th>
+<th>落到哪一行</th>
+</tr>
+</thead>
+<tbody><tr>
+<td align="right">0</td>
+<td align="right">0</td>
+<td align="right">0</td>
+<td align="right">0</td>
+<td align="right">0</td>
+<td>第 0 行</td>
+</tr>
+<tr>
+<td align="right">4</td>
+<td align="right">0</td>
+<td align="right">0</td>
+<td align="right">0</td>
+<td align="right">4</td>
+<td>第 0 行（同块）</td>
+</tr>
+<tr>
+<td align="right">16</td>
+<td align="right">1</td>
+<td align="right">0</td>
+<td align="right">1</td>
+<td align="right">0</td>
+<td>第 1 行</td>
+</tr>
+<tr>
+<td align="right">64</td>
+<td align="right">4</td>
+<td align="right">1</td>
+<td align="right">0</td>
+<td align="right">0</td>
+<td>第 0 行（与地址 0 冲突）</td>
+</tr>
+</tbody></table>
+<p>从这张表能直接看出两件事：地址 0 与 4 的 <code>tag</code>、<code>index</code> 完全相同，只有 <code>offset</code> 不同，因此共享同一块；地址 16 的 <code>index=1</code> 落到另一行，不会与地址 0 冲突；而地址 64 虽然与地址 0 相距 64 字节，却因 <code>index</code> 同为 0 而争用同一行。直接映射的冲突只取决于 <code>block mod (C/B)</code>，与地址相差多远无关。</p>
+<h2 id="五、缺失分类"><a href="#五、缺失分类" class="headerlink" title="五、缺失分类"></a>五、缺失分类</h2><p>按成因，缓存缺失常分成三类，对应的改善手段各不相同。</p>
+<table>
+<thead>
+<tr>
+<th>缺失类型</th>
+<th>成因</th>
+<th>典型对策</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>强制缺失（compulsory）</td>
+<td>首次访问某块，之前从未载入</td>
+<td>预取、增大块尺寸</td>
+</tr>
+<tr>
+<td>冲突缺失（conflict）</td>
+<td>多个块竞争同一缓存行</td>
+<td>提高相联度、改进映射</td>
+</tr>
+<tr>
+<td>容量缺失（capacity）</td>
+<td>工作集超过缓存总容量</td>
+<td>增大容量、优化数据访问顺序</td>
+</tr>
+</tbody></table>
+<p>文中 <code>0,4,8,12</code> 序列的第一次访问 <code>a=0</code> 是强制缺失，随后三次都落在同一块内，属于空间局部性带来的命中。<code>0,64,0,64</code> 序列在冷启动后每次都是缺失：第一次是强制缺失，之后则是两个块反复争用 index 0 的冲突缺失。把缓存从直接映射改为两路或四路相联，就能让这两个块共存，冲突缺失随之消失。</p>
+<h3 id="块尺寸权衡"><a href="#块尺寸权衡" class="headerlink" title="块尺寸权衡"></a>块尺寸权衡</h3><p>块尺寸 <span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.6833em;"></span><span class="mord mathnormal" style="margin-right:0.05017em;">B</span></span></span></span> 同时影响 <code>offset</code> 位数、空间局部性的利用程度与单次缺失的搬运代价。增大 <span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.6833em;"></span><span class="mord mathnormal" style="margin-right:0.05017em;">B</span></span></span></span> 让一次载入覆盖更多相邻数据，有利于顺序访问；但每块变大也会减少块数、加剧冲突，并抬高 <span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.9012em;vertical-align:-0.2861em;"></span><span class="mord"><span class="mord mathnormal">t</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3361em;"><span style="top:-2.55em;margin-left:0em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord text mtight"><span class="mord mtight">penalty</span></span></span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.2861em;"><span></span></span></span></span></span></span></span></span></span>，因为缺失时要从下一层搬运更多字节。</p>
+<table>
+<thead>
+<tr>
+<th align="right">块尺寸</th>
+<th align="right">offset 位数</th>
+<th>空间局部性利用</th>
+<th>缺失惩罚</th>
+<th>潜在副作用</th>
+</tr>
+</thead>
+<tbody><tr>
+<td align="right">16 B</td>
+<td align="right">4</td>
+<td>较弱</td>
+<td>较小</td>
+<td>顺序遍历时缺失较频繁</td>
+</tr>
+<tr>
+<td align="right">32 B</td>
+<td align="right">5</td>
+<td>中等</td>
+<td>中等</td>
+<td>常见折中</td>
+</tr>
+<tr>
+<td align="right">64 B</td>
+<td align="right">6</td>
+<td>较强</td>
+<td>较大</td>
+<td>块数减少，冲突与无效搬运增多</td>
+</tr>
+</tbody></table>
+<p>在固定容量 <span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.6833em;"></span><span class="mord mathnormal" style="margin-right:0.07153em;">C</span></span></span></span> 下，<span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.6833em;"></span><span class="mord mathnormal" style="margin-right:0.05017em;">B</span></span></span></span> 增大还会减少行数 <span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:1em;vertical-align:-0.25em;"></span><span class="mord mathnormal" style="margin-right:0.07153em;">C</span><span class="mord">/</span><span class="mord mathnormal" style="margin-right:0.05017em;">B</span></span></span></span>，使 <code>index</code> 位数变短、更多块映射到同一行。因此块尺寸不是越大越好，需要结合典型访问步长与缺失惩罚做权衡； stride 恰好等于块尺寸的整数倍时，即使顺序步进也可能次次缺失。</p>
+<h2 id="六、实测核验"><a href="#六、实测核验" class="headerlink" title="六、实测核验"></a>六、实测核验</h2><p>下面的模型模拟冷启动直接映射缓存，只读地址、忽略写策略与时延。两个序列访问次数相同：<code>0,4,8,12</code> 连续访问同一块内的四个字，<code>0</code> 与 <code>64</code> 交替访问以触发索引冲突。命中&#x2F;缺失数代入 AMAT 公式时只作计算示例，不代表真实处理器测量。</p>
+<p>保存为 <code>example.py</code> 后运行。以下为本次 Linux x86-64 环境实际输出；示例为本课程博客的独立教学验证，不是课程项目答案。</p>
+<figure class="highlight python"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br><span class="line">18</span><br><span class="line">19</span><br><span class="line">20</span><br><span class="line">21</span><br></pre></td><td class="code"><pre><span class="line"><span class="keyword">class</span> <span class="title class_">DM</span>:</span><br><span class="line">    <span class="keyword">def</span> <span class="title function_">__init__</span>(<span class="params">self,capacity,block</span>):</span><br><span class="line">        <span class="variable language_">self</span>.block=block;<span class="variable language_">self</span>.lines=[<span class="literal">None</span>]*(capacity//block)</span><br><span class="line">    <span class="keyword">def</span> <span class="title function_">access</span>(<span class="params">self,address</span>):</span><br><span class="line">        block,offset=<span class="built_in">divmod</span>(address,<span class="variable language_">self</span>.block)</span><br><span class="line">        tag,index=<span class="built_in">divmod</span>(block,<span class="built_in">len</span>(<span class="variable language_">self</span>.lines))</span><br><span class="line">        hit=<span class="variable language_">self</span>.lines[index]==tag</span><br><span class="line">        <span class="variable language_">self</span>.lines[index]=tag</span><br><span class="line">        <span class="keyword">return</span> hit,(tag,index,offset)</span><br><span class="line"><span class="keyword">def</span> <span class="title function_">run</span>(<span class="params">seq</span>):</span><br><span class="line">    c=DM(<span class="number">64</span>,<span class="number">16</span>);h=<span class="number">0</span></span><br><span class="line">    <span class="keyword">for</span> a <span class="keyword">in</span> seq:</span><br><span class="line">        hit,parts=c.access(a);h+=hit</span><br><span class="line">        <span class="built_in">print</span>(<span class="string">f&#x27;a=<span class="subst">&#123;a:<span class="number">2</span>&#125;</span> tag/index/offset=<span class="subst">&#123;parts&#125;</span> <span class="subst">&#123;<span class="string">&quot;H&quot;</span> <span class="keyword">if</span> hit <span class="keyword">else</span> <span class="string">&quot;M&quot;</span>&#125;</span>&#x27;</span>)</span><br><span class="line">    <span class="keyword">return</span> h,<span class="built_in">len</span>(seq)-h</span><br><span class="line"><span class="built_in">print</span>(<span class="string">&#x27;spatial sequence:&#x27;</span>)</span><br><span class="line">a=run([<span class="number">0</span>,<span class="number">4</span>,<span class="number">8</span>,<span class="number">12</span>]);<span class="built_in">print</span>(<span class="string">&#x27;hits/misses&#x27;</span>,a)</span><br><span class="line"><span class="built_in">print</span>(<span class="string">&#x27;conflict sequence:&#x27;</span>)</span><br><span class="line">b=run([<span class="number">0</span>,<span class="number">64</span>,<span class="number">0</span>,<span class="number">64</span>]);<span class="built_in">print</span>(<span class="string">&#x27;hits/misses&#x27;</span>,b)</span><br><span class="line"><span class="keyword">assert</span> a==(<span class="number">3</span>,<span class="number">1</span>) <span class="keyword">and</span> b==(<span class="number">0</span>,<span class="number">4</span>)</span><br><span class="line"><span class="keyword">for</span> h,m <span class="keyword">in</span> (a,b):<span class="built_in">print</span>(<span class="string">&#x27;assumed AMAT ns&#x27;</span>,<span class="number">1</span>+m/(h+m)*<span class="number">50</span>)</span><br></pre></td></tr></table></figure>
+
+<figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">python3 example.py</span><br></pre></td></tr></table></figure>
+
+<h3 id="实测输出"><a href="#实测输出" class="headerlink" title="实测输出"></a>实测输出</h3><figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br></pre></td><td class="code"><pre><span class="line">spatial sequence:</span><br><span class="line">a= 0 tag/index/offset=(0, 0, 0) M</span><br><span class="line">a= 4 tag/index/offset=(0, 0, 4) H</span><br><span class="line">a= 8 tag/index/offset=(0, 0, 8) H</span><br><span class="line">a=12 tag/index/offset=(0, 0, 12) H</span><br><span class="line">hits/misses (3, 1)</span><br><span class="line">conflict sequence:</span><br><span class="line">a= 0 tag/index/offset=(0, 0, 0) M</span><br><span class="line">a=64 tag/index/offset=(1, 0, 0) M</span><br><span class="line">a= 0 tag/index/offset=(0, 0, 0) M</span><br><span class="line">a=64 tag/index/offset=(1, 0, 0) M</span><br><span class="line">hits/misses (0, 4)</span><br><span class="line">assumed AMAT ns 13.5</span><br><span class="line">assumed AMAT ns 51.0</span><br></pre></td></tr></table></figure>
+
+<p>逐项对照地址拆分与 AMAT 推导核验：</p>
+<table>
+<thead>
+<tr>
+<th>验证项目</th>
+<th>实际结果</th>
+<th>依据</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>a=0</code> 的 <code>(tag, index, offset)</code></td>
+<td><code>(0, 0, 0)</code></td>
+<td>块号 0，索引 <span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.6944em;"></span><span class="mord">0</span><span class="mspace" style="margin-right:0.0556em;"></span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin"><span class="mord"><span class="mord mathrm">mod</span></span></span><span class="mspace" style="margin-right:0.0556em;"></span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="base"><span class="strut" style="height:0.6444em;"></span><span class="mord">4</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.6444em;"></span><span class="mord">0</span></span></span></span>，偏移 0</td>
+</tr>
+<tr>
+<td><code>a=64</code> 的 <code>(tag, index, offset)</code></td>
+<td><code>(1, 0, 0)</code></td>
+<td>块号 4，索引 <span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.6944em;"></span><span class="mord">4</span><span class="mspace" style="margin-right:0.0556em;"></span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin"><span class="mord"><span class="mord mathrm">mod</span></span></span><span class="mspace" style="margin-right:0.0556em;"></span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="base"><span class="strut" style="height:0.6444em;"></span><span class="mord">4</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.6444em;"></span><span class="mord">0</span></span></span></span>，标签 <span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:1em;vertical-align:-0.25em;"></span><span class="mord">4/4</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.6444em;"></span><span class="mord">1</span></span></span></span></td>
+</tr>
+<tr>
+<td>空间序列命中&#x2F;缺失</td>
+<td><code>(3, 1)</code></td>
+<td>首次强制缺失，其余三次命中同一块</td>
+</tr>
+<tr>
+<td>冲突序列命中&#x2F;缺失</td>
+<td><code>(0, 4)</code></td>
+<td>标签 0 与 1 反复替换 index 0</td>
+</tr>
+<tr>
+<td>两组假设 AMAT</td>
+<td>13.5 ns &#x2F; 51.0 ns</td>
+<td><span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.7278em;vertical-align:-0.0833em;"></span><span class="mord">1</span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">+</span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="base"><span class="strut" style="height:1em;vertical-align:-0.25em;"></span><span class="mord mathnormal">m</span><span class="mord">/</span><span class="mopen">(</span><span class="mord mathnormal">h</span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">+</span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="base"><span class="strut" style="height:1em;vertical-align:-0.25em;"></span><span class="mord mathnormal">m</span><span class="mclose">)</span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">×</span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="base"><span class="strut" style="height:0.6444em;"></span><span class="mord">50</span></span></span></span></td>
+</tr>
+</tbody></table>
+<p>第一个序列 1 次强制缺失、3 次命中，平均访问时间 13.5 ns；第二个序列全部缺失，平均 51.0 ns。相同访问次数、相同数据量，仅因地址排布不同就产生近四倍差距，这正是局部性与映射规则对性能影响的直观体现。</p>
+<h2 id="七、工程边界"><a href="#七、工程边界" class="headerlink" title="七、工程边界"></a>七、工程边界</h2><p>地址划分由容量、块尺寸及映射方式共同决定；真实缓存还可能包括多路相联、预取、非阻塞请求、写缓冲与一致性协议等，上面的模型均未覆盖。</p>
+<table>
+<thead>
+<tr>
+<th>易错判断</th>
+<th>更准确的说法</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>多级缓存的缺失率与 AMAT 不分层</td>
+<td>递归公式须统一使用局部缺失率，全局缺失率要先换算</td>
+</tr>
+<tr>
+<td>把 tag 位数等同于 index 位数</td>
+<td>tag 是地址剩余高位，index 位数取决于组数，彼此独立</td>
+</tr>
+<tr>
+<td>认为命中后一定无额外开销</td>
+<td>标签比较、数据选择与命中访问延迟始终存在</td>
+</tr>
+<tr>
+<td>容量够大就不会冲突缺失</td>
+<td>直接映射下不同块仍可能争用同一行，需提高相联度</td>
+</tr>
+<tr>
+<td>用数据数值相等判断命中</td>
+<td>必须同时检查 valid 位与 tag，未初始化行没有有效语义</td>
+</tr>
+<tr>
+<td>数组遍历顺序不影响性能</td>
+<td>按行与按列访问的空间局部性差异可能带来数量级差距</td>
+</tr>
+</tbody></table>
+<p>最后一条在真实工程里尤其重要：同样是对 <span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.7667em;vertical-align:-0.0833em;"></span><span class="mord mathnormal" style="margin-right:0.10903em;">N</span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">×</span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="base"><span class="strut" style="height:0.6833em;"></span><span class="mord mathnormal" style="margin-right:0.10903em;">N</span></span></span></span> 的二维数组求和，按行遍历与按列遍历的指令数可以接近，但缓存缺失次数可能相差很大。优化这类代码时，应结合块尺寸、相联度与工作集大小分析访问模式，而不是仅凭「数据总量小于缓存容量」推断一定快。</p>
+<p><strong>局部性是程序的行为倾向，缓存是硬件利用这种倾向的机制；只有把地址映射、缺失类型与访问模式一起分析，才能解释实测的性能差异。</strong></p>
+<hr>
+<p><strong>相关阅读</strong>：</p>
+<ul>
+<li><a href="/posts/c61c0114/">CS61C 14：五级流水线、数据与控制冒险</a></li>
+<li><a href="/posts/c61c0116/">CS61C 16：组相联、替换策略、写策略与程序局部性</a></li>
+<li><a href="/posts/c61c0119/">CS61C 19：虚拟内存、分页、TLB 与地址转换</a></li>
+</ul>
+</article><div class="post-copyright"><div class="post-copyright__author"><span class="post-copyright-meta"><i class="fas fa-circle-user fa-fw"></i>文章作者: </span><span class="post-copyright-info"><a href="https://Hespethorn.github.io/">Hespethorn</a></span></div><div class="post-copyright__type"><span class="post-copyright-meta"><i class="fas fa-square-arrow-up-right fa-fw"></i>文章链接: </span><span class="post-copyright-info"><a href="https://hespethorn.github.io/posts/c61c0115/">https://hespethorn.github.io/posts/c61c0115/</a></span></div><div class="post-copyright__notice"><span class="post-copyright-meta"><i class="fas fa-circle-exclamation fa-fw"></i>版权声明: </span><span class="post-copyright-info">本博客所有文章除特别声明外，均采用 <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/" rel="external nofollow noreferrer" target="_blank">CC BY-NC-SA 4.0</a> 许可协议。转载请注明来源 <a href="https://Hespethorn.github.io" target="_blank">HespethornのBlog</a>！</span></div></div><div class="tag_share"><div class="post-meta__tag-list"><a class="post-meta__tags" href="/tags/%E6%80%A7%E8%83%BD%E4%BC%98%E5%8C%96/">性能优化</a><a class="post-meta__tags" href="/tags/%E7%BC%93%E5%AD%98/">缓存</a><a class="post-meta__tags" href="/tags/%E5%86%85%E5%AD%98%E7%AE%A1%E7%90%86/">内存管理</a><a class="post-meta__tags" href="/tags/%E5%8D%95%E5%85%83%E6%B5%8B%E8%AF%95/">单元测试</a></div><div class="post-share"><div class="social-share" data-image="https://hespethorn.github.io/img/butterfly-icon.png" data-sites="facebook,twitter,wechat,weibo,qq"></div><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/butterfly-extsrc@1.1.4/sharejs/dist/css/share.min.css" media="print" onload="this.media='all'"><script src="https://cdn.jsdelivr.net/npm/butterfly-extsrc@1.1.4/sharejs/dist/js/social-share.min.js" defer></script></div></div><nav class="pagination-post" id="pagination"><a class="pagination-related is-prev" href="/posts/807c926c/" title="C++/MySQL/Redis 锁机制 - 3"><img class="pagination-art" src="/img/prev-chibi.png" alt="" loading='lazy'><div class="info"><div class="info-1"><div class="info-item-1">上一篇</div><div class="info-item-2">C++/MySQL/Redis 锁机制 - 3</div></div><div class="info-2"><div class="info-item-1">Redis 锁机制：分布式集群的并发控制Redis 作为分布式缓存与数据库，其锁机制主要解决跨节点、跨进程的分布式并发问题（如微服务集群中共享资源的互斥访问）。核心是 “分布式锁”，基于 Redis 原子命令和 Lua 脚本实现，支持可重入、公平锁等特性。 1. 基础分布式锁：基于 SETNX 命令核心定义利用 ...</div></div></div></a><a class="pagination-related is-next" href="/posts/c61c0116/" title="CS61C 16：组相联、替换策略、写策略与程序局部性"><img class="pagination-art" src="/img/next-chibi.png" alt="" loading='lazy'><div class="info"><div class="info-1"><div class="info-item-1">下一篇</div><div class="info-item-2">CS61C 16：组相联、替换策略、写策略与程序局部性</div></div><div class="info-2"><div class="info-item-1">一、冲突缺失的由来直接映射缓存为每个块规定了唯一槽位，槽位由地址的中间若干位决定。两个块号不同、却落在同一槽位的地址交替出现时，即使缓存其余槽位全部空闲，它们也会不断把对方驱逐出去。这种由映射限制而非容量不足引起的缺失，是靠提高相联度来缓解的。 组相联把缓存划分为若干组，每组容纳 E 个块（E 路）。一个块仍然只...</div></div></div></a></nav><div class="relatedPosts"><div class="headline"><i class="fas fa-thumbs-up fa-fw"></i><span>相关推荐</span></div><div class="relatedPosts-list"><a class="pagination-related" href="/posts/csapp0108/" title="CSAPP 08：高速缓存映射、组相联与替换"><div class="cover" style="background: var(--default-bg-color)"></div><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2025-07-03</div><div class="info-item-2">CSAPP 08：高速缓存映射、组相联与替换</div></div><div class="info-2"><div class="info-item-1">一、地址分解局部性并不保证访问一定命中。即便两个数据块都很小，它们也可能被映射到同一个组，从而互相挤占；要区分「容量不足」与「地址冲突」，需要从缓存怎样分解地址开始，而不是只看总访问量。 设组数 S=2s，每组 E 行，块大小 B=2b 字节；理想缓存的数据容量为 S×E×B，不含 tag、valid、dirty...</div></div></div></a><a class="pagination-related" href="/posts/c61c0116/" title="CS61C 16：组相联、替换策略、写策略与程序局部性"><div class="cover" style="background: var(--default-bg-color)"></div><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2025-05-22</div><div class="info-item-2">CS61C 16：组相联、替换策略、写策略与程序局部性</div></div><div class="info-2"><div class="info-item-1">一、冲突缺失的由来直接映射缓存为每个块规定了唯一槽位，槽位由地址的中间若干位决定。两个块号不同、却落在同一槽位的地址交替出现时，即使缓存其余槽位全部空闲，它们也会不断把对方驱逐出去。这种由映射限制而非容量不足引起的缺失，是靠提高相联度来缓解的。 组相联把缓存划分为若干组，每组容纳 E 个块（E 路）。一个块仍然只...</div></div></div></a><a class="pagination-related" href="/posts/lang-choice-20261215/" title="从性能理由到工程收益：一次重写方案的选型审视"><div class="cover" style="background: var(--default-bg-color)"></div><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2026-12-15</div><div class="info-item-2">从性能理由到工程收益：一次重写方案的选型审视</div></div><div class="info-2"><div class="info-item-1">一、重写论证的起点最近在审视一份重写方案：把一个已经在运行的 C++ 控制进程迁移到 Rust，理由栏写的是&quot;性能&quot;。这个进程负责外部数据接入、协议解析、周期性决策和状态上报，部署在四核大核加四核小核的嵌入式平台上。 我并不反对用 Rust 重写 C++ 服务。我反对的是把&quot;性能&q...</div></div></div></a></div></div></div><div class="aside-content" id="aside-content"><div class="post-rail"><div class="card-widget card-info text-center"><div class="avatar-img"><img src="https://hespethorn.github.io/img/butterfly-icon.png" onerror="this.onerror=null;this.src='/img/avatar-chibi.png'" alt="avatar"/ loading='lazy'></div><div class="author-info-name">Hespethorn</div><div class="site-data"><a href="/archives/"><div class="headline">文章</div><div class="length-num">908</div></a><a href="/tags/"><div class="headline">标签</div><div class="length-num">1119</div></a><a href="/categories/"><div class="headline">分类</div><div class="length-num">50</div></a></div><a id="card-info-btn" target="_blank" rel="noopener external nofollow noreferrer" href="https://github.com/Hespethorn"><i class="fab fa-github"></i><span>GitHub</span></a><div class="card-info-social-icons"><a class="social-icon" href="https://github.com/Hespethorn" rel="external nofollow noreferrer" target="_blank" title="Github"><i class="fa-brands fa-github" style="color: #24292e;"></i></a><a class="social-icon" href="mailto:17362995493@163.com" rel="external nofollow noreferrer" target="_blank" title="Email"><i class="fas fa-envelope" style="color: #007bff;"></i></a><a class="social-icon" href="#wechat" target="_blank" title="微信"><i class="fa-brands fa-weixin" style="color: #07C160;"></i></a><a class="social-icon" href="https://www.zhihu.com/people/96-40-70-62-86" rel="external nofollow noreferrer" target="_blank" title="知乎"><i class="fa-brands fa-zhihu" style="color: #0084FF;"></i></a><a class="social-icon" href="/portfolio/" target="_blank" title="主页"><i class="fas fa-house" style="color: #2f7d6d;"></i></a><a class="social-icon" href="/atom.xml" target="_blank" title="RSS"><i class="fas fa-rss" style="color: #f26522;"></i></a></div></div><div class="card-widget card-announcement"><div class="footer-other" style="display: flex; justify-content: center; align-items: center; gap: 20px;"><a href="/portfolio/" title="周成昕的个人主页"><img class="footer-image" src="/img/fox.jpg" alt="fox" style="border-radius: 50%; transition: transform 0.3s ease; width: 50px; height: 50px;" onmouseover="this.style.transform='scale(1.18)'" onmouseout="this.style.transform='scale(1)'"/ loading='lazy'></a><div class="ecg-icon"><i class="fa-solid fa-heart-pulse"></i></div><script>document.addEventListener('DOMContentLoaded', function() {
+  const heartIcon = document.querySelector('.ecg-icon .fa-heart-pulse');
+  let intervalId;
+
+  // 初始设置为每秒 70 次跳动
+  function setHeartRate(bpm) {
+    const interval = 60000 / bpm;
+    clearInterval(intervalId);
+    heartIcon.style.animation = `pulse ${interval}ms infinite`;
+    intervalId = setInterval(() => {
+      heartIcon.classList.toggle('pulse');
+    }, interval / 2);
+  }
+
+  // 初始心率 80 次/分钟
+  setHeartRate(80);
+
+  // 鼠标移入事件，设置为 100 次/分钟
+  heartIcon.parentElement.addEventListener('mouseover', function() {
+    setHeartRate(100);
+  });
+
+  // 鼠标移出事件，恢复为 70 次/分钟
+  heartIcon.parentElement.addEventListener('mouseout', function() {
+    setHeartRate(80);
+  });
+});
+// 添加关键帧动画
+const style = document.createElement('style');
+style.textContent = `
+  @keyframes pulse {
+    0% { transform: scale(1.5); }
+    50% { transform: scale(1.8); }
+    100% { transform: scale(1.5); }
+  }
+  .fa-heart-pulse {
+    color: red; /* 设置心图标为红色 */
+  }
+  .fa-heart-pulse.pulse {
+    animation: pulse;
+  }
+`;
+document.head.appendChild(style);</script><img class="footer-image" src="/img/ciwei.jpg" alt="ciwei" style="border-radius: 50%; transition: transform 0.3s ease; width: 50px; height: 50px;" onmouseover="this.style.transform='scale(1.18)'" onmouseout="this.style.transform='scale(1)'"/ loading='lazy'></div><!-- 确保显示相爱时间元素--><div class="footer-other" style="display: flex; justify-content: center; align-items: center; gap: 15px;"><div id="love-time" style="text-align: center;" data-love-since="2021-08-08T00:00:00"></div><script>// 起点统一读 _config.butterfly.yml 的 love_since，避免与首页侧栏漂移
+const loveTimeElement = document.getElementById('love-time');
+const startDate = new Date(loveTimeElement.dataset.loveSince || '2021-08-08T00:00:00');
+
+function updateLoveTime() {
+  const now = new Date();
+  const diff = now - startDate;
+
+  const seconds = Math.floor(diff / 1000) % 60;
+  const minutes = Math.floor(diff / (1000 * 60)) % 60;
+  const hours = Math.floor(diff / (1000 * 60 * 60)) % 24;
+  const days = Math.floor(diff / (1000 * 60 * 60 * 24));
+  // 使用 innerHTML 结合 <br> 实现换行
+  loveTimeElement.innerHTML = `情丝初系，相思始长<br>${days} 天 ${hours} 时 ${minutes} 分 ${seconds} 秒`;
+}
+
+// 初始调用
+updateLoveTime();
+// 每秒更新一次
+setInterval(updateLoveTime, 1000);</script></div></div><div class="sticky_layout"><div class="card-widget" id="card-toc"><div class="item-headline"><i class="fas fa-stream"></i><span>目录</span><span class="toc-percentage"></span></div><div class="toc-content is-expand"><ol class="toc"><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%B8%80%E3%80%81%E5%B1%80%E9%83%A8%E6%80%A7%E5%BC%95%E5%85%A5"><span class="toc-number">1.</span> <span class="toc-text">一、局部性引入</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%BA%8C%E3%80%81%E5%AD%98%E5%82%A8%E5%B1%82%E6%AC%A1"><span class="toc-number">2.</span> <span class="toc-text">二、存储层次</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%B8%89%E3%80%81%E5%B9%B3%E5%9D%87%E8%AE%BF%E9%97%AE%E6%97%B6%E9%97%B4"><span class="toc-number">3.</span> <span class="toc-text">三、平均访问时间</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E5%9B%9B%E3%80%81%E5%9C%B0%E5%9D%80%E6%8B%86%E5%88%86"><span class="toc-number">4.</span> <span class="toc-text">四、地址拆分</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#%E5%91%BD%E4%B8%AD%E5%88%A4%E5%AE%9A%E6%B5%81%E7%A8%8B"><span class="toc-number">4.1.</span> <span class="toc-text">命中判定流程</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%BA%94%E3%80%81%E7%BC%BA%E5%A4%B1%E5%88%86%E7%B1%BB"><span class="toc-number">5.</span> <span class="toc-text">五、缺失分类</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#%E5%9D%97%E5%B0%BA%E5%AF%B8%E6%9D%83%E8%A1%A1"><span class="toc-number">5.1.</span> <span class="toc-text">块尺寸权衡</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E5%85%AD%E3%80%81%E5%AE%9E%E6%B5%8B%E6%A0%B8%E9%AA%8C"><span class="toc-number">6.</span> <span class="toc-text">六、实测核验</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#%E5%AE%9E%E6%B5%8B%E8%BE%93%E5%87%BA"><span class="toc-number">6.1.</span> <span class="toc-text">实测输出</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%B8%83%E3%80%81%E5%B7%A5%E7%A8%8B%E8%BE%B9%E7%95%8C"><span class="toc-number">7.</span> <span class="toc-text">七、工程边界</span></a></li></ol></div></div><div class="card-widget card-post-series"><div class="item-headline"><i class="fa-solid fa-layer-group"></i><span>系列文章</span></div><div class="aside-list"><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/c61c0101/" title="CS61C 01：六个大思想与整数的位级表示">CS61C 01：六个大思想与整数的位级表示</a><time datetime="2025-03-30T16:00:00.000Z" title="发表于 2025-03-31 00:00:00">2025-03-31</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/c61c0102/" title="CS61C 02：C 的执行模型、指针、数组与字符串">CS61C 02：C 的执行模型、指针、数组与字符串</a><time datetime="2025-04-02T16:00:00.000Z" title="发表于 2025-04-03 00:00:00">2025-04-03</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/c61c0103/" title="CS61C 03：C 内存管理与对象生命周期">CS61C 03：C 内存管理与对象生命周期</a><time datetime="2025-04-06T16:00:00.000Z" title="发表于 2025-04-07 00:00:00">2025-04-07</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/c61c0104/" title="CS61C 04：泛型与抽象数据类型的 C 实现">CS61C 04：泛型与抽象数据类型的 C 实现</a><time datetime="2025-04-09T16:00:00.000Z" title="发表于 2025-04-10 00:00:00">2025-04-10</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/c61c0105/" title="CS61C 05：IEEE 754 浮点表示、舍入与误差">CS61C 05：IEEE 754 浮点表示、舍入与误差</a><time datetime="2025-04-13T16:00:00.000Z" title="发表于 2025-04-14 00:00:00">2025-04-14</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/c61c0106/" title="CS61C 06：RISC-V 寄存器、指令与内存数据传送">CS61C 06：RISC-V 寄存器、指令与内存数据传送</a><time datetime="2025-04-16T16:00:00.000Z" title="发表于 2025-04-17 00:00:00">2025-04-17</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/c61c0107/" title="CS61C 07：RISC-V 分支、循环与过程调用约定">CS61C 07：RISC-V 分支、循环与过程调用约定</a><time datetime="2025-04-20T16:00:00.000Z" title="发表于 2025-04-21 00:00:00">2025-04-21</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/c61c0108/" title="CS61C 08：RISC-V 指令编码与立即数重建">CS61C 08：RISC-V 指令编码与立即数重建</a><time datetime="2025-04-23T16:00:00.000Z" title="发表于 2025-04-24 00:00:00">2025-04-24</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/c61c0109/" title="CS61C 09：编译、汇编、链接与装载的完整路径">CS61C 09：编译、汇编、链接与装载的完整路径</a><time datetime="2025-04-27T16:00:00.000Z" title="发表于 2025-04-28 00:00:00">2025-04-28</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/c61c0110/" title="CS61C 10：同步数字系统与组合逻辑">CS61C 10：同步数字系统与组合逻辑</a><time datetime="2025-04-30T16:00:00.000Z" title="发表于 2025-05-01 00:00:00">2025-05-01</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/c61c0111/" title="CS61C 11：时序状态、有限状态机与 ALU">CS61C 11：时序状态、有限状态机与 ALU</a><time datetime="2025-05-04T16:00:00.000Z" title="发表于 2025-05-05 00:00:00">2025-05-05</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/c61c0112/" title="CS61C 12：RISC-V 单周期数据通路">CS61C 12：RISC-V 单周期数据通路</a><time datetime="2025-05-07T16:00:00.000Z" title="发表于 2025-05-08 00:00:00">2025-05-08</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/c61c0113/" title="CS61C 13：单周期控制信号、译码与无副作用路径">CS61C 13：单周期控制信号、译码与无副作用路径</a><time datetime="2025-05-11T16:00:00.000Z" title="发表于 2025-05-12 00:00:00">2025-05-12</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/c61c0114/" title="CS61C 14：五级流水线、数据与控制冒险">CS61C 14：五级流水线、数据与控制冒险</a><time datetime="2025-05-14T16:00:00.000Z" title="发表于 2025-05-15 00:00:00">2025-05-15</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/c61c0115/" title="CS61C 15：缓存局部性、平均访问时间与地址拆分">CS61C 15：缓存局部性、平均访问时间与地址拆分</a><time datetime="2025-05-18T16:00:00.000Z" title="发表于 2025-05-19 00:00:00">2025-05-19</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/c61c0116/" title="CS61C 16：组相联、替换策略、写策略与程序局部性">CS61C 16：组相联、替换策略、写策略与程序局部性</a><time datetime="2025-05-21T16:00:00.000Z" title="发表于 2025-05-22 00:00:00">2025-05-22</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/c61c0117/" title="CS61C 17：性能度量、Amdahl 定律与 SIMD">CS61C 17：性能度量、Amdahl 定律与 SIMD</a><time datetime="2025-05-25T16:00:00.000Z" title="发表于 2025-05-26 00:00:00">2025-05-26</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/c61c0118/" title="CS61C 18：线程级并行、共享状态与 MIMD">CS61C 18：线程级并行、共享状态与 MIMD</a><time datetime="2025-05-28T16:00:00.000Z" title="发表于 2025-05-29 00:00:00">2025-05-29</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/c61c0119/" title="CS61C 19：虚拟内存、分页、TLB 与地址转换">CS61C 19：虚拟内存、分页、TLB 与地址转换</a><time datetime="2025-06-01T16:00:00.000Z" title="发表于 2025-06-02 00:00:00">2025-06-02</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/c61c0120/" title="CS61C 20：从指令到系统的综合复盘与后续学习路径">CS61C 20：从指令到系统的综合复盘与后续学习路径</a><time datetime="2025-06-04T16:00:00.000Z" title="发表于 2025-06-05 00:00:00">2025-06-05</time></div></div></div></div><div class="card-widget card-recent-post"><div class="item-headline"><i class="fas fa-history"></i><span>最新文章</span></div><div class="aside-list"><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/classic-engineering-04/" title="从异星工厂谈工业系统的休眠唤醒机制">从异星工厂谈工业系统的休眠唤醒机制</a><time datetime="2026-12-23T16:00:00.000Z" title="发表于 2026-12-24 00:00:00">2026-12-24</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/classic-engineering-05/" title="从编译器中间表示谈具身智能的意图表达">从编译器中间表示谈具身智能的意图表达</a><time datetime="2026-12-22T16:00:00.000Z" title="发表于 2026-12-23 00:00:00">2026-12-23</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/cde-02/" title="不可变数据与状态快照">不可变数据与状态快照</a><time datetime="2026-12-22T16:00:00.000Z" title="发表于 2026-12-23 00:00:00">2026-12-23</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/design-problem-02/" title="经典程序设计与架构 02：缓存与数据库的更新顺序">经典程序设计与架构 02：缓存与数据库的更新顺序</a><time datetime="2026-12-22T16:00:00.000Z" title="发表于 2026-12-23 00:00:00">2026-12-23</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/egar-02/" title="如何利用 GitHub 构建可持久化的科研工作空间">如何利用 GitHub 构建可持久化的科研工作空间</a><time datetime="2026-12-22T16:00:00.000Z" title="发表于 2026-12-23 00:00:00">2026-12-23</time></div></div></div></div></div></div></div></main><footer id="footer"><div id="footer-wrap"><div class="footer-code-wrap"><div class="footer-elegant-code elegant-code" data-elegant-code="data-elegant-code"></div></div></div></footer></div><div id="rightside"><div id="rightside-config-hide"><button id="readmode" type="button" title="阅读模式"><i class="fas fa-book-open"></i></button><button id="darkmode" type="button" title="日间和夜间模式切换"><i class="fas fa-adjust"></i></button><button id="hide-aside-btn" type="button" title="单栏和双栏切换"><i class="fas fa-arrows-alt-h"></i></button></div><div id="rightside-config-show"><button id="rightside-config" type="button" title="设置"><i class="fas fa-cog fa-spin"></i></button><button class="close" id="mobile-toc-button" type="button" title="目录"><i class="fas fa-list-ul"></i></button><a id="to_footer" href="#footer-wrap" title="直达页脚" aria-label="直达页脚"><i class="fas fa-arrow-down"></i></a><button id="go-up" type="button" title="回到顶部"><span class="scroll-percent"></span><i class="fas fa-arrow-up"></i></button></div></div><div><script src="https://cdn.jsdelivr.net/npm/hexo-theme-butterfly@5.3.4/source/js/utils.min.js"></script><script src="https://cdn.jsdelivr.net/npm/hexo-theme-butterfly@5.3.4/source/js/main.min.js"></script><script src="https://cdn.jsdelivr.net/npm/medium-zoom@1.1.0/dist/medium-zoom.min.js"></script><script src="https://cdn.jsdelivr.net/npm/instant.page@5.2.0/instantpage.min.js" type="module"></script><div class="js-pjax"><script>(async () => {
+  const showKatex = () => {
+    document.querySelectorAll('#article-container .katex').forEach(el => el.classList.add('katex-show'))
+  }
+
+  if (!window.katex_js_css) {
+    window.katex_js_css = true
+    await btf.getCSS('https://cdn.jsdelivr.net/npm/katex@0.16.21/dist/katex.min.css')
+    if (false) {
+      await btf.getScript('https://cdn.jsdelivr.net/npm/katex@0.16.21/dist/contrib/copy-tex.min.js')
+    }
+  }
+
+  showKatex()
+})()</script><script>(() => {
+  const runMermaid = ele => {
+    window.loadMermaid = true
+    const theme = document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'default'
+
+    ele.forEach((item, index) => {
+      const mermaidSrc = item.firstElementChild
+      const mermaidThemeConfig = `%%{init:{ 'theme':'${theme}'}}%%\n`
+      const mermaidID = `mermaid-${index}`
+      const mermaidDefinition = mermaidThemeConfig + mermaidSrc.textContent
+
+      const renderFn = mermaid.render(mermaidID, mermaidDefinition)
+      const renderMermaid = svg => {
+        mermaidSrc.insertAdjacentHTML('afterend', svg)
+      }
+
+      // mermaid v9 and v10 compatibility
+      typeof renderFn === 'string' ? renderMermaid(renderFn) : renderFn.then(({ svg }) => renderMermaid(svg))
+    })
+  }
+
+  const codeToMermaid = () => {
+    const codeMermaidEle = document.querySelectorAll('pre > code.mermaid')
+    if (codeMermaidEle.length === 0) return
+
+    codeMermaidEle.forEach(ele => {
+      const preEle = document.createElement('pre')
+      preEle.className = 'mermaid-src'
+      preEle.hidden = true
+      preEle.textContent = ele.textContent
+      const newEle = document.createElement('div')
+      newEle.className = 'mermaid-wrap'
+      newEle.appendChild(preEle)
+      ele.parentNode.replaceWith(newEle)
+    })
+  }
+
+  const loadMermaid = () => {
+    if (true) codeToMermaid()
+    const $mermaid = document.querySelectorAll('#article-container .mermaid-wrap')
+    if ($mermaid.length === 0) return
+
+    const runMermaidFn = () => runMermaid($mermaid)
+    btf.addGlobalFn('themeChange', runMermaidFn, 'mermaid')
+    window.loadMermaid ? runMermaidFn() : btf.getScript('https://cdn.jsdelivr.net/npm/mermaid@11.4.1/dist/mermaid.min.js').then(runMermaidFn)
+  }
+
+  btf.addGlobalFn('encrypt', loadMermaid, 'mermaid')
+  window.pjax ? loadMermaid() : document.addEventListener('DOMContentLoaded', loadMermaid)
+})()</script><script>(() => {
+  const applyThemeDefaultsConfig = theme => {
+    if (theme === 'dark-mode') {
+      Chart.defaults.color = "rgba(255, 255, 255, 0.8)"
+      Chart.defaults.borderColor = "rgba(255, 255, 255, 0.2)"
+      Chart.defaults.scale.ticks.backdropColor = "transparent"
+    } else {
+      Chart.defaults.color = "rgba(0, 0, 0, 0.8)"
+      Chart.defaults.borderColor = "rgba(0, 0, 0, 0.1)"
+      Chart.defaults.scale.ticks.backdropColor = "transparent"
+    }
+  }
+
+  // Recursively traverse the config object and automatically apply theme-specific color schemes
+  const applyThemeConfig = (obj, theme) => {
+    if (typeof obj !== 'object' || obj === null) return
+
+    Object.keys(obj).forEach(key => {
+      const value = obj[key]
+      // If the property is an object and has theme-specific options, apply them
+      if (typeof value === 'object' && value !== null) {
+        if (value[theme]) {
+          obj[key] = value[theme] // Apply the value for the current theme
+        } else {
+          // Recursively process child objects
+          applyThemeConfig(value, theme)
+        }
+      }
+    })
+  }
+
+  const runChartJS = ele => {
+    window.loadChartJS = true
+
+    Array.from(ele).forEach((item, index) => {
+      const chartSrc = item.firstElementChild
+      const chartID = item.getAttribute('data-chartjs-id') || ('chartjs-' + index) // Use custom ID or default ID
+      const width = item.getAttribute('data-width')
+      const existingCanvas = document.getElementById(chartID)
+
+      // If a canvas already exists, remove it to avoid rendering duplicates
+      if (existingCanvas) {
+          existingCanvas.parentNode.remove()
+      }
+
+      const chartDefinition = chartSrc.textContent
+      const canvas = document.createElement('canvas')
+      canvas.id = chartID
+
+      const div = document.createElement('div')
+      div.className = 'chartjs-wrap'
+
+      if (width) {
+        div.style.width = width
+      }
+
+      div.appendChild(canvas)
+      chartSrc.insertAdjacentElement('afterend', div)
+
+      const ctx = document.getElementById(chartID).getContext('2d')
+
+      const config = JSON.parse(chartDefinition)
+
+      const theme = document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark-mode' : 'light-mode'
+
+      // Set default styles (initial setup)
+      applyThemeDefaultsConfig(theme)
+
+      // Automatically traverse the config and apply dual-mode color schemes
+      applyThemeConfig(config, theme)
+
+      new Chart(ctx, config)
+    })
+  }
+
+  const loadChartJS = () => {
+    const chartJSEle = document.querySelectorAll('#article-container .chartjs-container')
+    if (chartJSEle.length === 0) return
+
+    window.loadChartJS ? runChartJS(chartJSEle) : btf.getScript('https://cdn.jsdelivr.net/npm/chart.js@4.4.8/dist/chart.umd.min.js').then(() => runChartJS(chartJSEle))
+  }
+
+  // Listen for theme change events
+  btf.addGlobalFn('themeChange', loadChartJS, 'chartjs')
+  btf.addGlobalFn('encrypt', loadChartJS, 'chartjs')
+
+  window.pjax ? loadChartJS() : document.addEventListener('DOMContentLoaded', loadChartJS)
+})()</script></div><script data-pjax src="/self/link-loader.js"></script><script data-pjax src="/self/bubble-animation.js"></script><script data-pjax src="/self/contact-popup.js"></script><script data-pjax src="/self/elegant-code.js"></script><script data-pjax src="/self/footer-jump.js"></script><script data-pjax src="/self/home-rail-love.js"></script><script data-pjax src="/self/post-rail.js"></script><script src="https://cdn.jsdelivr.net/npm/butterfly-extsrc@1.1.4/dist/activate-power-mode.min.js"></script><script>POWERMODE.colorful = false;
+POWERMODE.shake = false;
+POWERMODE.mobile = false;
+document.body.addEventListener('input', POWERMODE);
+</script><script src="https://cdn.jsdelivr.net/npm/pjax@0.2.8/pjax.min.js"></script><script>(() => {
+  const pjaxSelectors = ["head > title","#config-diff","#body-wrap","#rightside-config-hide","#rightside-config-show",".js-pjax"]
+
+  window.pjax = new Pjax({
+    elements: 'a:not([target="_blank"]):not([href="/portfolio/"])',
+    selectors: pjaxSelectors,
+    cacheBust: false,
+    analytics: true,
+    scrollRestoration: false
+  })
+
+  const triggerPjaxFn = (val) => {
+    if (!val) return
+    Object.values(val).forEach(fn => fn())
+  }
+
+  document.addEventListener('pjax:send', () => {
+    // removeEventListener
+    btf.removeGlobalFnEvent('pjaxSendOnce')
+    btf.removeGlobalFnEvent('themeChange')
+
+    // reset readmode
+    const $bodyClassList = document.body.classList
+    if ($bodyClassList.contains('read-mode')) $bodyClassList.remove('read-mode')
+
+    triggerPjaxFn(window.globalFn.pjaxSend)
+  })
+
+  document.addEventListener('pjax:complete', () => {
+    btf.removeGlobalFnEvent('pjaxCompleteOnce')
+    document.querySelectorAll('script[data-pjax]').forEach(item => {
+      const newScript = document.createElement('script')
+      const content = item.text || item.textContent || item.innerHTML || ""
+      Array.from(item.attributes).forEach(attr => newScript.setAttribute(attr.name, attr.value))
+      newScript.appendChild(document.createTextNode(content))
+      item.parentNode.replaceChild(newScript, item)
+    })
+
+    triggerPjaxFn(window.globalFn.pjaxComplete)
+  })
+
+  document.addEventListener('pjax:error', e => {
+    if (e.request.status === 404) {
+      const usePjax = true
+      true 
+        ? (usePjax ? pjax.loadUrl('/404') : window.location.href = '/404')
+        : window.location.href = e.request.responseURL
+    }
+  })
+})()</script><div id="local-search"><div class="search-dialog"><nav class="search-nav"><span class="search-dialog-title">搜索</span><span id="loading-status"></span><button class="search-close-button"><i class="fas fa-times"></i></button></nav><div class="text-center" id="loading-database"><i class="fas fa-spinner fa-pulse"></i><span>  数据加载中</span></div><div class="search-wrap"><div id="local-search-input"><div class="local-search-box"><input class="local-search-box--input" placeholder="搜索文章" type="text"/></div></div><hr/><div id="local-search-results"></div><div id="local-search-stats-wrap"></div></div></div><div id="search-mask"></div><script src="/js/search/local-search.js"></script></div></div></body></html>

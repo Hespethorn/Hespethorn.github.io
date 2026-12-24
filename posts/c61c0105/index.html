@@ -1,0 +1,747 @@
+<!DOCTYPE html><html lang="zh-CN" data-theme="light"><head><meta charset="UTF-8"><meta http-equiv="X-UA-Compatible" content="IE=edge"><meta name="viewport" content="width=device-width, initial-scale=1.0,viewport-fit=cover"><title>CS61C 05：IEEE 754 浮点表示、舍入与误差 | HespethornのBlog</title><meta name="author" content="Hespethorn"><meta name="copyright" content="Hespethorn"><meta name="format-detection" content="telephone=no"><meta name="theme-color" content="#F4F7F4"><meta name="description" content="一、编码字段比较 0.1+0.2 与 0.3 是否相等，牵涉的是有限表示空间如何近似无穷实数。浮点数不是带小数点的整数，误差也并非都来自程序缺陷，而是这套编码与舍入规则的必然结果。 在二进制 IEEE 754 binary32 中，32 位被划成 1 位符号、8 位阶码、23 位小数域。阶码 e 取 1 至 254 时表示正规数，真实指数为 e−127，有效数带一个隐含最高位 1： x&#x3D;(−1)s">
+<meta property="og:type" content="article">
+<meta property="og:title" content="CS61C 05：IEEE 754 浮点表示、舍入与误差">
+<meta property="og:url" content="https://hespethorn.github.io/posts/c61c0105/">
+<meta property="og:site_name" content="HespethornのBlog">
+<meta property="og:description" content="一、编码字段比较 0.1+0.2 与 0.3 是否相等，牵涉的是有限表示空间如何近似无穷实数。浮点数不是带小数点的整数，误差也并非都来自程序缺陷，而是这套编码与舍入规则的必然结果。 在二进制 IEEE 754 binary32 中，32 位被划成 1 位符号、8 位阶码、23 位小数域。阶码 e 取 1 至 254 时表示正规数，真实指数为 e−127，有效数带一个隐含最高位 1： x&#x3D;(−1)s">
+<meta property="og:locale" content="zh_CN">
+<meta property="og:image" content="https://hespethorn.github.io/img/butterfly-icon.png">
+<meta property="article:published_time" content="2025-04-13T16:00:00.000Z">
+<meta property="article:modified_time" content="2026-12-24T09:33:31.760Z">
+<meta property="article:author" content="Hespethorn">
+<meta property="article:tag" content="工程实践">
+<meta property="article:tag" content="单元测试">
+<meta property="article:tag" content="C语言">
+<meta property="article:tag" content="浮点数">
+<meta name="twitter:card" content="summary">
+<meta name="twitter:image" content="https://hespethorn.github.io/img/butterfly-icon.png"><script type="application/ld+json">{
+  "@context": "https://schema.org",
+  "@type": "BlogPosting",
+  "headline": "CS61C 05：IEEE 754 浮点表示、舍入与误差",
+  "url": "https://hespethorn.github.io/posts/c61c0105/",
+  "image": "https://hespethorn.github.io/img/butterfly-icon.png",
+  "datePublished": "2025-04-13T16:00:00.000Z",
+  "dateModified": "2026-12-24T09:33:31.760Z",
+  "author": [
+    {
+      "@type": "Person",
+      "name": "Hespethorn",
+      "url": "https://Hespethorn.github.io/"
+    }
+  ]
+}</script><link rel="shortcut icon" href="/img/favicon.png"><link rel="canonical" href="https://hespethorn.github.io/posts/c61c0105/"><link rel="preconnect" href="//cdn.jsdelivr.net"/><link rel="preconnect" href="//www.google-analytics.com" crossorigin=""/><meta/><meta/><meta/><!-- 引入 ECharts 库--><script src="https://cdn.jsdelivr.net/npm/echarts@5.4.3/dist/echarts.min.js"></script><link rel="stylesheet" href="/css/index.css?v=5.3.4"><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fortawesome/fontawesome-free@6.7.2/css/all.min.css"><script>
+    (() => {
+      
+    const saveToLocal = {
+      set: (key, value, ttl) => {
+        if (!ttl) return
+        const expiry = Date.now() + ttl * 86400000
+        localStorage.setItem(key, JSON.stringify({ value, expiry }))
+      },
+      get: key => {
+        const itemStr = localStorage.getItem(key)
+        if (!itemStr) return undefined
+        const { value, expiry } = JSON.parse(itemStr)
+        if (Date.now() > expiry) {
+          localStorage.removeItem(key)
+          return undefined
+        }
+        return value
+      }
+    }
+
+    window.btf = {
+      saveToLocal,
+      getScript: (url, attr = {}) => new Promise((resolve, reject) => {
+        const script = document.createElement('script')
+        script.src = url
+        script.async = true
+        Object.entries(attr).forEach(([key, val]) => script.setAttribute(key, val))
+        script.onload = script.onreadystatechange = () => {
+          if (!script.readyState || /loaded|complete/.test(script.readyState)) resolve()
+        }
+        script.onerror = reject
+        document.head.appendChild(script)
+      }),
+      getCSS: (url, id) => new Promise((resolve, reject) => {
+        const link = document.createElement('link')
+        link.rel = 'stylesheet'
+        link.href = url
+        if (id) link.id = id
+        link.onload = link.onreadystatechange = () => {
+          if (!link.readyState || /loaded|complete/.test(link.readyState)) resolve()
+        }
+        link.onerror = reject
+        document.head.appendChild(link)
+      }),
+      addGlobalFn: (key, fn, name = false, parent = window) => {
+        if (!true && key.startsWith('pjax')) return
+        const globalFn = parent.globalFn || {}
+        globalFn[key] = globalFn[key] || {}
+        globalFn[key][name || Object.keys(globalFn[key]).length] = fn
+        parent.globalFn = globalFn
+      }
+    }
+  
+      
+      const activateDarkMode = () => {
+        document.documentElement.setAttribute('data-theme', 'dark')
+        if (document.querySelector('meta[name="theme-color"]') !== null) {
+          document.querySelector('meta[name="theme-color"]').setAttribute('content', '#1E3A33')
+        }
+      }
+      const activateLightMode = () => {
+        document.documentElement.setAttribute('data-theme', 'light')
+        if (document.querySelector('meta[name="theme-color"]') !== null) {
+          document.querySelector('meta[name="theme-color"]').setAttribute('content', '#F4F7F4')
+        }
+      }
+
+      btf.activateDarkMode = activateDarkMode
+      btf.activateLightMode = activateLightMode
+
+      const theme = saveToLocal.get('theme')
+    
+          const mediaQueryDark = window.matchMedia('(prefers-color-scheme: dark)')
+          const mediaQueryLight = window.matchMedia('(prefers-color-scheme: light)')
+
+          if (theme === undefined) {
+            if (mediaQueryLight.matches) activateLightMode()
+            else if (mediaQueryDark.matches) activateDarkMode()
+            else {
+              const hour = new Date().getHours()
+              const isNight = hour <= 8 || hour >= 22
+              isNight ? activateDarkMode() : activateLightMode()
+            }
+            mediaQueryDark.addEventListener('change', () => {
+              if (saveToLocal.get('theme') === undefined) {
+                e.matches ? activateDarkMode() : activateLightMode()
+              }
+            })
+          } else {
+            theme === 'light' ? activateLightMode() : activateDarkMode()
+          }
+        
+      
+      const asideStatus = saveToLocal.get('aside-status')
+      if (asideStatus !== undefined) {
+        document.documentElement.classList.toggle('hide-aside', asideStatus === 'hide')
+      }
+    
+      
+    const detectApple = () => {
+      if (/iPad|iPhone|iPod|Macintosh/.test(navigator.userAgent)) {
+        document.documentElement.classList.add('apple')
+      }
+    }
+    detectApple()
+  
+    })()
+  </script><script async="async" src="https://www.googletagmanager.com/gtag/js?id=G-3GPB0TM8JH"></script><script>window.dataLayer = window.dataLayer || []
+function gtag(){dataLayer.push(arguments)}
+gtag('js', new Date())
+gtag('config', 'G-3GPB0TM8JH')
+btf.addGlobalFn('pjaxComplete', () => {
+  gtag('config', 'G-3GPB0TM8JH', {'page_path': window.location.pathname})
+}, 'google_analytics')
+</script><script>const GLOBAL_CONFIG = {
+  root: '/',
+  algolia: undefined,
+  localSearch: {"path":"/search.xml","preload":false,"top_n_per_article":1,"unescape":false,"languages":{"hits_empty":"未找到符合您查询的内容：${query}","hits_stats":"共找到 ${hits} 篇文章"}},
+  translate: undefined,
+  highlight: {"plugin":"highlight.js","highlightCopy":true,"highlightLang":true,"highlightHeightLimit":null,"highlightFullpage":true,"highlightMacStyle":true},
+  copy: {
+    success: '复制成功',
+    error: '复制失败',
+    noSupport: '浏览器不支持'
+  },
+  relativeDate: {
+    homepage: false,
+    post: false
+  },
+  runtime: '天',
+  dateSuffix: {
+    just: '刚刚',
+    min: '分钟前',
+    hour: '小时前',
+    day: '天前',
+    month: '个月前'
+  },
+  copyright: undefined,
+  lightbox: 'medium_zoom',
+  Snackbar: undefined,
+  infinitegrid: {
+    js: 'https://cdn.jsdelivr.net/npm/@egjs/infinitegrid@4.12.0/dist/infinitegrid.min.js',
+    buttonText: '加载更多'
+  },
+  isPhotoFigcaption: false,
+  islazyloadPlugin: false,
+  isAnchor: false,
+  percent: {
+    toc: true,
+    rightside: true,
+  },
+  autoDarkmode: true
+}</script><script id="config-diff">var GLOBAL_CONFIG_SITE = {
+  title: 'CS61C 05：IEEE 754 浮点表示、舍入与误差',
+  isHighlightShrink: false,
+  isToc: true,
+  pageType: 'post'
+}</script><link href="/self/btf.css" rel="stylesheet"><link href="/self/base.css" rel="stylesheet"><link href="/self/redesign.css" rel="stylesheet"><link href="/self/contact-popup.css" rel="stylesheet"><link href="/self/elegant-code.css" rel="stylesheet"><link href="/self/line-pages.css" rel="stylesheet"><script src="https://cdn.jsdelivr.net/npm/jquery@3.6.0/dist/jquery.min.js"></script><link rel="alternate" href="/atom.xml" title="HespethornのBlog" type="application/atom+xml">
+</head><body><div id="web_bg" style="background-color: #edf2ec;"></div><div id="sidebar"><div id="menu-mask"></div><div id="sidebar-menus"><div class="avatar-img text-center"><img src="https://hespethorn.github.io/img/butterfly-icon.png" onerror="this.onerror=null;this.src='/img/avatar-chibi.png'" alt="avatar"/ loading='lazy'></div><div class="site-data text-center"><a href="/archives/"><div class="headline">文章</div><div class="length-num">908</div></a><a href="/tags/"><div class="headline">标签</div><div class="length-num">1119</div></a><a href="/categories/"><div class="headline">分类</div><div class="length-num">50</div></a></div><div class="menus_items"><div class="menus_item"><a class="site-page" href="/"><i class="fa-fw fas fa-home"></i><span> 首页</span></a></div><div class="menus_item"><a class="site-page" href="/categories/"><i class="fa-fw fas fa-layer-group"></i><span> 目录</span></a></div><div class="menus_item"><a class="site-page" href="/archives/"><i class="fa-fw fas fa-file-lines"></i><span> 归档</span></a></div><div class="menus_item"><a class="site-page" href="/tags/"><i class="fa-fw fas fa-tags"></i><span> 标签</span></a></div><div class="menus_item"><a class="site-page" href="/about/"><i class="fa-fw fas fa-user"></i><span> 关于</span></a></div><div class="menus_item"><a class="site-page" href="/portfolio/"><i class="fa-fw fas fa-id-card"></i><span> 个人主页</span></a></div><div class="menus_item"><span class="site-page group"><i class="fa-fw fas fa-envelope"></i><span> 家书</span><i class="fas fa-chevron-down"></i></span><ul class="menus_item_child"><li><a class="site-page child" href="/posts/FamilyProse/"><i class="fa-fw fas fa-book"></i><span> 父亲的与子书</span></a></li><li><a class="site-page child" href="/posts/LoveDays/"><i class="fa-fw fas fa-heart"></i><span> 给女友的情书</span></a></li></ul></div></div></div></div><div class="post" id="body-wrap"><header class="post-bg" id="page-header" style="background-image: url(/img/hero-fuhua.jpg);"><nav id="nav"><span id="blog-info"><a class="nav-site-title" href="/"><img class="site-icon" src="/img/chibi-2.png" alt="Logo" loading='lazy'><span class="site-name">HespethornのBlog</span></a><a class="nav-page-title" href="/"><span class="site-name">CS61C 05：IEEE 754 浮点表示、舍入与误差</span></a></span><div id="menus"><div id="search-button"><span class="site-page social-icon search"><i class="fas fa-search fa-fw"></i><span> 搜索</span></span></div><div class="menus_items"><div class="menus_item"><a class="site-page" href="/"><i class="fa-fw fas fa-home"></i><span> 首页</span></a></div><div class="menus_item"><a class="site-page" href="/categories/"><i class="fa-fw fas fa-layer-group"></i><span> 目录</span></a></div><div class="menus_item"><a class="site-page" href="/archives/"><i class="fa-fw fas fa-file-lines"></i><span> 归档</span></a></div><div class="menus_item"><a class="site-page" href="/tags/"><i class="fa-fw fas fa-tags"></i><span> 标签</span></a></div><div class="menus_item"><a class="site-page" href="/about/"><i class="fa-fw fas fa-user"></i><span> 关于</span></a></div><div class="menus_item"><a class="site-page" href="/portfolio/"><i class="fa-fw fas fa-id-card"></i><span> 个人主页</span></a></div><div class="menus_item"><span class="site-page group"><i class="fa-fw fas fa-envelope"></i><span> 家书</span><i class="fas fa-chevron-down"></i></span><ul class="menus_item_child"><li><a class="site-page child" href="/posts/FamilyProse/"><i class="fa-fw fas fa-book"></i><span> 父亲的与子书</span></a></li><li><a class="site-page child" href="/posts/LoveDays/"><i class="fa-fw fas fa-heart"></i><span> 给女友的情书</span></a></li></ul></div></div><div id="toggle-menu"><span class="site-page"><i class="fas fa-bars fa-fw"></i></span></div></div></nav><div class="hero-corner-mask"></div><div id="post-info"><h1 class="post-title">CS61C 05：IEEE 754 浮点表示、舍入与误差</h1><div id="post-meta"><div class="meta-firstline"><span class="post-meta-date"><i class="fa-fw post-meta-icon far fa-calendar-alt"></i><span class="post-meta-label">发表于</span><time datetime="2025-04-13T16:00:00.000Z" title="发表于 2025-04-14 00:00:00">2025-04-14</time></span><span class="post-meta-categories"><span class="post-meta-separator">|</span><i class="fas fa-inbox fa-fw post-meta-icon"></i><a class="post-meta-categories" href="/categories/CS-Fundamentals/">CS-Fundamentals</a><i class="fas fa-angle-right post-meta-separator"></i><i class="fas fa-inbox fa-fw post-meta-icon"></i><a class="post-meta-categories" href="/categories/CS-Fundamentals/CS61C/">CS61C</a></span></div><div class="meta-secondline"><span class="post-meta-separator">|</span><span class="post-meta-wordcount"><i class="far fa-file-word fa-fw post-meta-icon"></i><span class="post-meta-label">总字数:</span><span class="word-count">2.9k</span><span class="post-meta-separator">|</span><i class="far fa-clock fa-fw post-meta-icon"></i><span class="post-meta-label">阅读时长:</span><span>10分钟</span></span></div></div></div></header><main class="layout" id="content-inner"><div id="post"><article class="container post-content" id="article-container"><h2 id="一、编码字段"><a href="#一、编码字段" class="headerlink" title="一、编码字段"></a>一、编码字段</h2><p>比较 <code>0.1+0.2</code> 与 <code>0.3</code> 是否相等，牵涉的是有限表示空间如何近似无穷实数。浮点数不是带小数点的整数，误差也并非都来自程序缺陷，而是这套编码与舍入规则的必然结果。</p>
+<p>在二进制 IEEE 754 binary32 中，32 位被划成 1 位符号、8 位阶码、23 位小数域。阶码 <span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.4306em;"></span><span class="mord mathnormal">e</span></span></span></span> 取 1 至 254 时表示正规数，真实指数为 <span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.6667em;vertical-align:-0.0833em;"></span><span class="mord mathnormal">e</span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">−</span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="base"><span class="strut" style="height:0.6444em;"></span><span class="mord">127</span></span></span></span>，有效数带一个隐含最高位 1：</p>
+<p><span class="katex-display"><span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.4306em;"></span><span class="mord mathnormal">x</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:2.4em;vertical-align:-0.95em;"></span><span class="mopen">(</span><span class="mord">−</span><span class="mord">1</span><span class="mclose"><span class="mclose">)</span><span class="msupsub"><span class="vlist-t"><span class="vlist-r"><span class="vlist" style="height:0.7144em;"><span style="top:-3.113em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight">s</span></span></span></span></span></span></span></span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mord"><span class="mord">2</span><span class="msupsub"><span class="vlist-t"><span class="vlist-r"><span class="vlist" style="height:0.8641em;"><span style="top:-3.113em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mspace mtight" style="margin-right:0.1952em;"></span><span class="mord mathnormal mtight">e</span><span class="mbin mtight">−</span><span class="mord mtight">127</span></span></span></span></span></span></span></span></span><span class="mspace" style="margin-right:0.1667em;"></span><span class="minner"><span class="mopen delimcenter" style="top:0em;"><span class="delimsizing size3">(</span></span><span class="mord">1</span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">+</span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mord"><span class="mopen nulldelimiter"></span><span class="mfrac"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:1.3714em;"><span style="top:-2.314em;"><span class="pstrut" style="height:3em;"></span><span class="mord"><span class="mord"><span class="mord">2</span><span class="msupsub"><span class="vlist-t"><span class="vlist-r"><span class="vlist" style="height:0.7401em;"><span style="top:-2.989em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord mtight">23</span></span></span></span></span></span></span></span></span></span></span><span style="top:-3.23em;"><span class="pstrut" style="height:3em;"></span><span class="frac-line" style="border-bottom-width:0.04em;"></span></span><span style="top:-3.677em;"><span class="pstrut" style="height:3em;"></span><span class="mord"><span class="mord mathnormal" style="margin-right:0.10764em;">f</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.686em;"><span></span></span></span></span></span><span class="mclose nulldelimiter"></span></span><span class="mclose delimcenter" style="top:0em;"><span class="delimsizing size3">)</span></span></span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mpunct">,</span><span class="mspace" style="margin-right:2em;"></span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mord">1</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">≤</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.7719em;vertical-align:-0.136em;"></span><span class="mord mathnormal">e</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">≤</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.6444em;"></span><span class="mord">254</span></span></span></span></span></p>
+<p>这里 <span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.4306em;"></span><span class="mord mathnormal">s</span></span></span></span> 是符号位，<span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.8889em;vertical-align:-0.1944em;"></span><span class="mord mathnormal" style="margin-right:0.10764em;">f</span></span></span></span> 是 23 位小数域按无符号整数解释后的值。隐含最高位让有效数精度达到 24 位，却不必占用一个存储位。</p>
+<table>
+<thead>
+<tr>
+<th>指数域</th>
+<th>小数域</th>
+<th>含义</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>0</td>
+<td>0</td>
+<td>正&#x2F;负零</td>
+</tr>
+<tr>
+<td>0</td>
+<td>非零</td>
+<td>次正规数，无隐含 1</td>
+</tr>
+<tr>
+<td>1..254</td>
+<td>任意</td>
+<td>正规数</td>
+</tr>
+<tr>
+<td>255</td>
+<td>0</td>
+<td>正&#x2F;负无穷</td>
+</tr>
+<tr>
+<td>255</td>
+<td>非零</td>
+<td>NaN</td>
+</tr>
+</tbody></table>
+<div><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 680 200" width="100%" font-family="system-ui, sans-serif"> <rect width="680" height="200" rx="12" fill="#f7f9fc"/> <text x="340" y="27" text-anchor="middle" font-size="17" font-weight="bold" fill="#1f2933">IEEE 754 binary32 位域划分</text> <rect x="40" y="56" width="60" height="50" rx="5" fill="#fecaca"/> <rect x="106" y="56" width="220" height="50" rx="5" fill="#dbeafe"/> <rect x="332" y="56" width="308" height="50" rx="5" fill="#d1fae5"/> <text x="70" y="86" text-anchor="middle" font-size="14" fill="#1f2933">s</text> <text x="216" y="86" text-anchor="middle" font-size="14" fill="#1f2933">指数 e（8 位）</text> <text x="486" y="86" text-anchor="middle" font-size="14" fill="#1f2933">小数域 f（23 位）</text> <text x="70" y="130" text-anchor="middle" font-size="12" fill="#64748b">1 位</text> <text x="216" y="130" text-anchor="middle" font-size="12" fill="#64748b">指数偏移 127</text> <text x="486" y="130" text-anchor="middle" font-size="12" fill="#64748b">隐含最高位 1（正规数）</text> <text x="340" y="170" text-anchor="middle" font-size="13" fill="#475569">binary64 对应 1 位符号、11 位指数、52 位小数域，正常有效精度 53 位</text> </svg></div>
+
+
+
+<p><strong>浮点编码的本质是用有限位数的「符号 × 指数 × 有效数」近似实数，隐含位与指数偏移共同扩大了可表示范围与精度。</strong></p>
+<p>把两种常见格式并排比较，可以直观看到精度与范围的权衡：指数位越多，可表示范围越大；小数位越多，相对精度越高，在总宽度固定时二者相互挤压。</p>
+<table>
+<thead>
+<tr>
+<th>格式</th>
+<th>符号 &#x2F; 指数 &#x2F; 小数位</th>
+<th>有效精度</th>
+<th>指数偏移</th>
+<th>数量级范围（约）</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>binary32</td>
+<td>1 &#x2F; 8 &#x2F; 23</td>
+<td>24 位</td>
+<td>127</td>
+<td><span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.8141em;"></span><span class="mord">1</span><span class="mord"><span class="mord">0</span><span class="msupsub"><span class="vlist-t"><span class="vlist-r"><span class="vlist" style="height:0.8141em;"><span style="top:-3.063em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord mtight">−</span><span class="mord mtight">38</span></span></span></span></span></span></span></span></span></span></span></span> 到 <span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.8141em;"></span><span class="mord">1</span><span class="mord"><span class="mord">0</span><span class="msupsub"><span class="vlist-t"><span class="vlist-r"><span class="vlist" style="height:0.8141em;"><span style="top:-3.063em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord mtight">38</span></span></span></span></span></span></span></span></span></span></span></span></td>
+</tr>
+<tr>
+<td>binary64</td>
+<td>1 &#x2F; 11 &#x2F; 52</td>
+<td>53 位</td>
+<td>1023</td>
+<td><span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.8141em;"></span><span class="mord">1</span><span class="mord"><span class="mord">0</span><span class="msupsub"><span class="vlist-t"><span class="vlist-r"><span class="vlist" style="height:0.8141em;"><span style="top:-3.063em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord mtight">−</span><span class="mord mtight">308</span></span></span></span></span></span></span></span></span></span></span></span> 到 <span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.8141em;"></span><span class="mord">1</span><span class="mord"><span class="mord">0</span><span class="msupsub"><span class="vlist-t"><span class="vlist-r"><span class="vlist" style="height:0.8141em;"><span style="top:-3.063em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord mtight">308</span></span></span></span></span></span></span></span></span></span></span></span></td>
+</tr>
+</tbody></table>
+<p>binary64 的 53 位有效精度意味着它能精确表示所有不超过 <span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.8141em;"></span><span class="mord"><span class="mord">2</span><span class="msupsub"><span class="vlist-t"><span class="vlist-r"><span class="vlist" style="height:0.8141em;"><span style="top:-3.063em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord mtight">53</span></span></span></span></span></span></span></span></span></span></span></span> 的整数；超过这一界限后，相邻整数之间开始出现无法表示的空洞，这就是为什么大整数与浮点之间转换必须留意精度损失。</p>
+<h2 id="二、次正规数"><a href="#二、次正规数" class="headerlink" title="二、次正规数"></a>二、次正规数</h2><p>当指数域为 0 而小数域非零时，数值为次正规数，没有隐含最高位 1：</p>
+<p><span class="katex-display"><span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.4306em;"></span><span class="mord mathnormal">x</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:2.0574em;vertical-align:-0.686em;"></span><span class="mopen">(</span><span class="mord">−</span><span class="mord">1</span><span class="mclose"><span class="mclose">)</span><span class="msupsub"><span class="vlist-t"><span class="vlist-r"><span class="vlist" style="height:0.7144em;"><span style="top:-3.113em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight">s</span></span></span></span></span></span></span></span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mord"><span class="mord">2</span><span class="msupsub"><span class="vlist-t"><span class="vlist-r"><span class="vlist" style="height:0.8641em;"><span style="top:-3.113em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord mtight">−</span><span class="mord mtight">126</span></span></span></span></span></span></span></span></span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mord"><span class="mopen nulldelimiter"></span><span class="mfrac"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:1.3714em;"><span style="top:-2.314em;"><span class="pstrut" style="height:3em;"></span><span class="mord"><span class="mord"><span class="mord">2</span><span class="msupsub"><span class="vlist-t"><span class="vlist-r"><span class="vlist" style="height:0.7401em;"><span style="top:-2.989em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord mtight">23</span></span></span></span></span></span></span></span></span></span></span><span style="top:-3.23em;"><span class="pstrut" style="height:3em;"></span><span class="frac-line" style="border-bottom-width:0.04em;"></span></span><span style="top:-3.677em;"><span class="pstrut" style="height:3em;"></span><span class="mord"><span class="mord mathnormal" style="margin-right:0.10764em;">f</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.686em;"><span></span></span></span></span></span><span class="mclose nulldelimiter"></span></span><span class="mpunct">,</span><span class="mspace" style="margin-right:2em;"></span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mord mathnormal" style="margin-right:0.10764em;">f</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel"><span class="mrel"><span class="mord vbox"><span class="thinbox"><span class="rlap"><span class="strut" style="height:0.8889em;vertical-align:-0.1944em;"></span><span class="inner"><span class="mord"><span class="mrel"></span></span></span><span class="fix"></span></span></span></span></span><span class="mrel">=</span></span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.6444em;"></span><span class="mord">0</span></span></span></span></span></p>
+<p>次正规数让趋近零时的相邻间隔保持连续，这一性质称为渐进下溢。若没有它，最小正规数 <span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.8141em;"></span><span class="mord"><span class="mord">2</span><span class="msupsub"><span class="vlist-t"><span class="vlist-r"><span class="vlist" style="height:0.8141em;"><span style="top:-3.063em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord mtight">−</span><span class="mord mtight">126</span></span></span></span></span></span></span></span></span></span></span></span> 与 0 之间会出现一段无法表示的空隙，两个接近的正规数相减就可能直接跌成零。次正规数缩小了这段空隙，但间隔仍然有限，不代表无限精度。</p>
+<p>指数域为 255 时用于特殊值：小数域为 0 表示正负无穷，非零表示 NaN。无穷可由溢出或除以零产生；NaN 表示未定义或不可表示的结果，例如 <span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:1em;vertical-align:-0.25em;"></span><span class="mord">0/0</span></span></span></span> 或对负数开方。</p>
+<table>
+<thead>
+<tr>
+<th>实数类别</th>
+<th>指数域</th>
+<th>隐含最高位</th>
+<th>典型用途</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>正规数</td>
+<td>1..254</td>
+<td>有</td>
+<td>绝大多数浮点运算</td>
+</tr>
+<tr>
+<td>次正规数</td>
+<td>0</td>
+<td>无</td>
+<td>渐进下溢，填补近零空隙</td>
+</tr>
+<tr>
+<td>零</td>
+<td>0（小数域 0）</td>
+<td>无</td>
+<td>正负零，符号可保留下溢方向</td>
+</tr>
+<tr>
+<td>无穷</td>
+<td>255（小数域 0）</td>
+<td>—</td>
+<td>溢出、除以零</td>
+</tr>
+<tr>
+<td>NaN</td>
+<td>255（小数域非 0）</td>
+<td>—</td>
+<td>无效运算结果</td>
+</tr>
+</tbody></table>
+<h2 id="三、舍入与间隔"><a href="#三、舍入与间隔" class="headerlink" title="三、舍入与间隔"></a>三、舍入与间隔</h2><p>相邻可表示浮点数的绝对间隔随指数变化。在指数为 <span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.4306em;"></span><span class="mord mathnormal">e</span></span></span></span> 的正规数区间内，相邻数的间隔（ULP，最小可表示单位）为：</p>
+<p><span class="katex-display"><span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:1em;vertical-align:-0.25em;"></span><span class="mord">Δ</span><span class="mopen">(</span><span class="mord mathnormal">e</span><span class="mclose">)</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.8641em;"></span><span class="mord"><span class="mord">2</span><span class="msupsub"><span class="vlist-t"><span class="vlist-r"><span class="vlist" style="height:0.8641em;"><span style="top:-3.113em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mspace mtight" style="margin-right:0.1952em;"></span><span class="mord mathnormal mtight">e</span><span class="mbin mtight">−</span><span class="mord mtight">127</span><span class="mbin mtight">−</span><span class="mord mtight">23</span></span></span></span></span></span></span></span></span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.8641em;"></span><span class="mord"><span class="mord">2</span><span class="msupsub"><span class="vlist-t"><span class="vlist-r"><span class="vlist" style="height:0.8641em;"><span style="top:-3.113em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mspace mtight" style="margin-right:0.1952em;"></span><span class="mord mathnormal mtight">e</span><span class="mbin mtight">−</span><span class="mord mtight">150</span></span></span></span></span></span></span></span></span></span></span></span></span></p>
+<p>因此 1 附近与很大数字附近的精度完全不同：binary32 在 <span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.8141em;"></span><span class="mord"><span class="mord">2</span><span class="msupsub"><span class="vlist-t"><span class="vlist-r"><span class="vlist" style="height:0.8141em;"><span style="top:-3.063em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord mtight">24</span></span></span></span></span></span></span></span></span></span></span></span> 附近的间隔已变成 2，而 1 附近的间隔约为 <span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.8141em;"></span><span class="mord"><span class="mord">2</span><span class="msupsub"><span class="vlist-t"><span class="vlist-r"><span class="vlist" style="height:0.8141em;"><span style="top:-3.063em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord mtight">−</span><span class="mord mtight">23</span></span></span></span></span></span></span></span></span></span></span></span>。十进制 0.1 在二进制中是无限循环小数，无论 binary32 还是 binary64 都无法精确保存。</p>
+<p>默认舍入模式是「舍入到最近值，恰好一半时选最低有效位为偶数」（round to nearest, ties to even）。这一规则避免了向同一方向系统性偏移带来的偏差累积。</p>
+<p>与零比较时，绝对误差 <span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:1em;vertical-align:-0.25em;"></span><span class="mord">∣</span><span class="mord mathnormal">x</span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">−</span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="base"><span class="strut" style="height:1em;vertical-align:-0.25em;"></span><span class="mord accent"><span class="vlist-t"><span class="vlist-r"><span class="vlist" style="height:0.6944em;"><span style="top:-3em;"><span class="pstrut" style="height:3em;"></span><span class="mord mathnormal">x</span></span><span style="top:-3em;"><span class="pstrut" style="height:3em;"></span><span class="accent-body" style="left:-0.2222em;"><span class="mord">^</span></span></span></span></span></span></span><span class="mord">∣</span></span></span></span> 有直接意义；跨数量级比较常需要绝对容差与相对容差结合：</p>
+<p><span class="katex-display"><span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:2.363em;vertical-align:-0.936em;"></span><span class="mord"><span class="mopen nulldelimiter"></span><span class="mfrac"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:1.427em;"><span style="top:-2.314em;"><span class="pstrut" style="height:3em;"></span><span class="mord"><span class="mord">∣</span><span class="mord mathnormal">x</span><span class="mord">∣</span></span></span><span style="top:-3.23em;"><span class="pstrut" style="height:3em;"></span><span class="frac-line" style="border-bottom-width:0.04em;"></span></span><span style="top:-3.677em;"><span class="pstrut" style="height:3em;"></span><span class="mord"><span class="mord">∣</span><span class="mord mathnormal">x</span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">−</span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mord accent"><span class="vlist-t"><span class="vlist-r"><span class="vlist" style="height:0.6944em;"><span style="top:-3em;"><span class="pstrut" style="height:3em;"></span><span class="mord mathnormal">x</span></span><span style="top:-3em;"><span class="pstrut" style="height:3em;"></span><span class="accent-body" style="left:-0.2222em;"><span class="mord">^</span></span></span></span></span></span></span><span class="mord">∣</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.936em;"><span></span></span></span></span></span><span class="mclose nulldelimiter"></span></span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">≤</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.4306em;"></span><span class="mord mathnormal">ε</span></span></span></span></span></p>
+<p>但用容差替代相等会破坏相等关系的传递性：若 <span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.4831em;"></span><span class="mord mathnormal">a</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">≈</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.6944em;"></span><span class="mord mathnormal">b</span></span></span></span> 且 <span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.6944em;"></span><span class="mord mathnormal">b</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">≈</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.4306em;"></span><span class="mord mathnormal">c</span></span></span></span>，未必有 <span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.4831em;"></span><span class="mord mathnormal">a</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">≈</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.4306em;"></span><span class="mord mathnormal">c</span></span></span></span>。因此近似比较不能直接当作全序比较器使用，也不宜作为散列表的键等价判据。</p>
+<div><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 680 220" width="100%" font-family="system-ui, sans-serif"> <rect width="680" height="220" rx="12" fill="#f7f9fc"/> <text x="340" y="27" text-anchor="middle" font-size="17" font-weight="bold" fill="#1f2933">相邻可表示数与最近值舍入</text> <line x1="60" y1="100" x2="620" y2="100" stroke="#64748b" stroke-width="2"/> <circle cx="140" cy="100" r="7" fill="#dbeafe" stroke="#1d4ed8" stroke-width="2"/> <circle cx="340" cy="100" r="7" fill="#dbeafe" stroke="#1d4ed8" stroke-width="2"/> <circle cx="540" cy="100" r="7" fill="#dbeafe" stroke="#1d4ed8" stroke-width="2"/> <text x="140" y="130" text-anchor="middle" font-size="13" fill="#1f2933">x</text> <text x="340" y="130" text-anchor="middle" font-size="13" fill="#1f2933">nextafter(x)</text> <text x="540" y="130" text-anchor="middle" font-size="13" fill="#1f2933">下一个</text> <text x="240" y="88" text-anchor="middle" font-size="12" fill="#64748b">间隔 Δ</text> <text x="440" y="88" text-anchor="middle" font-size="12" fill="#64748b">间隔 Δ</text> <circle cx="240" cy="100" r="6" fill="#fecaca"/> <text x="240" y="62" text-anchor="middle" font-size="12" fill="#dc2626">恰好一半 → 选偶数位</text> <path d="M240 70 L240 90" stroke="#dc2626" stroke-width="2" fill="none"/> <polygon points="240,94 235,86 245,86" fill="#dc2626"/> <rect x="80" y="156" width="520" height="44" rx="6" fill="#fef3c7"/> <text x="340" y="183" text-anchor="middle" font-size="13" fill="#1f2933">x = 16777216 时 Δ = 2，故 x + 1 舍入回 x，而 nextafterf(x) = 16777218</text> </svg></div>
+
+
+
+<p>在向量求和之类累积运算中，加法结合律可能失效：改变并行归约树的分组方式会改变每一步的舍入路径，从而改变末位结果，而不代表任一实现违反浮点标准。</p>
+<h3 id="特殊值传播"><a href="#特殊值传播" class="headerlink" title="特殊值传播"></a>特殊值传播</h3><p>特殊值在运算中遵循一套独立规则，理解它们有助于区分「结果无定义」与「结果超出范围」。有限数除以零在默认环境下产生带符号无穷，而 <span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:1em;vertical-align:-0.25em;"></span><span class="mord">0/0</span></span></span></span>、<span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.6667em;vertical-align:-0.0833em;"></span><span class="mord">∞</span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">−</span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="base"><span class="strut" style="height:0.4306em;"></span><span class="mord">∞</span></span></span></span>、对负数开方等产生 NaN。NaN 一经参与算术就会传播，任何与 NaN 的普通有序比较（<code>&lt;</code>、<code>&lt;=</code>、<code>==</code> 等）都为假。</p>
+<div><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 680 210" width="100%" font-family="system-ui, sans-serif"> <rect width="680" height="210" rx="12" fill="#f7f9fc"/> <text x="340" y="27" text-anchor="middle" font-size="17" font-weight="bold" fill="#1f2933">特殊值运算与比较行为</text> <rect x="30" y="52" width="180" height="52" rx="6" fill="#dbeafe"/> <text x="120" y="75" text-anchor="middle" font-size="13" fill="#1f2933">有限数 ÷ 0</text> <text x="120" y="94" text-anchor="middle" font-size="12" fill="#475569">→ ±∞</text> <rect x="250" y="52" width="180" height="52" rx="6" fill="#fecaca"/> <text x="340" y="75" text-anchor="middle" font-size="13" fill="#1f2933">0/0、∞−∞</text> <text x="340" y="94" text-anchor="middle" font-size="12" fill="#475569">→ NaN</text> <rect x="470" y="52" width="180" height="52" rx="6" fill="#fef3c7"/> <text x="560" y="75" text-anchor="middle" font-size="13" fill="#1f2933">NaN 参与比较</text> <text x="560" y="94" text-anchor="middle" font-size="12" fill="#475569">有序比较全为假</text> <rect x="120" y="138" width="440" height="48" rx="6" fill="#d1fae5"/> <text x="340" y="167" text-anchor="middle" font-size="13" fill="#1f2933">判空须用 isnan / isinf，不能依赖 x == NAN 或 x != x 之外的直觉</text> </svg></div>
+
+
+
+<p>一个常见的排序缺陷是把含 NaN 的数组交给比较器：由于 NaN 与任何值（包括自身）的有序比较都为假，严格全序假设被破坏，排序结果不再可靠。工程上应在进入排序或查找前显式剔除或归置 NaN。</p>
+<table>
+<thead>
+<tr>
+<th>运算</th>
+<th>结果</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>有限数超过最大可表示值</td>
+<td>±∞</td>
+<td>上溢，可由溢出标志观察</td>
+</tr>
+<tr>
+<td>非零数小于最小次正规数</td>
+<td>次正规数或 ±0</td>
+<td>渐进下溢，末位逐步丢失</td>
+</tr>
+<tr>
+<td><span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:1em;vertical-align:-0.25em;"></span><span class="mord">0/0</span></span></span></span>、<span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.6667em;vertical-align:-0.0833em;"></span><span class="mord">∞</span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">−</span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="base"><span class="strut" style="height:0.4306em;"></span><span class="mord">∞</span></span></span></span></td>
+<td>NaN</td>
+<td>无定义的算术结果</td>
+</tr>
+<tr>
+<td><code>x == NAN</code></td>
+<td>假</td>
+<td>需用 <code>isnan(x)</code> 判定</td>
+</tr>
+<tr>
+<td><code>NAN &lt; x</code> 与 <code>NAN &gt; x</code></td>
+<td>均为假</td>
+<td>不能用普通比较建立顺序</td>
+</tr>
+</tbody></table>
+<h2 id="四、手工推导"><a href="#四、手工推导" class="headerlink" title="四、手工推导"></a>四、手工推导</h2><p><code>1.5</code> 的二进制是 <code>1.1 × 2^0</code>：符号位 <span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.4306em;"></span><span class="mord mathnormal">s</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.6444em;"></span><span class="mord">0</span></span></span></span>，真实指数 0 对应阶码 <span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.4306em;"></span><span class="mord mathnormal">e</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.6444em;"></span><span class="mord">127</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.6111em;"></span><span class="mord text"><span class="mord texttt">0x7f</span></span></span></span></span>，小数域最高位为 1 其余为 0，即 <span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.8889em;vertical-align:-0.1944em;"></span><span class="mord mathnormal" style="margin-right:0.10764em;">f</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.8141em;"></span><span class="mord"><span class="mord">2</span><span class="msupsub"><span class="vlist-t"><span class="vlist-r"><span class="vlist" style="height:0.8141em;"><span style="top:-3.063em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord mtight">22</span></span></span></span></span></span></span></span></span></span></span></span>。按位域拼接：</p>
+<p><span class="katex-display"><span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.6111em;"></span><span class="mord text"><span class="mord texttt">bits</span></span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:1em;vertical-align:-0.25em;"></span><span class="mopen">(</span><span class="mord">0</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">≪</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:1em;vertical-align:-0.25em;"></span><span class="mord">31</span><span class="mclose">)</span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mord">∣</span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mopen">(</span><span class="mord">127</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">≪</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:1.1141em;vertical-align:-0.25em;"></span><span class="mord">23</span><span class="mclose">)</span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mord">∣</span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mord"><span class="mord">2</span><span class="msupsub"><span class="vlist-t"><span class="vlist-r"><span class="vlist" style="height:0.8641em;"><span style="top:-3.113em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord mtight">22</span></span></span></span></span></span></span></span></span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.6111em;"></span><span class="mord text"><span class="mord texttt">0x3fc00000</span></span></span></span></span></span></p>
+<p>在 <span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.8141em;"></span><span class="mord"><span class="mord">2</span><span class="msupsub"><span class="vlist-t"><span class="vlist-r"><span class="vlist" style="height:0.8141em;"><span style="top:-3.063em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord mtight">24</span></span></span></span></span></span></span></span></span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.6444em;"></span><span class="mord">16777216</span></span></span></span> 附近，binary32 的指数 <span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.4306em;"></span><span class="mord mathnormal">e</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.6444em;"></span><span class="mord">150</span></span></span></span>，间隔 <span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.6833em;"></span><span class="mord">Δ</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.8141em;"></span><span class="mord"><span class="mord">2</span><span class="msupsub"><span class="vlist-t"><span class="vlist-r"><span class="vlist" style="height:0.8141em;"><span style="top:-3.063em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord mtight">150</span><span class="mbin mtight">−</span><span class="mord mtight">150</span></span></span></span></span></span></span></span></span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.6444em;"></span><span class="mord">2</span></span></span></span>，故 <code>16777216.0f + 1.0f</code> 的精确结果落在两个相邻可表示数正中，按「ties to even」舍入回原数。普通 <code>float</code> 加减在 <code>-ffast-math</code> 下可能被优化器重排，所以验证程序用 <code>volatile</code> 抑制这类变换，并在默认就近舍入模式下运行。</p>
+<h2 id="五、可运行验证"><a href="#五、可运行验证" class="headerlink" title="五、可运行验证"></a>五、可运行验证</h2><p>下面的程序先核对平台浮点格式，再检查 1.5 的位模式、大数加一的舍入结果，以及 <code>0.1+0.2</code> 与 <code>0.3</code> 的精确与容差比较。保存为 <code>example.c</code> 后运行；以下为本次 Linux x86-64 环境实际输出；示例为本课程博客的独立教学验证，不是课程项目答案。</p>
+<figure class="highlight c"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br><span class="line">18</span><br><span class="line">19</span><br><span class="line">20</span><br><span class="line">21</span><br><span class="line">22</span><br><span class="line">23</span><br></pre></td><td class="code"><pre><span class="line"><span class="meta">#<span class="keyword">include</span> <span class="string">&lt;stdio.h&gt;</span></span></span><br><span class="line"><span class="meta">#<span class="keyword">include</span> <span class="string">&lt;stdint.h&gt;</span></span></span><br><span class="line"><span class="meta">#<span class="keyword">include</span> <span class="string">&lt;inttypes.h&gt;</span></span></span><br><span class="line"><span class="meta">#<span class="keyword">include</span> <span class="string">&lt;float.h&gt;</span></span></span><br><span class="line"><span class="meta">#<span class="keyword">include</span> <span class="string">&lt;math.h&gt;</span></span></span><br><span class="line"><span class="meta">#<span class="keyword">include</span> <span class="string">&lt;string.h&gt;</span></span></span><br><span class="line"><span class="meta">#<span class="keyword">include</span> <span class="string">&lt;assert.h&gt;</span></span></span><br><span class="line"><span class="type">static</span> <span class="type">uint32_t</span> <span class="title function_">bits</span><span class="params">(<span class="type">float</span> x)</span>&#123;</span><br><span class="line">    <span class="type">uint32_t</span> b;<span class="built_in">memcpy</span>(&amp;b,&amp;x,<span class="keyword">sizeof</span> b);<span class="keyword">return</span> b;</span><br><span class="line">&#125;</span><br><span class="line"><span class="type">int</span> <span class="title function_">main</span><span class="params">(<span class="type">void</span>)</span>&#123;</span><br><span class="line">    <span class="keyword">if</span>(<span class="keyword">sizeof</span>(<span class="type">float</span>)!=<span class="number">4</span> || FLT_RADIX!=<span class="number">2</span> || FLT_MANT_DIG!=<span class="number">24</span> ||</span><br><span class="line">       DBL_MANT_DIG!=<span class="number">53</span>) &#123;<span class="built_in">puts</span>(<span class="string">&quot;unsupported float format&quot;</span>);<span class="keyword">return</span> <span class="number">2</span>;&#125;</span><br><span class="line">    <span class="built_in">printf</span>(<span class="string">&quot;1.5 bit pattern=0x%08&quot;</span> PRIx32 <span class="string">&quot;\n&quot;</span>,bits(<span class="number">1.5f</span>));</span><br><span class="line">    <span class="keyword">volatile</span> <span class="type">float</span> x=<span class="number">16777216.0f</span>,one=<span class="number">1.0f</span>;</span><br><span class="line">    <span class="type">float</span> y=x+one;</span><br><span class="line">    <span class="built_in">printf</span>(<span class="string">&quot;x=%.0f x+1=%.0f next=%.0f\n&quot;</span>,x,y,nextafterf(x,INFINITY));</span><br><span class="line">    <span class="keyword">volatile</span> <span class="type">double</span> a=<span class="number">0.1</span>,b=<span class="number">0.2</span>;</span><br><span class="line">    <span class="type">double</span> s=a+b;</span><br><span class="line">    <span class="built_in">printf</span>(<span class="string">&quot;sum=%.17g exact_equal=%d\n&quot;</span>,s,s==<span class="number">0.3</span>);</span><br><span class="line">    <span class="built_in">printf</span>(<span class="string">&quot;relative test=%d\n&quot;</span>,<span class="built_in">fabs</span>(s<span class="number">-0.3</span>)&lt;<span class="number">1e-15</span>);</span><br><span class="line">    assert(bits(<span class="number">1.5f</span>)==<span class="number">0x3fc00000u</span> &amp;&amp; x==y &amp;&amp; s!=<span class="number">0.3</span>);</span><br><span class="line">&#125;</span><br></pre></td></tr></table></figure>
+
+<figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br></pre></td><td class="code"><pre><span class="line">gcc -std=c11 -O0 -Wall -Wextra -pedantic example.c -o example -lm</span><br><span class="line">./example</span><br></pre></td></tr></table></figure>
+
+<p>在 Ubuntu 22.04、GCC 11.4.0 上编译通过，无警告，<code>assert</code> 全部通过。实际运行输出：</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br></pre></td><td class="code"><pre><span class="line">1.5 bit pattern=0x3fc00000</span><br><span class="line">x=16777216 x+1=16777216 next=16777218</span><br><span class="line">sum=0.30000000000000004 exact_equal=0</span><br><span class="line">relative test=1</span><br></pre></td></tr></table></figure>
+
+<p>逐项核验：</p>
+<table>
+<thead>
+<tr>
+<th>验证项目</th>
+<th>实际结果</th>
+<th>依据</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>bits(1.5f)</code></td>
+<td><code>0x3fc00000</code></td>
+<td><span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.4306em;"></span><span class="mord mathnormal">s</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.6444em;"></span><span class="mord">0</span></span></span></span>、<span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.4306em;"></span><span class="mord mathnormal">e</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.6444em;"></span><span class="mord">127</span></span></span></span>、<span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.8889em;vertical-align:-0.1944em;"></span><span class="mord mathnormal" style="margin-right:0.10764em;">f</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.8141em;"></span><span class="mord"><span class="mord">2</span><span class="msupsub"><span class="vlist-t"><span class="vlist-r"><span class="vlist" style="height:0.8141em;"><span style="top:-3.063em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord mtight">22</span></span></span></span></span></span></span></span></span></span></span></span></td>
+</tr>
+<tr>
+<td><code>x+1</code></td>
+<td>16777216</td>
+<td>间隔 <span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.6833em;"></span><span class="mord">Δ</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.6444em;"></span><span class="mord">2</span></span></span></span>，ties to even 舍回原数</td>
+</tr>
+<tr>
+<td><code>nextafterf(x,INFINITY)</code></td>
+<td>16777218</td>
+<td>下一个可表示数比 x 大 2</td>
+</tr>
+<tr>
+<td><code>s==0.3</code></td>
+<td>0</td>
+<td>0.1、0.2 存储时近似，相加再舍入</td>
+</tr>
+<tr>
+<td><code>fabs(s-0.3)&lt;1e-15</code></td>
+<td>1</td>
+<td>相对误差约 <span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.7278em;vertical-align:-0.0833em;"></span><span class="mord">5.6</span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">×</span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="base"><span class="strut" style="height:0.8141em;"></span><span class="mord">1</span><span class="mord"><span class="mord">0</span><span class="msupsub"><span class="vlist-t"><span class="vlist-r"><span class="vlist" style="height:0.8141em;"><span style="top:-3.063em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord mtight">−</span><span class="mord mtight">17</span></span></span></span></span></span></span></span></span></span></span></span>，在容差内</td>
+</tr>
+</tbody></table>
+<p>输出中的下一可表示数是 16777218，说明 <code>x+1</code> 舍入到原数；0.1 与 0.2 存储时已被近似，求和还可能产生新的舍入。<code>memcpy</code> 读取位表示没有违反严格别名规则。示例在默认就近舍入模式下执行，不打开 <code>-ffast-math</code>；若平台格式不同，程序会主动报告并退出。</p>
+<h2 id="六、工程边界"><a href="#六、工程边界" class="headerlink" title="六、工程边界"></a>六、工程边界</h2><table>
+<thead>
+<tr>
+<th>易错判断</th>
+<th>更准确的说法</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>用固定误差阈值替代任意等式</td>
+<td>阈值应由业务尺度、误差预算与输入不确定性推导</td>
+</tr>
+<tr>
+<td>把 NaN 比较当普通全序</td>
+<td>NaN 的普通有序比较全为假，需先 <code>isnan</code> 单独处理</td>
+</tr>
+<tr>
+<td>浮点数一律可精确比较</td>
+<td>只有 2 的幂分母等可精确表示的值才适合相等比较</td>
+</tr>
+<tr>
+<td>改变求和顺序只是性能优化</td>
+<td>有限精度下重排会改变舍入路径与末位结果</td>
+</tr>
+<tr>
+<td>以位模式解释异构机器数据</td>
+<td>序列化还需约定格式、字节序与异常编码</td>
+</tr>
+<tr>
+<td><code>calloc</code> 清零就是 0.0</td>
+<td>需确认平台零的位表示，位级清零不替代类型语义</td>
+</tr>
+</tbody></table>
+<p>一个真实的工程边界是跨语言与跨架构交换浮点数据：即使双方都遵循 IEEE 754，也要明确是 binary32 还是 binary64、字节序如何、NaN 与无穷如何编码。把这些契约写进协议，比假设「两台机器都是 IEEE 754 就能直接互通」可靠得多。</p>
+<h3 id="容差设计"><a href="#容差设计" class="headerlink" title="容差设计"></a>容差设计</h3><p>容差不是随手挑一个常数，而应来自三个来源：输入本身的测量或表示不确定性、算法每一步的舍入误差累积、以及业务上可接受的判定边界。对连乘或长链求和，误差界会随运算步数增长，固定阈值未必覆盖所有输入尺度。</p>
+<table>
+<thead>
+<tr>
+<th>场景</th>
+<th>建议判据</th>
+<th>理由</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>与零比较</td>
+<td>绝对误差 <span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:1em;vertical-align:-0.25em;"></span><span class="mord">∣</span><span class="mord mathnormal">x</span><span class="mord">∣</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">≤</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.6944em;"></span><span class="mord mathnormal" style="margin-right:0.03785em;">δ</span></span></span></span></td>
+<td>零附近相对误差失去意义</td>
+</tr>
+<tr>
+<td>跨数量级比较</td>
+<td>绝对与相对容差结合</td>
+<td>大数看相对、小数看绝对</td>
+</tr>
+<tr>
+<td>需要严格顺序</td>
+<td>先归一化再比较</td>
+<td>近似相等破坏传递性</td>
+</tr>
+<tr>
+<td>判定 NaN</td>
+<td><code>isnan(x)</code></td>
+<td>有序比较全为假</td>
+</tr>
+</tbody></table>
+<h3 id="判据核对"><a href="#判据核对" class="headerlink" title="判据核对"></a>判据核对</h3><ol>
+<li><p><strong>binary32 何时有隐含 1？</strong> 仅正规数，即指数域在 1 至 254 之间；指数域为 0 的次正规数与零没有隐含最高位。</p>
+</li>
+<li><p><strong>如何读取浮点的原始位？</strong> 用 <code>memcpy</code> 拷贝到等宽无符号整数，并先确认平台满足 <code>sizeof(float)==4</code>、<code>FLT_RADIX==2</code> 与 <code>FLT_MANT_DIG==24</code>。</p>
+</li>
+<li><p><strong>为什么并行求和可能改变末位？</strong> 加法的有限精度使重排改变舍入路径，结果差异属于标准允许范围，而非实现违规。</p>
+</li>
+</ol>
+<p><strong>浮点误差的本质是无限实数到有限可表示集合的映射必然带来失真；工程目标是让误差预算可度量、可解释，而不是幻想消除误差。</strong></p>
+<hr>
+<p><strong>相关阅读</strong>：</p>
+<ul>
+<li><a href="/posts/c61c0101/">CS61C 01：六个大思想与整数的位级表示</a></li>
+<li><a href="/posts/c61c0104/">CS61C 04：泛型与抽象数据类型的 C 实现</a></li>
+<li><a href="/posts/c61c0117/">CS61C 17：性能度量、Amdahl 定律与 SIMD</a></li>
+</ul>
+</article><div class="post-copyright"><div class="post-copyright__author"><span class="post-copyright-meta"><i class="fas fa-circle-user fa-fw"></i>文章作者: </span><span class="post-copyright-info"><a href="https://Hespethorn.github.io/">Hespethorn</a></span></div><div class="post-copyright__type"><span class="post-copyright-meta"><i class="fas fa-square-arrow-up-right fa-fw"></i>文章链接: </span><span class="post-copyright-info"><a href="https://hespethorn.github.io/posts/c61c0105/">https://hespethorn.github.io/posts/c61c0105/</a></span></div><div class="post-copyright__notice"><span class="post-copyright-meta"><i class="fas fa-circle-exclamation fa-fw"></i>版权声明: </span><span class="post-copyright-info">本博客所有文章除特别声明外，均采用 <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/" rel="external nofollow noreferrer" target="_blank">CC BY-NC-SA 4.0</a> 许可协议。转载请注明来源 <a href="https://Hespethorn.github.io" target="_blank">HespethornのBlog</a>！</span></div></div><div class="tag_share"><div class="post-meta__tag-list"><a class="post-meta__tags" href="/tags/%E5%B7%A5%E7%A8%8B%E5%AE%9E%E8%B7%B5/">工程实践</a><a class="post-meta__tags" href="/tags/%E5%8D%95%E5%85%83%E6%B5%8B%E8%AF%95/">单元测试</a><a class="post-meta__tags" href="/tags/C%E8%AF%AD%E8%A8%80/">C语言</a><a class="post-meta__tags" href="/tags/%E6%B5%AE%E7%82%B9%E6%95%B0/">浮点数</a></div><div class="post-share"><div class="social-share" data-image="https://hespethorn.github.io/img/butterfly-icon.png" data-sites="facebook,twitter,wechat,weibo,qq"></div><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/butterfly-extsrc@1.1.4/sharejs/dist/css/share.min.css" media="print" onload="this.media='all'"><script src="https://cdn.jsdelivr.net/npm/butterfly-extsrc@1.1.4/sharejs/dist/js/social-share.min.js" defer></script></div></div><nav class="pagination-post" id="pagination"><a class="pagination-related is-prev" href="/posts/a3c5e7f1/" title="JavaScript 表单交互与现代化重构：从原生弹窗到优雅交互"><img class="pagination-art" src="/img/prev-chibi.png" alt="" loading='lazy'><div class="info"><div class="info-1"><div class="info-item-1">上一篇</div><div class="info-item-2">JavaScript 表单交互与现代化重构：从原生弹窗到优雅交互</div></div><div class="info-2"><div class="info-item-1">一、引言：从需求出发1.1 典型场景设想一个最简单的交互需求：用户在输入框中填入自己的名字，点击提交按钮后，页面向用户打个招呼。 这是 Web 开发中最基础的用户交互模式——获取输入 → 处理数据 → 给出反馈。尽管需求简单，但从代码质量的角度看，实现方式却有&quot;能用&quot;和&quot;优雅&quo...</div></div></div></a><a class="pagination-related is-next" href="/posts/c423931e/" title="读写锁技术：原理、实现"><img class="pagination-art" src="/img/next-chibi.png" alt="" loading='lazy'><div class="info"><div class="info-1"><div class="info-item-1">下一篇</div><div class="info-item-2">读写锁技术：原理、实现</div></div><div class="info-2"><div class="info-item-1">一、读写锁同步模型与核心概念1.1 核心锁类型定义读写锁（Read-Write Lock）是一种细粒度并发控制机制，通过拆分锁权限解决 “读多写少” 场景下的资源竞争问题，包含两类锁：  读锁（共享锁，Shared Lock）：允许多个线程同时持有，适用于只读操作  写锁（排他锁，Exclusive Lock）：...</div></div></div></a></nav><div class="relatedPosts"><div class="headline"><i class="fas fa-thumbs-up fa-fw"></i><span>相关推荐</span></div><div class="relatedPosts-list"><a class="pagination-related" href="/posts/rn-note-08/" title="软件架构研究中的语义等价与对照公平性"><div class="cover" style="background: var(--default-bg-color)"></div><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2026-12-23</div><div class="info-item-2">软件架构研究中的语义等价与对照公平性</div></div><div class="info-2"><div class="info-item-1">在评价一种新的软件架构时，我们经常会将它与已有实现进行比较。 比较代码规模、运行性能、资源占用以及维护成本，然后尝试判断哪一种方案更加合适。 但在所有比较之前，有一个容易被忽略的问题： 两个被比较的系统，究竟是不是在解决同一个问题？ 如果它们具有不同的功能范围、不同的行为约束，或者提供不同层次的正确性保证，那么直...</div></div></div></a><a class="pagination-related" href="/posts/lang-choice-20261214/" title="从语言偏好到工程约束：读 Zig、C、Rust 与 Go 的选型思考"><div class="cover" style="background: var(--default-bg-color)"></div><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2026-12-14</div><div class="info-item-2">从语言偏好到工程约束：读 Zig、C、Rust 与 Go 的选型思考</div></div><div class="info-2"><div class="info-item-1">一、语言选型问题最近读了 Mihalis Tsoukalos 的文章 Zig, C, Rust and Go: Which One for Which Job。作者此前多次讨论 Zig 与其他系统编程语言的差异，这次则试图回答一个更实际的问题：面对不同性质的开发任务，他会如何选择语言？ 我比较认同这篇文章的出发点...</div></div></div></a><a class="pagination-related" href="/posts/csapp0117/" title="CSAPP 17：并发程序、共享状态与基础同步"><div class="cover" style="background: var(--default-bg-color)"></div><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2025-08-04</div><div class="info-item-2">CSAPP 17：并发程序、共享状态与基础同步</div></div><div class="info-2"><div class="info-item-1">一、并发与平行并发指多个活动在时间上可以重叠推进，平行则指物理资源真正同时执行。单核处理器通过上下文切换也能运行并发程序，但两个线程不会在同一时刻执行；多核处理器上，同一进程的两个线程才可能落在不同的核上并行。区分这两个概念，是讨论加速与正确性的前提。 系统编程里引入并发有两类动机：一是响应性，例如一个线程等待 ...</div></div></div></a></div></div></div><div class="aside-content" id="aside-content"><div class="post-rail"><div class="card-widget card-info text-center"><div class="avatar-img"><img src="https://hespethorn.github.io/img/butterfly-icon.png" onerror="this.onerror=null;this.src='/img/avatar-chibi.png'" alt="avatar"/ loading='lazy'></div><div class="author-info-name">Hespethorn</div><div class="site-data"><a href="/archives/"><div class="headline">文章</div><div class="length-num">908</div></a><a href="/tags/"><div class="headline">标签</div><div class="length-num">1119</div></a><a href="/categories/"><div class="headline">分类</div><div class="length-num">50</div></a></div><a id="card-info-btn" target="_blank" rel="noopener external nofollow noreferrer" href="https://github.com/Hespethorn"><i class="fab fa-github"></i><span>GitHub</span></a><div class="card-info-social-icons"><a class="social-icon" href="https://github.com/Hespethorn" rel="external nofollow noreferrer" target="_blank" title="Github"><i class="fa-brands fa-github" style="color: #24292e;"></i></a><a class="social-icon" href="mailto:17362995493@163.com" rel="external nofollow noreferrer" target="_blank" title="Email"><i class="fas fa-envelope" style="color: #007bff;"></i></a><a class="social-icon" href="#wechat" target="_blank" title="微信"><i class="fa-brands fa-weixin" style="color: #07C160;"></i></a><a class="social-icon" href="https://www.zhihu.com/people/96-40-70-62-86" rel="external nofollow noreferrer" target="_blank" title="知乎"><i class="fa-brands fa-zhihu" style="color: #0084FF;"></i></a><a class="social-icon" href="/portfolio/" target="_blank" title="主页"><i class="fas fa-house" style="color: #2f7d6d;"></i></a><a class="social-icon" href="/atom.xml" target="_blank" title="RSS"><i class="fas fa-rss" style="color: #f26522;"></i></a></div></div><div class="card-widget card-announcement"><div class="footer-other" style="display: flex; justify-content: center; align-items: center; gap: 20px;"><a href="/portfolio/" title="周成昕的个人主页"><img class="footer-image" src="/img/fox.jpg" alt="fox" style="border-radius: 50%; transition: transform 0.3s ease; width: 50px; height: 50px;" onmouseover="this.style.transform='scale(1.18)'" onmouseout="this.style.transform='scale(1)'"/ loading='lazy'></a><div class="ecg-icon"><i class="fa-solid fa-heart-pulse"></i></div><script>document.addEventListener('DOMContentLoaded', function() {
+  const heartIcon = document.querySelector('.ecg-icon .fa-heart-pulse');
+  let intervalId;
+
+  // 初始设置为每秒 70 次跳动
+  function setHeartRate(bpm) {
+    const interval = 60000 / bpm;
+    clearInterval(intervalId);
+    heartIcon.style.animation = `pulse ${interval}ms infinite`;
+    intervalId = setInterval(() => {
+      heartIcon.classList.toggle('pulse');
+    }, interval / 2);
+  }
+
+  // 初始心率 80 次/分钟
+  setHeartRate(80);
+
+  // 鼠标移入事件，设置为 100 次/分钟
+  heartIcon.parentElement.addEventListener('mouseover', function() {
+    setHeartRate(100);
+  });
+
+  // 鼠标移出事件，恢复为 70 次/分钟
+  heartIcon.parentElement.addEventListener('mouseout', function() {
+    setHeartRate(80);
+  });
+});
+// 添加关键帧动画
+const style = document.createElement('style');
+style.textContent = `
+  @keyframes pulse {
+    0% { transform: scale(1.5); }
+    50% { transform: scale(1.8); }
+    100% { transform: scale(1.5); }
+  }
+  .fa-heart-pulse {
+    color: red; /* 设置心图标为红色 */
+  }
+  .fa-heart-pulse.pulse {
+    animation: pulse;
+  }
+`;
+document.head.appendChild(style);</script><img class="footer-image" src="/img/ciwei.jpg" alt="ciwei" style="border-radius: 50%; transition: transform 0.3s ease; width: 50px; height: 50px;" onmouseover="this.style.transform='scale(1.18)'" onmouseout="this.style.transform='scale(1)'"/ loading='lazy'></div><!-- 确保显示相爱时间元素--><div class="footer-other" style="display: flex; justify-content: center; align-items: center; gap: 15px;"><div id="love-time" style="text-align: center;" data-love-since="2021-08-08T00:00:00"></div><script>// 起点统一读 _config.butterfly.yml 的 love_since，避免与首页侧栏漂移
+const loveTimeElement = document.getElementById('love-time');
+const startDate = new Date(loveTimeElement.dataset.loveSince || '2021-08-08T00:00:00');
+
+function updateLoveTime() {
+  const now = new Date();
+  const diff = now - startDate;
+
+  const seconds = Math.floor(diff / 1000) % 60;
+  const minutes = Math.floor(diff / (1000 * 60)) % 60;
+  const hours = Math.floor(diff / (1000 * 60 * 60)) % 24;
+  const days = Math.floor(diff / (1000 * 60 * 60 * 24));
+  // 使用 innerHTML 结合 <br> 实现换行
+  loveTimeElement.innerHTML = `情丝初系，相思始长<br>${days} 天 ${hours} 时 ${minutes} 分 ${seconds} 秒`;
+}
+
+// 初始调用
+updateLoveTime();
+// 每秒更新一次
+setInterval(updateLoveTime, 1000);</script></div></div><div class="sticky_layout"><div class="card-widget" id="card-toc"><div class="item-headline"><i class="fas fa-stream"></i><span>目录</span><span class="toc-percentage"></span></div><div class="toc-content is-expand"><ol class="toc"><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%B8%80%E3%80%81%E7%BC%96%E7%A0%81%E5%AD%97%E6%AE%B5"><span class="toc-number">1.</span> <span class="toc-text">一、编码字段</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%BA%8C%E3%80%81%E6%AC%A1%E6%AD%A3%E8%A7%84%E6%95%B0"><span class="toc-number">2.</span> <span class="toc-text">二、次正规数</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%B8%89%E3%80%81%E8%88%8D%E5%85%A5%E4%B8%8E%E9%97%B4%E9%9A%94"><span class="toc-number">3.</span> <span class="toc-text">三、舍入与间隔</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#%E7%89%B9%E6%AE%8A%E5%80%BC%E4%BC%A0%E6%92%AD"><span class="toc-number">3.1.</span> <span class="toc-text">特殊值传播</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E5%9B%9B%E3%80%81%E6%89%8B%E5%B7%A5%E6%8E%A8%E5%AF%BC"><span class="toc-number">4.</span> <span class="toc-text">四、手工推导</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%BA%94%E3%80%81%E5%8F%AF%E8%BF%90%E8%A1%8C%E9%AA%8C%E8%AF%81"><span class="toc-number">5.</span> <span class="toc-text">五、可运行验证</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E5%85%AD%E3%80%81%E5%B7%A5%E7%A8%8B%E8%BE%B9%E7%95%8C"><span class="toc-number">6.</span> <span class="toc-text">六、工程边界</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#%E5%AE%B9%E5%B7%AE%E8%AE%BE%E8%AE%A1"><span class="toc-number">6.1.</span> <span class="toc-text">容差设计</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#%E5%88%A4%E6%8D%AE%E6%A0%B8%E5%AF%B9"><span class="toc-number">6.2.</span> <span class="toc-text">判据核对</span></a></li></ol></li></ol></div></div><div class="card-widget card-post-series"><div class="item-headline"><i class="fa-solid fa-layer-group"></i><span>系列文章</span></div><div class="aside-list"><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/c61c0101/" title="CS61C 01：六个大思想与整数的位级表示">CS61C 01：六个大思想与整数的位级表示</a><time datetime="2025-03-30T16:00:00.000Z" title="发表于 2025-03-31 00:00:00">2025-03-31</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/c61c0102/" title="CS61C 02：C 的执行模型、指针、数组与字符串">CS61C 02：C 的执行模型、指针、数组与字符串</a><time datetime="2025-04-02T16:00:00.000Z" title="发表于 2025-04-03 00:00:00">2025-04-03</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/c61c0103/" title="CS61C 03：C 内存管理与对象生命周期">CS61C 03：C 内存管理与对象生命周期</a><time datetime="2025-04-06T16:00:00.000Z" title="发表于 2025-04-07 00:00:00">2025-04-07</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/c61c0104/" title="CS61C 04：泛型与抽象数据类型的 C 实现">CS61C 04：泛型与抽象数据类型的 C 实现</a><time datetime="2025-04-09T16:00:00.000Z" title="发表于 2025-04-10 00:00:00">2025-04-10</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/c61c0105/" title="CS61C 05：IEEE 754 浮点表示、舍入与误差">CS61C 05：IEEE 754 浮点表示、舍入与误差</a><time datetime="2025-04-13T16:00:00.000Z" title="发表于 2025-04-14 00:00:00">2025-04-14</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/c61c0106/" title="CS61C 06：RISC-V 寄存器、指令与内存数据传送">CS61C 06：RISC-V 寄存器、指令与内存数据传送</a><time datetime="2025-04-16T16:00:00.000Z" title="发表于 2025-04-17 00:00:00">2025-04-17</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/c61c0107/" title="CS61C 07：RISC-V 分支、循环与过程调用约定">CS61C 07：RISC-V 分支、循环与过程调用约定</a><time datetime="2025-04-20T16:00:00.000Z" title="发表于 2025-04-21 00:00:00">2025-04-21</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/c61c0108/" title="CS61C 08：RISC-V 指令编码与立即数重建">CS61C 08：RISC-V 指令编码与立即数重建</a><time datetime="2025-04-23T16:00:00.000Z" title="发表于 2025-04-24 00:00:00">2025-04-24</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/c61c0109/" title="CS61C 09：编译、汇编、链接与装载的完整路径">CS61C 09：编译、汇编、链接与装载的完整路径</a><time datetime="2025-04-27T16:00:00.000Z" title="发表于 2025-04-28 00:00:00">2025-04-28</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/c61c0110/" title="CS61C 10：同步数字系统与组合逻辑">CS61C 10：同步数字系统与组合逻辑</a><time datetime="2025-04-30T16:00:00.000Z" title="发表于 2025-05-01 00:00:00">2025-05-01</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/c61c0111/" title="CS61C 11：时序状态、有限状态机与 ALU">CS61C 11：时序状态、有限状态机与 ALU</a><time datetime="2025-05-04T16:00:00.000Z" title="发表于 2025-05-05 00:00:00">2025-05-05</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/c61c0112/" title="CS61C 12：RISC-V 单周期数据通路">CS61C 12：RISC-V 单周期数据通路</a><time datetime="2025-05-07T16:00:00.000Z" title="发表于 2025-05-08 00:00:00">2025-05-08</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/c61c0113/" title="CS61C 13：单周期控制信号、译码与无副作用路径">CS61C 13：单周期控制信号、译码与无副作用路径</a><time datetime="2025-05-11T16:00:00.000Z" title="发表于 2025-05-12 00:00:00">2025-05-12</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/c61c0114/" title="CS61C 14：五级流水线、数据与控制冒险">CS61C 14：五级流水线、数据与控制冒险</a><time datetime="2025-05-14T16:00:00.000Z" title="发表于 2025-05-15 00:00:00">2025-05-15</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/c61c0115/" title="CS61C 15：缓存局部性、平均访问时间与地址拆分">CS61C 15：缓存局部性、平均访问时间与地址拆分</a><time datetime="2025-05-18T16:00:00.000Z" title="发表于 2025-05-19 00:00:00">2025-05-19</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/c61c0116/" title="CS61C 16：组相联、替换策略、写策略与程序局部性">CS61C 16：组相联、替换策略、写策略与程序局部性</a><time datetime="2025-05-21T16:00:00.000Z" title="发表于 2025-05-22 00:00:00">2025-05-22</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/c61c0117/" title="CS61C 17：性能度量、Amdahl 定律与 SIMD">CS61C 17：性能度量、Amdahl 定律与 SIMD</a><time datetime="2025-05-25T16:00:00.000Z" title="发表于 2025-05-26 00:00:00">2025-05-26</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/c61c0118/" title="CS61C 18：线程级并行、共享状态与 MIMD">CS61C 18：线程级并行、共享状态与 MIMD</a><time datetime="2025-05-28T16:00:00.000Z" title="发表于 2025-05-29 00:00:00">2025-05-29</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/c61c0119/" title="CS61C 19：虚拟内存、分页、TLB 与地址转换">CS61C 19：虚拟内存、分页、TLB 与地址转换</a><time datetime="2025-06-01T16:00:00.000Z" title="发表于 2025-06-02 00:00:00">2025-06-02</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/c61c0120/" title="CS61C 20：从指令到系统的综合复盘与后续学习路径">CS61C 20：从指令到系统的综合复盘与后续学习路径</a><time datetime="2025-06-04T16:00:00.000Z" title="发表于 2025-06-05 00:00:00">2025-06-05</time></div></div></div></div><div class="card-widget card-recent-post"><div class="item-headline"><i class="fas fa-history"></i><span>最新文章</span></div><div class="aside-list"><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/classic-engineering-04/" title="从异星工厂谈工业系统的休眠唤醒机制">从异星工厂谈工业系统的休眠唤醒机制</a><time datetime="2026-12-23T16:00:00.000Z" title="发表于 2026-12-24 00:00:00">2026-12-24</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/classic-engineering-05/" title="从编译器中间表示谈具身智能的意图表达">从编译器中间表示谈具身智能的意图表达</a><time datetime="2026-12-22T16:00:00.000Z" title="发表于 2026-12-23 00:00:00">2026-12-23</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/cde-02/" title="不可变数据与状态快照">不可变数据与状态快照</a><time datetime="2026-12-22T16:00:00.000Z" title="发表于 2026-12-23 00:00:00">2026-12-23</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/design-problem-02/" title="经典程序设计与架构 02：缓存与数据库的更新顺序">经典程序设计与架构 02：缓存与数据库的更新顺序</a><time datetime="2026-12-22T16:00:00.000Z" title="发表于 2026-12-23 00:00:00">2026-12-23</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/egar-02/" title="如何利用 GitHub 构建可持久化的科研工作空间">如何利用 GitHub 构建可持久化的科研工作空间</a><time datetime="2026-12-22T16:00:00.000Z" title="发表于 2026-12-23 00:00:00">2026-12-23</time></div></div></div></div></div></div></div></main><footer id="footer"><div id="footer-wrap"><div class="footer-code-wrap"><div class="footer-elegant-code elegant-code" data-elegant-code="data-elegant-code"></div></div></div></footer></div><div id="rightside"><div id="rightside-config-hide"><button id="readmode" type="button" title="阅读模式"><i class="fas fa-book-open"></i></button><button id="darkmode" type="button" title="日间和夜间模式切换"><i class="fas fa-adjust"></i></button><button id="hide-aside-btn" type="button" title="单栏和双栏切换"><i class="fas fa-arrows-alt-h"></i></button></div><div id="rightside-config-show"><button id="rightside-config" type="button" title="设置"><i class="fas fa-cog fa-spin"></i></button><button class="close" id="mobile-toc-button" type="button" title="目录"><i class="fas fa-list-ul"></i></button><a id="to_footer" href="#footer-wrap" title="直达页脚" aria-label="直达页脚"><i class="fas fa-arrow-down"></i></a><button id="go-up" type="button" title="回到顶部"><span class="scroll-percent"></span><i class="fas fa-arrow-up"></i></button></div></div><div><script src="https://cdn.jsdelivr.net/npm/hexo-theme-butterfly@5.3.4/source/js/utils.min.js"></script><script src="https://cdn.jsdelivr.net/npm/hexo-theme-butterfly@5.3.4/source/js/main.min.js"></script><script src="https://cdn.jsdelivr.net/npm/medium-zoom@1.1.0/dist/medium-zoom.min.js"></script><script src="https://cdn.jsdelivr.net/npm/instant.page@5.2.0/instantpage.min.js" type="module"></script><div class="js-pjax"><script>(async () => {
+  const showKatex = () => {
+    document.querySelectorAll('#article-container .katex').forEach(el => el.classList.add('katex-show'))
+  }
+
+  if (!window.katex_js_css) {
+    window.katex_js_css = true
+    await btf.getCSS('https://cdn.jsdelivr.net/npm/katex@0.16.21/dist/katex.min.css')
+    if (false) {
+      await btf.getScript('https://cdn.jsdelivr.net/npm/katex@0.16.21/dist/contrib/copy-tex.min.js')
+    }
+  }
+
+  showKatex()
+})()</script><script>(() => {
+  const runMermaid = ele => {
+    window.loadMermaid = true
+    const theme = document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'default'
+
+    ele.forEach((item, index) => {
+      const mermaidSrc = item.firstElementChild
+      const mermaidThemeConfig = `%%{init:{ 'theme':'${theme}'}}%%\n`
+      const mermaidID = `mermaid-${index}`
+      const mermaidDefinition = mermaidThemeConfig + mermaidSrc.textContent
+
+      const renderFn = mermaid.render(mermaidID, mermaidDefinition)
+      const renderMermaid = svg => {
+        mermaidSrc.insertAdjacentHTML('afterend', svg)
+      }
+
+      // mermaid v9 and v10 compatibility
+      typeof renderFn === 'string' ? renderMermaid(renderFn) : renderFn.then(({ svg }) => renderMermaid(svg))
+    })
+  }
+
+  const codeToMermaid = () => {
+    const codeMermaidEle = document.querySelectorAll('pre > code.mermaid')
+    if (codeMermaidEle.length === 0) return
+
+    codeMermaidEle.forEach(ele => {
+      const preEle = document.createElement('pre')
+      preEle.className = 'mermaid-src'
+      preEle.hidden = true
+      preEle.textContent = ele.textContent
+      const newEle = document.createElement('div')
+      newEle.className = 'mermaid-wrap'
+      newEle.appendChild(preEle)
+      ele.parentNode.replaceWith(newEle)
+    })
+  }
+
+  const loadMermaid = () => {
+    if (true) codeToMermaid()
+    const $mermaid = document.querySelectorAll('#article-container .mermaid-wrap')
+    if ($mermaid.length === 0) return
+
+    const runMermaidFn = () => runMermaid($mermaid)
+    btf.addGlobalFn('themeChange', runMermaidFn, 'mermaid')
+    window.loadMermaid ? runMermaidFn() : btf.getScript('https://cdn.jsdelivr.net/npm/mermaid@11.4.1/dist/mermaid.min.js').then(runMermaidFn)
+  }
+
+  btf.addGlobalFn('encrypt', loadMermaid, 'mermaid')
+  window.pjax ? loadMermaid() : document.addEventListener('DOMContentLoaded', loadMermaid)
+})()</script><script>(() => {
+  const applyThemeDefaultsConfig = theme => {
+    if (theme === 'dark-mode') {
+      Chart.defaults.color = "rgba(255, 255, 255, 0.8)"
+      Chart.defaults.borderColor = "rgba(255, 255, 255, 0.2)"
+      Chart.defaults.scale.ticks.backdropColor = "transparent"
+    } else {
+      Chart.defaults.color = "rgba(0, 0, 0, 0.8)"
+      Chart.defaults.borderColor = "rgba(0, 0, 0, 0.1)"
+      Chart.defaults.scale.ticks.backdropColor = "transparent"
+    }
+  }
+
+  // Recursively traverse the config object and automatically apply theme-specific color schemes
+  const applyThemeConfig = (obj, theme) => {
+    if (typeof obj !== 'object' || obj === null) return
+
+    Object.keys(obj).forEach(key => {
+      const value = obj[key]
+      // If the property is an object and has theme-specific options, apply them
+      if (typeof value === 'object' && value !== null) {
+        if (value[theme]) {
+          obj[key] = value[theme] // Apply the value for the current theme
+        } else {
+          // Recursively process child objects
+          applyThemeConfig(value, theme)
+        }
+      }
+    })
+  }
+
+  const runChartJS = ele => {
+    window.loadChartJS = true
+
+    Array.from(ele).forEach((item, index) => {
+      const chartSrc = item.firstElementChild
+      const chartID = item.getAttribute('data-chartjs-id') || ('chartjs-' + index) // Use custom ID or default ID
+      const width = item.getAttribute('data-width')
+      const existingCanvas = document.getElementById(chartID)
+
+      // If a canvas already exists, remove it to avoid rendering duplicates
+      if (existingCanvas) {
+          existingCanvas.parentNode.remove()
+      }
+
+      const chartDefinition = chartSrc.textContent
+      const canvas = document.createElement('canvas')
+      canvas.id = chartID
+
+      const div = document.createElement('div')
+      div.className = 'chartjs-wrap'
+
+      if (width) {
+        div.style.width = width
+      }
+
+      div.appendChild(canvas)
+      chartSrc.insertAdjacentElement('afterend', div)
+
+      const ctx = document.getElementById(chartID).getContext('2d')
+
+      const config = JSON.parse(chartDefinition)
+
+      const theme = document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark-mode' : 'light-mode'
+
+      // Set default styles (initial setup)
+      applyThemeDefaultsConfig(theme)
+
+      // Automatically traverse the config and apply dual-mode color schemes
+      applyThemeConfig(config, theme)
+
+      new Chart(ctx, config)
+    })
+  }
+
+  const loadChartJS = () => {
+    const chartJSEle = document.querySelectorAll('#article-container .chartjs-container')
+    if (chartJSEle.length === 0) return
+
+    window.loadChartJS ? runChartJS(chartJSEle) : btf.getScript('https://cdn.jsdelivr.net/npm/chart.js@4.4.8/dist/chart.umd.min.js').then(() => runChartJS(chartJSEle))
+  }
+
+  // Listen for theme change events
+  btf.addGlobalFn('themeChange', loadChartJS, 'chartjs')
+  btf.addGlobalFn('encrypt', loadChartJS, 'chartjs')
+
+  window.pjax ? loadChartJS() : document.addEventListener('DOMContentLoaded', loadChartJS)
+})()</script></div><script data-pjax src="/self/link-loader.js"></script><script data-pjax src="/self/bubble-animation.js"></script><script data-pjax src="/self/contact-popup.js"></script><script data-pjax src="/self/elegant-code.js"></script><script data-pjax src="/self/footer-jump.js"></script><script data-pjax src="/self/home-rail-love.js"></script><script data-pjax src="/self/post-rail.js"></script><script src="https://cdn.jsdelivr.net/npm/butterfly-extsrc@1.1.4/dist/activate-power-mode.min.js"></script><script>POWERMODE.colorful = false;
+POWERMODE.shake = false;
+POWERMODE.mobile = false;
+document.body.addEventListener('input', POWERMODE);
+</script><script src="https://cdn.jsdelivr.net/npm/pjax@0.2.8/pjax.min.js"></script><script>(() => {
+  const pjaxSelectors = ["head > title","#config-diff","#body-wrap","#rightside-config-hide","#rightside-config-show",".js-pjax"]
+
+  window.pjax = new Pjax({
+    elements: 'a:not([target="_blank"]):not([href="/portfolio/"])',
+    selectors: pjaxSelectors,
+    cacheBust: false,
+    analytics: true,
+    scrollRestoration: false
+  })
+
+  const triggerPjaxFn = (val) => {
+    if (!val) return
+    Object.values(val).forEach(fn => fn())
+  }
+
+  document.addEventListener('pjax:send', () => {
+    // removeEventListener
+    btf.removeGlobalFnEvent('pjaxSendOnce')
+    btf.removeGlobalFnEvent('themeChange')
+
+    // reset readmode
+    const $bodyClassList = document.body.classList
+    if ($bodyClassList.contains('read-mode')) $bodyClassList.remove('read-mode')
+
+    triggerPjaxFn(window.globalFn.pjaxSend)
+  })
+
+  document.addEventListener('pjax:complete', () => {
+    btf.removeGlobalFnEvent('pjaxCompleteOnce')
+    document.querySelectorAll('script[data-pjax]').forEach(item => {
+      const newScript = document.createElement('script')
+      const content = item.text || item.textContent || item.innerHTML || ""
+      Array.from(item.attributes).forEach(attr => newScript.setAttribute(attr.name, attr.value))
+      newScript.appendChild(document.createTextNode(content))
+      item.parentNode.replaceChild(newScript, item)
+    })
+
+    triggerPjaxFn(window.globalFn.pjaxComplete)
+  })
+
+  document.addEventListener('pjax:error', e => {
+    if (e.request.status === 404) {
+      const usePjax = true
+      true 
+        ? (usePjax ? pjax.loadUrl('/404') : window.location.href = '/404')
+        : window.location.href = e.request.responseURL
+    }
+  })
+})()</script><div id="local-search"><div class="search-dialog"><nav class="search-nav"><span class="search-dialog-title">搜索</span><span id="loading-status"></span><button class="search-close-button"><i class="fas fa-times"></i></button></nav><div class="text-center" id="loading-database"><i class="fas fa-spinner fa-pulse"></i><span>  数据加载中</span></div><div class="search-wrap"><div id="local-search-input"><div class="local-search-box"><input class="local-search-box--input" placeholder="搜索文章" type="text"/></div></div><hr/><div id="local-search-results"></div><div id="local-search-stats-wrap"></div></div></div><div id="search-mask"></div><script src="/js/search/local-search.js"></script></div></div></body></html>

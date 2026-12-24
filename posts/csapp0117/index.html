@@ -1,0 +1,691 @@
+<!DOCTYPE html><html lang="zh-CN" data-theme="light"><head><meta charset="UTF-8"><meta http-equiv="X-UA-Compatible" content="IE=edge"><meta name="viewport" content="width=device-width, initial-scale=1.0,viewport-fit=cover"><title>CSAPP 17：并发程序、共享状态与基础同步 | HespethornのBlog</title><meta name="author" content="Hespethorn"><meta name="copyright" content="Hespethorn"><meta name="format-detection" content="telephone=no"><meta name="theme-color" content="#F4F7F4"><meta name="description" content="一、并发与平行并发指多个活动在时间上可以重叠推进，平行则指物理资源真正同时执行。单核处理器通过上下文切换也能运行并发程序，但两个线程不会在同一时刻执行；多核处理器上，同一进程的两个线程才可能落在不同的核上并行。区分这两个概念，是讨论加速与正确性的前提。 系统编程里引入并发有两类动机：一是响应性，例如一个线程等待 I&#x2F;O 时另一个线程继续处理请求；二是利用多核提升吞吐。两者都会引入共享状态">
+<meta property="og:type" content="article">
+<meta property="og:title" content="CSAPP 17：并发程序、共享状态与基础同步">
+<meta property="og:url" content="https://hespethorn.github.io/posts/csapp0117/">
+<meta property="og:site_name" content="HespethornのBlog">
+<meta property="og:description" content="一、并发与平行并发指多个活动在时间上可以重叠推进，平行则指物理资源真正同时执行。单核处理器通过上下文切换也能运行并发程序，但两个线程不会在同一时刻执行；多核处理器上，同一进程的两个线程才可能落在不同的核上并行。区分这两个概念，是讨论加速与正确性的前提。 系统编程里引入并发有两类动机：一是响应性，例如一个线程等待 I&#x2F;O 时另一个线程继续处理请求；二是利用多核提升吞吐。两者都会引入共享状态">
+<meta property="og:locale" content="zh_CN">
+<meta property="og:image" content="https://hespethorn.github.io/img/butterfly-icon.png">
+<meta property="article:published_time" content="2025-08-03T16:00:00.000Z">
+<meta property="article:modified_time" content="2026-12-24T09:33:31.763Z">
+<meta property="article:author" content="Hespethorn">
+<meta property="article:tag" content="并发">
+<meta property="article:tag" content="工程实践">
+<meta property="article:tag" content="多线程">
+<meta property="article:tag" content="C语言">
+<meta property="article:tag" content="Linux">
+<meta name="twitter:card" content="summary">
+<meta name="twitter:image" content="https://hespethorn.github.io/img/butterfly-icon.png"><script type="application/ld+json">{
+  "@context": "https://schema.org",
+  "@type": "BlogPosting",
+  "headline": "CSAPP 17：并发程序、共享状态与基础同步",
+  "url": "https://hespethorn.github.io/posts/csapp0117/",
+  "image": "https://hespethorn.github.io/img/butterfly-icon.png",
+  "datePublished": "2025-08-03T16:00:00.000Z",
+  "dateModified": "2026-12-24T09:33:31.763Z",
+  "author": [
+    {
+      "@type": "Person",
+      "name": "Hespethorn",
+      "url": "https://Hespethorn.github.io/"
+    }
+  ]
+}</script><link rel="shortcut icon" href="/img/favicon.png"><link rel="canonical" href="https://hespethorn.github.io/posts/csapp0117/"><link rel="preconnect" href="//cdn.jsdelivr.net"/><link rel="preconnect" href="//www.google-analytics.com" crossorigin=""/><meta/><meta/><meta/><!-- 引入 ECharts 库--><script src="https://cdn.jsdelivr.net/npm/echarts@5.4.3/dist/echarts.min.js"></script><link rel="stylesheet" href="/css/index.css?v=5.3.4"><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fortawesome/fontawesome-free@6.7.2/css/all.min.css"><script>
+    (() => {
+      
+    const saveToLocal = {
+      set: (key, value, ttl) => {
+        if (!ttl) return
+        const expiry = Date.now() + ttl * 86400000
+        localStorage.setItem(key, JSON.stringify({ value, expiry }))
+      },
+      get: key => {
+        const itemStr = localStorage.getItem(key)
+        if (!itemStr) return undefined
+        const { value, expiry } = JSON.parse(itemStr)
+        if (Date.now() > expiry) {
+          localStorage.removeItem(key)
+          return undefined
+        }
+        return value
+      }
+    }
+
+    window.btf = {
+      saveToLocal,
+      getScript: (url, attr = {}) => new Promise((resolve, reject) => {
+        const script = document.createElement('script')
+        script.src = url
+        script.async = true
+        Object.entries(attr).forEach(([key, val]) => script.setAttribute(key, val))
+        script.onload = script.onreadystatechange = () => {
+          if (!script.readyState || /loaded|complete/.test(script.readyState)) resolve()
+        }
+        script.onerror = reject
+        document.head.appendChild(script)
+      }),
+      getCSS: (url, id) => new Promise((resolve, reject) => {
+        const link = document.createElement('link')
+        link.rel = 'stylesheet'
+        link.href = url
+        if (id) link.id = id
+        link.onload = link.onreadystatechange = () => {
+          if (!link.readyState || /loaded|complete/.test(link.readyState)) resolve()
+        }
+        link.onerror = reject
+        document.head.appendChild(link)
+      }),
+      addGlobalFn: (key, fn, name = false, parent = window) => {
+        if (!true && key.startsWith('pjax')) return
+        const globalFn = parent.globalFn || {}
+        globalFn[key] = globalFn[key] || {}
+        globalFn[key][name || Object.keys(globalFn[key]).length] = fn
+        parent.globalFn = globalFn
+      }
+    }
+  
+      
+      const activateDarkMode = () => {
+        document.documentElement.setAttribute('data-theme', 'dark')
+        if (document.querySelector('meta[name="theme-color"]') !== null) {
+          document.querySelector('meta[name="theme-color"]').setAttribute('content', '#1E3A33')
+        }
+      }
+      const activateLightMode = () => {
+        document.documentElement.setAttribute('data-theme', 'light')
+        if (document.querySelector('meta[name="theme-color"]') !== null) {
+          document.querySelector('meta[name="theme-color"]').setAttribute('content', '#F4F7F4')
+        }
+      }
+
+      btf.activateDarkMode = activateDarkMode
+      btf.activateLightMode = activateLightMode
+
+      const theme = saveToLocal.get('theme')
+    
+          const mediaQueryDark = window.matchMedia('(prefers-color-scheme: dark)')
+          const mediaQueryLight = window.matchMedia('(prefers-color-scheme: light)')
+
+          if (theme === undefined) {
+            if (mediaQueryLight.matches) activateLightMode()
+            else if (mediaQueryDark.matches) activateDarkMode()
+            else {
+              const hour = new Date().getHours()
+              const isNight = hour <= 8 || hour >= 22
+              isNight ? activateDarkMode() : activateLightMode()
+            }
+            mediaQueryDark.addEventListener('change', () => {
+              if (saveToLocal.get('theme') === undefined) {
+                e.matches ? activateDarkMode() : activateLightMode()
+              }
+            })
+          } else {
+            theme === 'light' ? activateLightMode() : activateDarkMode()
+          }
+        
+      
+      const asideStatus = saveToLocal.get('aside-status')
+      if (asideStatus !== undefined) {
+        document.documentElement.classList.toggle('hide-aside', asideStatus === 'hide')
+      }
+    
+      
+    const detectApple = () => {
+      if (/iPad|iPhone|iPod|Macintosh/.test(navigator.userAgent)) {
+        document.documentElement.classList.add('apple')
+      }
+    }
+    detectApple()
+  
+    })()
+  </script><script async="async" src="https://www.googletagmanager.com/gtag/js?id=G-3GPB0TM8JH"></script><script>window.dataLayer = window.dataLayer || []
+function gtag(){dataLayer.push(arguments)}
+gtag('js', new Date())
+gtag('config', 'G-3GPB0TM8JH')
+btf.addGlobalFn('pjaxComplete', () => {
+  gtag('config', 'G-3GPB0TM8JH', {'page_path': window.location.pathname})
+}, 'google_analytics')
+</script><script>const GLOBAL_CONFIG = {
+  root: '/',
+  algolia: undefined,
+  localSearch: {"path":"/search.xml","preload":false,"top_n_per_article":1,"unescape":false,"languages":{"hits_empty":"未找到符合您查询的内容：${query}","hits_stats":"共找到 ${hits} 篇文章"}},
+  translate: undefined,
+  highlight: {"plugin":"highlight.js","highlightCopy":true,"highlightLang":true,"highlightHeightLimit":null,"highlightFullpage":true,"highlightMacStyle":true},
+  copy: {
+    success: '复制成功',
+    error: '复制失败',
+    noSupport: '浏览器不支持'
+  },
+  relativeDate: {
+    homepage: false,
+    post: false
+  },
+  runtime: '天',
+  dateSuffix: {
+    just: '刚刚',
+    min: '分钟前',
+    hour: '小时前',
+    day: '天前',
+    month: '个月前'
+  },
+  copyright: undefined,
+  lightbox: 'medium_zoom',
+  Snackbar: undefined,
+  infinitegrid: {
+    js: 'https://cdn.jsdelivr.net/npm/@egjs/infinitegrid@4.12.0/dist/infinitegrid.min.js',
+    buttonText: '加载更多'
+  },
+  isPhotoFigcaption: false,
+  islazyloadPlugin: false,
+  isAnchor: false,
+  percent: {
+    toc: true,
+    rightside: true,
+  },
+  autoDarkmode: true
+}</script><script id="config-diff">var GLOBAL_CONFIG_SITE = {
+  title: 'CSAPP 17：并发程序、共享状态与基础同步',
+  isHighlightShrink: false,
+  isToc: true,
+  pageType: 'post'
+}</script><link href="/self/btf.css" rel="stylesheet"><link href="/self/base.css" rel="stylesheet"><link href="/self/redesign.css" rel="stylesheet"><link href="/self/contact-popup.css" rel="stylesheet"><link href="/self/elegant-code.css" rel="stylesheet"><link href="/self/line-pages.css" rel="stylesheet"><script src="https://cdn.jsdelivr.net/npm/jquery@3.6.0/dist/jquery.min.js"></script><link rel="alternate" href="/atom.xml" title="HespethornのBlog" type="application/atom+xml">
+</head><body><div id="web_bg" style="background-color: #edf2ec;"></div><div id="sidebar"><div id="menu-mask"></div><div id="sidebar-menus"><div class="avatar-img text-center"><img src="https://hespethorn.github.io/img/butterfly-icon.png" onerror="this.onerror=null;this.src='/img/avatar-chibi.png'" alt="avatar"/ loading='lazy'></div><div class="site-data text-center"><a href="/archives/"><div class="headline">文章</div><div class="length-num">908</div></a><a href="/tags/"><div class="headline">标签</div><div class="length-num">1119</div></a><a href="/categories/"><div class="headline">分类</div><div class="length-num">50</div></a></div><div class="menus_items"><div class="menus_item"><a class="site-page" href="/"><i class="fa-fw fas fa-home"></i><span> 首页</span></a></div><div class="menus_item"><a class="site-page" href="/categories/"><i class="fa-fw fas fa-layer-group"></i><span> 目录</span></a></div><div class="menus_item"><a class="site-page" href="/archives/"><i class="fa-fw fas fa-file-lines"></i><span> 归档</span></a></div><div class="menus_item"><a class="site-page" href="/tags/"><i class="fa-fw fas fa-tags"></i><span> 标签</span></a></div><div class="menus_item"><a class="site-page" href="/about/"><i class="fa-fw fas fa-user"></i><span> 关于</span></a></div><div class="menus_item"><a class="site-page" href="/portfolio/"><i class="fa-fw fas fa-id-card"></i><span> 个人主页</span></a></div><div class="menus_item"><span class="site-page group"><i class="fa-fw fas fa-envelope"></i><span> 家书</span><i class="fas fa-chevron-down"></i></span><ul class="menus_item_child"><li><a class="site-page child" href="/posts/FamilyProse/"><i class="fa-fw fas fa-book"></i><span> 父亲的与子书</span></a></li><li><a class="site-page child" href="/posts/LoveDays/"><i class="fa-fw fas fa-heart"></i><span> 给女友的情书</span></a></li></ul></div></div></div></div><div class="post" id="body-wrap"><header class="post-bg" id="page-header" style="background-image: url(/img/hero-fuhua.jpg);"><nav id="nav"><span id="blog-info"><a class="nav-site-title" href="/"><img class="site-icon" src="/img/chibi-2.png" alt="Logo" loading='lazy'><span class="site-name">HespethornのBlog</span></a><a class="nav-page-title" href="/"><span class="site-name">CSAPP 17：并发程序、共享状态与基础同步</span></a></span><div id="menus"><div id="search-button"><span class="site-page social-icon search"><i class="fas fa-search fa-fw"></i><span> 搜索</span></span></div><div class="menus_items"><div class="menus_item"><a class="site-page" href="/"><i class="fa-fw fas fa-home"></i><span> 首页</span></a></div><div class="menus_item"><a class="site-page" href="/categories/"><i class="fa-fw fas fa-layer-group"></i><span> 目录</span></a></div><div class="menus_item"><a class="site-page" href="/archives/"><i class="fa-fw fas fa-file-lines"></i><span> 归档</span></a></div><div class="menus_item"><a class="site-page" href="/tags/"><i class="fa-fw fas fa-tags"></i><span> 标签</span></a></div><div class="menus_item"><a class="site-page" href="/about/"><i class="fa-fw fas fa-user"></i><span> 关于</span></a></div><div class="menus_item"><a class="site-page" href="/portfolio/"><i class="fa-fw fas fa-id-card"></i><span> 个人主页</span></a></div><div class="menus_item"><span class="site-page group"><i class="fa-fw fas fa-envelope"></i><span> 家书</span><i class="fas fa-chevron-down"></i></span><ul class="menus_item_child"><li><a class="site-page child" href="/posts/FamilyProse/"><i class="fa-fw fas fa-book"></i><span> 父亲的与子书</span></a></li><li><a class="site-page child" href="/posts/LoveDays/"><i class="fa-fw fas fa-heart"></i><span> 给女友的情书</span></a></li></ul></div></div><div id="toggle-menu"><span class="site-page"><i class="fas fa-bars fa-fw"></i></span></div></div></nav><div class="hero-corner-mask"></div><div id="post-info"><h1 class="post-title">CSAPP 17：并发程序、共享状态与基础同步</h1><div id="post-meta"><div class="meta-firstline"><span class="post-meta-date"><i class="fa-fw post-meta-icon far fa-calendar-alt"></i><span class="post-meta-label">发表于</span><time datetime="2025-08-03T16:00:00.000Z" title="发表于 2025-08-04 00:00:00">2025-08-04</time></span><span class="post-meta-categories"><span class="post-meta-separator">|</span><i class="fas fa-inbox fa-fw post-meta-icon"></i><a class="post-meta-categories" href="/categories/CS-Fundamentals/">CS-Fundamentals</a><i class="fas fa-angle-right post-meta-separator"></i><i class="fas fa-inbox fa-fw post-meta-icon"></i><a class="post-meta-categories" href="/categories/CS-Fundamentals/CSAPP/">CSAPP</a></span></div><div class="meta-secondline"><span class="post-meta-separator">|</span><span class="post-meta-wordcount"><i class="far fa-file-word fa-fw post-meta-icon"></i><span class="post-meta-label">总字数:</span><span class="word-count">3k</span><span class="post-meta-separator">|</span><i class="far fa-clock fa-fw post-meta-icon"></i><span class="post-meta-label">阅读时长:</span><span>9分钟</span></span></div></div></div></header><main class="layout" id="content-inner"><div id="post"><article class="container post-content" id="article-container"><h2 id="一、并发与平行"><a href="#一、并发与平行" class="headerlink" title="一、并发与平行"></a>一、并发与平行</h2><p>并发指多个活动在时间上可以重叠推进，平行则指物理资源真正同时执行。单核处理器通过上下文切换也能运行并发程序，但两个线程不会在同一时刻执行；多核处理器上，同一进程的两个线程才可能落在不同的核上并行。区分这两个概念，是讨论加速与正确性的前提。</p>
+<p>系统编程里引入并发有两类动机：一是响应性，例如一个线程等待 I&#x2F;O 时另一个线程继续处理请求；二是利用多核提升吞吐。两者都会引入共享状态，使执行顺序不再由单一程序计数器决定。并发错误的典型特征是：它常常不在每一次执行时复现，因此某一次正常输出并不能作为正确性证据。</p>
+<p><strong>同步的首要价值是维护并发语义与数据不变式，而不是单纯避免崩溃。</strong></p>
+<table>
+<thead>
+<tr>
+<th>概念</th>
+<th>关注点</th>
+<th>典型判据</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>并发</td>
+<td>多个活动可重叠</td>
+<td>执行区间在时间上有交集</td>
+</tr>
+<tr>
+<td>平行</td>
+<td>多个活动同时执行</td>
+<td>需要多个物理执行单元</td>
+</tr>
+<tr>
+<td>竞态</td>
+<td>结果依赖调度顺序</td>
+<td>是否存在未同步冲突访问</td>
+</tr>
+<tr>
+<td>同步</td>
+<td>约束交错顺序</td>
+<td>是否维持共享状态不变式</td>
+</tr>
+</tbody></table>
+<h2 id="二、线程与共享"><a href="#二、线程与共享" class="headerlink" title="二、线程与共享"></a>二、线程与共享</h2><p>线程是进程内的执行流，拥有独立的调用栈、寄存器现场与程序计数器，却与同进程的其他线程共享全局对象、堆、打开文件描述符与地址空间。共享带来通信便利，也意味着一个线程对共享对象的写入会被另一个线程观察到，且观察时机受调度与内存模型约束。</p>
+<div><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 680 250" width="100%" font-family="system-ui, sans-serif"> <rect width="680" height="250" rx="12" fill="#f7f9fc"/> <text x="340" y="27" text-anchor="middle" font-size="17" font-weight="bold" fill="#1f2933">线程的私有现场与共享资源</text> <rect x="30" y="52" width="185" height="76" rx="7" fill="#dbeafe"/> <text x="122" y="78" text-anchor="middle" font-size="14" fill="#1f2933">线程 T1</text> <text x="122" y="102" text-anchor="middle" font-size="13" fill="#475569">私有栈、寄存器</text> <rect x="30" y="146" width="185" height="76" rx="7" fill="#dbeafe"/> <text x="122" y="172" text-anchor="middle" font-size="14" fill="#1f2933">线程 T2</text> <text x="122" y="196" text-anchor="middle" font-size="13" fill="#475569">私有栈、寄存器</text> <line x1="215" y1="90" x2="285" y2="125" stroke="#64748b" stroke-width="2"/> <polygon points="292,128 280,128 285,118" fill="#64748b"/> <line x1="215" y1="184" x2="285" y2="150" stroke="#64748b" stroke-width="2"/> <polygon points="292,147 280,147 285,157" fill="#64748b"/> <rect x="295" y="100" width="355" height="76" rx="7" fill="#fef3c7"/> <text x="472" y="128" text-anchor="middle" font-size="14" fill="#1f2933">进程共享区</text> <text x="472" y="152" text-anchor="middle" font-size="13" fill="#475569">全局对象、堆、打开文件、代码段</text> <text x="340" y="238" text-anchor="middle" font-size="13" fill="#64748b">共享使通信直接，也使所有共享写入必须受同步约束</text> </svg></div>
+
+
+
+<p>因为调度顺序不受源码书写顺序保证，任何依赖「某个线程先跑完」的推断都不可靠。线程之间需要显式的完成条件，例如 <code>pthread_join</code>；调用 <code>join</code> 之后，被等待线程的写入才对主线程可见，这一 happens-before 关系可以写成：</p>
+<p><span class="katex-display"><span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:1em;vertical-align:-0.25em;"></span><span class="mord text"><span class="mord">join</span></span><span class="mopen">(</span><span class="mord"><span class="mord mathnormal">t</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3117em;"><span style="top:-2.55em;margin-left:0em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight">i</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mclose">)</span><span class="mspace"> </span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">⟹</span><span class="mspace"> </span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:1.5412em;vertical-align:-0.7912em;"></span><span class="mord text"><span class="mord">writes</span></span><span class="mopen">(</span><span class="mord"><span class="mord mathnormal">t</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3117em;"><span style="top:-2.55em;margin-left:0em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight">i</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mclose">)</span><span class="mspace"> </span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel"><span class="mop op-limits"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.5391em;"><span style="top:-2.3088em;margin-left:0em;"><span class="pstrut" style="height:3em;"></span><span class="sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord text mtight"><span class="mord mtight">hb</span></span></span></span></span><span style="top:-3em;"><span class="pstrut" style="height:3em;"></span><span><span class="mop">≺</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.7912em;"><span></span></span></span></span></span></span><span class="mspace"> </span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:1em;vertical-align:-0.25em;"></span><span class="mord text"><span class="mord">reads</span></span><span class="mopen">(</span><span class="mord text"><span class="mord">main</span></span><span class="mclose">)</span></span></span></span></span></p>
+<h3 id="私有与共享"><a href="#私有与共享" class="headerlink" title="私有与共享"></a>私有与共享</h3><p>判断一个访问是否需要同步，先要判断对象归属。下表按 POSIX 线程的通常模型列出常见资源，边界随实现细节变化，但「栈私有、堆与全局共享」是基本分工。</p>
+<table>
+<thead>
+<tr>
+<th>资源</th>
+<th>归属</th>
+<th>并发访问要求</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>局部变量、调用栈</td>
+<td>线程私有</td>
+<td>无需跨线程同步</td>
+</tr>
+<tr>
+<td>全局对象、静态变量</td>
+<td>进程共享</td>
+<td>全部访问须遵守同一同步机制</td>
+</tr>
+<tr>
+<td><code>malloc</code> 分配的堆对象</td>
+<td>进程共享</td>
+<td>若指针传给其他线程，需约定同步</td>
+</tr>
+<tr>
+<td>文件描述符</td>
+<td>进程共享</td>
+<td>共享偏移，读写需协调</td>
+</tr>
+<tr>
+<td>线程 ID <code>pthread_t</code></td>
+<td>线程标识</td>
+<td>仅在有效生命周期内使用</td>
+</tr>
+</tbody></table>
+<h2 id="三、竞争与未定义"><a href="#三、竞争与未定义" class="headerlink" title="三、竞争与未定义"></a>三、竞争与未定义</h2><p>一条源级的 <code>count++</code> 并非单一不可分动作，它至少包含读取、运算与写回三个环节。若两个线程对同一普通对象做未同步的冲突访问，且至少一方为写操作，就构成 C 语言定义的数据竞争，程序行为属于未定义行为。「丢一次更新」只是帮助理解的交错模型，并不是 C 标准对实际结果的承诺，编译器也无权被假定保留直观的机器指令序列。</p>
+<div><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 680 250" width="100%" font-family="system-ui, sans-serif"> <rect width="680" height="250" rx="12" fill="#f7f9fc"/> <text x="340" y="27" text-anchor="middle" font-size="17" font-weight="bold" fill="#1f2933">未同步交错与互斥保护</text> <text x="25" y="60" font-size="13" fill="#dc2626">未同步（概念示意，非执行程序）</text> <rect x="35" y="72" width="160" height="34" rx="5" fill="#fecaca"/> <text x="115" y="94" text-anchor="middle" font-size="13" fill="#1f2933">T1: read 0</text> <rect x="205" y="92" width="160" height="34" rx="5" fill="#fecaca"/> <text x="285" y="114" text-anchor="middle" font-size="13" fill="#1f2933">T2: read 0</text> <rect x="375" y="72" width="120" height="34" rx="5" fill="#fecaca"/> <text x="435" y="94" text-anchor="middle" font-size="13" fill="#1f2933">T1: write 1</text> <rect x="505" y="92" width="140" height="34" rx="5" fill="#fecaca"/> <text x="575" y="114" text-anchor="middle" font-size="13" fill="#1f2933">T2: write 1</text> <text x="25" y="152" font-size="13" fill="#1f2933">互斥保护</text> <rect x="35" y="166" width="110" height="36" rx="5" fill="#dbeafe"/> <text x="90" y="189" text-anchor="middle" font-size="13" fill="#1f2933">lock</text> <rect x="155" y="166" width="260" height="36" rx="5" fill="#d1fae5"/> <text x="285" y="189" text-anchor="middle" font-size="13" fill="#1f2933">read / add / write 整体不可交错</text> <rect x="425" y="166" width="110" height="36" rx="5" fill="#dbeafe"/> <text x="480" y="189" text-anchor="middle" font-size="13" fill="#1f2933">unlock</text> <text x="340" y="232" text-anchor="middle" font-size="13" fill="#475569">同一把锁界定临界区，所有访问都须遵守</text> </svg></div>
+
+
+
+<p>用抽象步骤描述一次自增的复合性：</p>
+<p><span class="katex-display"><span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:1em;vertical-align:-0.25em;"></span><span class="mord text"><span class="mord">inc</span></span><span class="mopen">(</span><span class="mord mathnormal">c</span><span class="mclose">)</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:1em;vertical-align:-0.25em;"></span><span class="mord text"><span class="mord">load</span></span><span class="mopen">(</span><span class="mord mathnormal">c</span><span class="mclose">)</span><span class="mspace"> </span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">→</span><span class="mspace"> </span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:1em;vertical-align:-0.25em;"></span><span class="mord text"><span class="mord">add</span></span><span class="mopen">(</span><span class="mord">1</span><span class="mclose">)</span><span class="mspace"> </span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">→</span><span class="mspace"> </span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:1em;vertical-align:-0.25em;"></span><span class="mord text"><span class="mord">store</span></span><span class="mopen">(</span><span class="mord mathnormal">c</span><span class="mclose">)</span></span></span></span></span></p>
+<p>若两个线程各自完整执行这三个步骤且完全交错在彼此的 <code>load</code> 与 <code>store</code> 之间，两者的写入都基于同一个旧值 0，最终只保留一次增量。这里只是解释竞态成因，不对含数据竞争的 C 程序给出任何确定输出的承诺；实际实验也不运行未同步版本。</p>
+<p><code>volatile</code> 不能提供互斥，也不建立线程间的 happens-before 关系。它只限制编译器对特定对象访问的优化，常用于硬件寄存器或信号处理标志，而不是用来保护共享计数。</p>
+<h2 id="四、互斥与不变式"><a href="#四、互斥与不变式" class="headerlink" title="四、互斥与不变式"></a>四、互斥与不变式</h2><p>互斥锁把一段临界区包起来，保证任意时刻持有同一把锁的线程数不超过一个：</p>
+<p><span class="katex-display"><span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:2.3277em;vertical-align:-1.2777em;"></span><span class="mop op-limits"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:1.05em;"><span style="top:-1.8723em;margin-left:0em;"><span class="pstrut" style="height:3.05em;"></span><span class="sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord mathnormal mtight">i</span></span></span></span><span style="top:-3.05em;"><span class="pstrut" style="height:3.05em;"></span><span><span class="mop op-symbol large-op">∑</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:1.2777em;"><span></span></span></span></span></span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mord">1</span><span class="mopen">[</span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mord"><span class="mord text"><span class="mord">thread</span></span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3117em;"><span style="top:-2.55em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight">i</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mspace"> </span><span class="mord text"><span class="mord">holds</span></span><span class="mspace"> </span><span class="mord mathnormal">μ</span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mclose">]</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">≤</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.6444em;"></span><span class="mord">1</span></span></span></span></span></p>
+<p>更关键的是锁保护的对象是「不变式」而不是单个变量。若不变式跨越两个字段（例如队列的 <code>head</code>、<code>tail</code> 与 <code>count</code> 之间满足一致关系），就必须用同一把锁把它们的读写纳入同一临界区；分别给每个字段配一把独立锁，并不能保证读取时看到一致的组合状态。</p>
+<h3 id="临界区粒度"><a href="#临界区粒度" class="headerlink" title="临界区粒度"></a>临界区粒度</h3><p>锁持有时间过短会破坏语义完整性，过长则让其他线程排队等待、降低并行度。合理的做法是把与共享状态无关的纯计算移到锁外，只在读写共享对象时持锁，同时确保临界区内不调用可能再次获取同锁或语义不受约束的回调。</p>
+<table>
+<thead>
+<tr>
+<th>同步工具</th>
+<th>用途</th>
+<th>限制</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>mutex</td>
+<td>保护复合临界区</td>
+<td>需要所有访问遵守同一约束</td>
+</tr>
+<tr>
+<td>atomic</td>
+<td>对特定原子对象使用受定义操作</td>
+<td>不自动维护多个对象组成的不变式</td>
+</tr>
+<tr>
+<td>semaphore</td>
+<td>表示可用资源许可</td>
+<td>需要正确安排等待和释放</td>
+</tr>
+<tr>
+<td>join</td>
+<td>等待线程结束</td>
+<td>不能修复运行期间已经发生的数据竞争</td>
+</tr>
+</tbody></table>
+<h3 id="原子与互斥"><a href="#原子与互斥" class="headerlink" title="原子与互斥"></a>原子与互斥</h3><p>C11 的 <code>_Atomic</code> 与 <code>atomic_fetch_add</code> 为单个原子对象提供受标准定义的读改写操作，语义上等价于不可分割的更新：</p>
+<p><span class="katex-display"><span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:1.06em;vertical-align:-0.31em;"></span><span class="mord text"><span class="mord">atomic_fetch_add</span></span><span class="mopen">(</span><span class="mord">&amp;</span><span class="mord mathnormal">c</span><span class="mpunct">,</span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mord">1</span><span class="mclose">)</span><span class="mspace"> </span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">:</span><span class="mspace"> </span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.4306em;"></span><span class="mord mathnormal">c</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">←</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.6667em;vertical-align:-0.0833em;"></span><span class="mord mathnormal">c</span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">+</span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="base"><span class="strut" style="height:0.6833em;"></span><span class="mord">1</span><span class="mspace"> </span><span class="mord text"><span class="mord cjk_fallback">（原子）</span></span></span></span></span></span></p>
+<p>对于「只有一个计数器」的场景，原子操作通常比互斥锁更直接，也避免了加锁开销。但它只保证单个对象的原子性，无法维护跨多个对象的不变式；当更新同时涉及计数、链表指针与状态标志时，仍需互斥锁把整个临界区包起来。选择哪种工具，取决于不变式覆盖的范围，而不是单纯追求性能。</p>
+<h2 id="五、计数推演"><a href="#五、计数推演" class="headerlink" title="五、计数推演"></a>五、计数推演</h2><p>本实验启动 4 个线程，每个线程在互斥保护下执行 5000 次计数增加。若所有自增都被正确串行化，独立预期值由线程数与每线程操作数直接给出：</p>
+<p><span class="katex-display"><span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.6833em;"></span><span class="mord mathnormal" style="margin-right:0.10903em;">N</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.7667em;vertical-align:-0.0833em;"></span><span class="mord mathnormal" style="margin-right:0.13889em;">T</span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">×</span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="base"><span class="strut" style="height:0.6944em;"></span><span class="mord mathnormal" style="margin-right:0.03148em;">k</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.7278em;vertical-align:-0.0833em;"></span><span class="mord">4</span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">×</span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="base"><span class="strut" style="height:0.6444em;"></span><span class="mord">5000</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.6444em;"></span><span class="mord">20000</span></span></span></span></span></p>
+<p>主线程 <code>pthread_join</code> 全部线程之后再读取 <code>count</code>，以获得读取前的完成条件；若在线程仍在运行时读取，即使加了锁也只能得到某一时刻的中间值，而不是最终总数。</p>
+<div><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 680 210" width="100%" font-family="system-ui, sans-serif"> <rect width="680" height="210" rx="12" fill="#f7f9fc"/> <text x="340" y="27" text-anchor="middle" font-size="17" font-weight="bold" fill="#1f2933">多线程累加与 join 完成条件</text> <rect x="30" y="52" width="140" height="42" rx="7" fill="#dbeafe"/> <text x="100" y="78" text-anchor="middle" font-size="13" fill="#1f2933">T1: 5000 次 ++</text> <rect x="30" y="102" width="140" height="42" rx="7" fill="#dbeafe"/> <text x="100" y="128" text-anchor="middle" font-size="13" fill="#1f2933">T2: 5000 次 ++</text> <rect x="30" y="152" width="140" height="42" rx="7" fill="#dbeafe"/> <text x="100" y="178" text-anchor="middle" font-size="13" fill="#1f2933">T3 / T4: 各 5000</text> <line x1="170" y1="73" x2="255" y2="115" stroke="#64748b" stroke-width="2"/> <polygon points="262,119 250,118 255,108" fill="#64748b"/> <line x1="170" y1="123" x2="255" y2="123" stroke="#64748b" stroke-width="2"/> <polygon points="262,123 252,118 252,128" fill="#64748b"/> <line x1="170" y1="173" x2="255" y2="131" stroke="#64748b" stroke-width="2"/> <polygon points="262,127 250,128 255,138" fill="#64748b"/> <rect x="265" y="96" width="175" height="54" rx="7" fill="#fef3c7"/> <text x="352" y="119" text-anchor="middle" font-size="13" fill="#1f2933">mutex 保护 count</text> <text x="352" y="139" text-anchor="middle" font-size="12" fill="#475569">read / add / write</text> <line x1="440" y1="123" x2="490" y2="123" stroke="#64748b" stroke-width="2"/> <polygon points="497,123 487,118 487,128" fill="#64748b"/> <rect x="500" y="96" width="155" height="54" rx="7" fill="#d1fae5"/> <text x="577" y="119" text-anchor="middle" font-size="13" fill="#1f2933">join 全部线程</text> <text x="577" y="139" text-anchor="middle" font-size="12" fill="#475569">主线程读取 = 20000</text> </svg></div>
+
+
+
+<h3 id="锁竞争代价"><a href="#锁竞争代价" class="headerlink" title="锁竞争代价"></a>锁竞争代价</h3><p>互斥保证正确性，却把同一把锁保护的临界区串行化。若有 <span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.6833em;"></span><span class="mord mathnormal" style="margin-right:0.13889em;">T</span></span></span></span> 个线程反复争用同一把锁，每次临界区执行时间为 <span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.4306em;"></span><span class="mord mathnormal" style="margin-right:0.1132em;">τ</span></span></span></span>，那么这部分工作的吞吐上界不会随核数线性增长，反而可能因缓存行在核间来回迁移而下降。</p>
+<table>
+<thead>
+<tr>
+<th>策略</th>
+<th>正确性前提</th>
+<th>对竞争的影响</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>单一全局锁</td>
+<td>实现简单，覆盖全部共享状态</td>
+<td>线程数增加时争用集中</td>
+</tr>
+<tr>
+<td>按对象分片加锁</td>
+<td>不同分片无共享不变式</td>
+<td>分散热点，但跨片操作需额外协议</td>
+</tr>
+<tr>
+<td>线程私有累加再合并</td>
+<td>最终结果可结合且结合律成立</td>
+<td>临界区次数大幅减少</td>
+</tr>
+</tbody></table>
+<p>把 4 个线程的 5000 次自增全部放进同一把锁，是为了让核验逻辑清晰；这并不代表它是高吞吐场景下的最优设计。</p>
+<h2 id="六、实测核验"><a href="#六、实测核验" class="headerlink" title="六、实测核验"></a>六、实测核验</h2><p>下面程序用一把静态初始化的互斥锁保护 <code>count</code>，4 个 worker 各累加 5000 次，主线程在 <code>pthread_join</code> 后核验总数并销毁锁。</p>
+<p><strong>demo.c</strong></p>
+<figure class="highlight c"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br><span class="line">18</span><br><span class="line">19</span><br><span class="line">20</span><br><span class="line">21</span><br><span class="line">22</span><br><span class="line">23</span><br><span class="line">24</span><br></pre></td><td class="code"><pre><span class="line"><span class="meta">#<span class="keyword">include</span> <span class="string">&lt;pthread.h&gt;</span></span></span><br><span class="line"><span class="meta">#<span class="keyword">include</span> <span class="string">&lt;stdio.h&gt;</span></span></span><br><span class="line"><span class="meta">#<span class="keyword">include</span> <span class="string">&lt;stdint.h&gt;</span></span></span><br><span class="line"><span class="meta">#<span class="keyword">include</span> <span class="string">&lt;inttypes.h&gt;</span></span></span><br><span class="line"><span class="meta">#<span class="keyword">include</span> <span class="string">&lt;stdlib.h&gt;</span></span></span><br><span class="line"><span class="type">static</span> <span class="type">pthread_mutex_t</span> mu=PTHREAD_MUTEX_INITIALIZER;</span><br><span class="line"><span class="type">static</span> <span class="type">uint64_t</span> count=<span class="number">0</span>;</span><br><span class="line"><span class="type">static</span> <span class="type">void</span> *<span class="title function_">worker</span><span class="params">(<span class="type">void</span> *unused)</span>&#123;</span><br><span class="line">    (<span class="type">void</span>)unused;</span><br><span class="line">    <span class="keyword">for</span>(<span class="type">int</span> i=<span class="number">0</span>;i&lt;<span class="number">5000</span>;i++)&#123;</span><br><span class="line">        <span class="keyword">if</span>(pthread_mutex_lock(&amp;mu))<span class="built_in">abort</span>();</span><br><span class="line">        count++;</span><br><span class="line">        <span class="keyword">if</span>(pthread_mutex_unlock(&amp;mu))<span class="built_in">abort</span>();</span><br><span class="line">    &#125;</span><br><span class="line">    <span class="keyword">return</span> <span class="literal">NULL</span>;</span><br><span class="line">&#125;</span><br><span class="line"><span class="type">int</span> <span class="title function_">main</span><span class="params">(<span class="type">void</span>)</span>&#123;</span><br><span class="line">    <span class="type">pthread_t</span> t[<span class="number">4</span>];</span><br><span class="line">    <span class="keyword">for</span>(<span class="type">int</span> i=<span class="number">0</span>;i&lt;<span class="number">4</span>;i++)<span class="keyword">if</span>(pthread_create(&amp;t[i],<span class="literal">NULL</span>,worker,<span class="literal">NULL</span>))<span class="built_in">abort</span>();</span><br><span class="line">    <span class="keyword">for</span>(<span class="type">int</span> i=<span class="number">0</span>;i&lt;<span class="number">4</span>;i++)<span class="keyword">if</span>(pthread_join(t[i],<span class="literal">NULL</span>))<span class="built_in">abort</span>();</span><br><span class="line">    <span class="built_in">printf</span>(<span class="string">&quot;threads=4 per-thread=5000 count=%&quot;</span> PRIu64 <span class="string">&quot;\n&quot;</span>,count);</span><br><span class="line">    <span class="keyword">if</span>(pthread_mutex_destroy(&amp;mu))<span class="built_in">abort</span>();</span><br><span class="line">    <span class="keyword">return</span> count==<span class="number">20000</span>?<span class="number">0</span>:<span class="number">1</span>;</span><br><span class="line">&#125;</span><br></pre></td></tr></table></figure>
+
+<p><strong>复现命令</strong></p>
+<figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br></pre></td><td class="code"><pre><span class="line">gcc -std=c11 -O2 -Wall -Wextra -Werror -pthread demo.c -o demo</span><br><span class="line">./demo</span><br></pre></td></tr></table></figure>
+
+<p><strong>实际输出</strong>（本次环境的结果，不是跨平台普遍保证）</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br></pre></td><td class="code"><pre><span class="line"><span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.7778em;vertical-align:-0.1944em;"></span><span class="mord mathnormal" style="margin-right:0.03588em;">g</span><span class="mord mathnormal">cc</span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">−</span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="base"><span class="strut" style="height:0.6944em;"></span><span class="mord mathnormal">s</span><span class="mord mathnormal">t</span><span class="mord mathnormal">d</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.7278em;vertical-align:-0.0833em;"></span><span class="mord mathnormal">c</span><span class="mord">11</span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">−</span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="base"><span class="strut" style="height:0.7667em;vertical-align:-0.0833em;"></span><span class="mord mathnormal" style="margin-right:0.02778em;">O</span><span class="mord">2</span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">−</span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="base"><span class="strut" style="height:0.7778em;vertical-align:-0.0833em;"></span><span class="mord mathnormal">Wa</span><span class="mord mathnormal" style="margin-right:0.01968em;">ll</span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">−</span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="base"><span class="strut" style="height:0.7667em;vertical-align:-0.0833em;"></span><span class="mord mathnormal" style="margin-right:0.13889em;">W</span><span class="mord mathnormal">e</span><span class="mord mathnormal">x</span><span class="mord mathnormal">t</span><span class="mord mathnormal" style="margin-right:0.02778em;">r</span><span class="mord mathnormal">a</span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">−</span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="base"><span class="strut" style="height:0.7667em;vertical-align:-0.0833em;"></span><span class="mord mathnormal" style="margin-right:0.13889em;">W</span><span class="mord mathnormal" style="margin-right:0.02778em;">error</span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">−</span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="base"><span class="strut" style="height:0.8889em;vertical-align:-0.1944em;"></span><span class="mord mathnormal">pt</span><span class="mord mathnormal">h</span><span class="mord mathnormal">re</span><span class="mord mathnormal">a</span><span class="mord mathnormal">dd</span><span class="mord mathnormal">e</span><span class="mord mathnormal">m</span><span class="mord mathnormal">o</span><span class="mord">.</span><span class="mord mathnormal">c</span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">−</span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="base"><span class="strut" style="height:0.7335em;vertical-align:-0.0391em;"></span><span class="mord mathnormal">o</span><span class="mord mathnormal">d</span><span class="mord mathnormal">e</span><span class="mord mathnormal">m</span><span class="mord mathnormal">o</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">&lt;</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:1em;vertical-align:-0.25em;"></span><span class="mord">/</span><span class="mord mathnormal">s</span><span class="mord mathnormal">p</span><span class="mord mathnormal">an</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">&gt;&lt;</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.7335em;vertical-align:-0.0391em;"></span><span class="mord mathnormal">b</span><span class="mord mathnormal" style="margin-right:0.02778em;">r</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">&gt;&lt;</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.8889em;vertical-align:-0.1944em;"></span><span class="mord mathnormal">s</span><span class="mord mathnormal">p</span><span class="mord mathnormal">an</span><span class="mord mathnormal">c</span><span class="mord mathnormal" style="margin-right:0.01968em;">l</span><span class="mord mathnormal">a</span><span class="mord mathnormal">ss</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.7335em;vertical-align:-0.0391em;"></span><span class="mord">&quot;</span><span class="mord mathnormal" style="margin-right:0.01968em;">l</span><span class="mord mathnormal">in</span><span class="mord mathnormal">e</span><span class="mord">&quot;</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">&gt;&lt;</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:1em;vertical-align:-0.25em;"></span><span class="mord">/</span><span class="mord mathnormal">s</span><span class="mord mathnormal">p</span><span class="mord mathnormal">an</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">&gt;&lt;</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.7335em;vertical-align:-0.0391em;"></span><span class="mord mathnormal">b</span><span class="mord mathnormal" style="margin-right:0.02778em;">r</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">&gt;&lt;</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.8889em;vertical-align:-0.1944em;"></span><span class="mord mathnormal">s</span><span class="mord mathnormal">p</span><span class="mord mathnormal">an</span><span class="mord mathnormal">c</span><span class="mord mathnormal" style="margin-right:0.01968em;">l</span><span class="mord mathnormal">a</span><span class="mord mathnormal">ss</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.7335em;vertical-align:-0.0391em;"></span><span class="mord">&quot;</span><span class="mord mathnormal" style="margin-right:0.01968em;">l</span><span class="mord mathnormal">in</span><span class="mord mathnormal">e</span><span class="mord">&quot;</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">&gt;</span></span></span></span> ./demo</span><br><span class="line">threads=4 per-thread=5000 count=20000</span><br></pre></td></tr></table></figure>
+
+<p>逐项核验：</p>
+<table>
+<thead>
+<tr>
+<th>验证项目</th>
+<th>实际结果</th>
+<th>依据</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>threads</code></td>
+<td>4</td>
+<td><code>pthread_create</code> 创建 4 个 worker</td>
+</tr>
+<tr>
+<td><code>per-thread</code></td>
+<td>5000</td>
+<td>每线程循环 5000 次加锁自增</td>
+</tr>
+<tr>
+<td><code>count</code></td>
+<td>20000</td>
+<td>互斥保护下串行累加，<span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.7278em;vertical-align:-0.0833em;"></span><span class="mord">4</span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">×</span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="base"><span class="strut" style="height:0.6444em;"></span><span class="mord">5000</span></span></span></span></td>
+</tr>
+<tr>
+<td>完成条件</td>
+<td>满足</td>
+<td>主线程 <code>pthread_join</code> 后读取</td>
+</tr>
+</tbody></table>
+<p>结果符合 <span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.6444em;"></span><span class="mord">20000</span></span></span></span> 的独立预期。代码没有执行故意制造数据竞争的 C 版本，因此不报告丢失更新率，也不假设不受保护版本会产生某一特定输出。单次运行通过只是对本次执行的检查；同步正确性还依赖所有访问遵守相同机制，需要更多证据时应增加并发组合测试并审查所有共享状态路径，而不是仅提高运行次数。</p>
+<h2 id="七、工程边界"><a href="#七、工程边界" class="headerlink" title="七、工程边界"></a>七、工程边界</h2><p>并发程序的缺陷往往不在单次执行中显现，以下几类误判尤其常见。</p>
+<table>
+<thead>
+<tr>
+<th>易错判断</th>
+<th>更准确的说法</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>++</code> 是 C 语言的原子操作</td>
+<td>复合读改写，未同步冲突访问构成数据竞争</td>
+</tr>
+<tr>
+<td><code>volatile</code> 可作线程同步</td>
+<td>不提供互斥，也不建立 happens-before</td>
+</tr>
+<tr>
+<td>只锁写操作、放开读取即可</td>
+<td>读者同样需受同步约束，否则可能读到不一致状态</td>
+</tr>
+<tr>
+<td>用 <code>sleep</code> 等待线程完成</td>
+<td>只有 <code>join</code> 等机制提供完成条件</td>
+</tr>
+<tr>
+<td>两个字段各配一把锁即保证一致</td>
+<td>跨字段不变式需由同一临界区维护</td>
+</tr>
+<tr>
+<td>单次运行正确即证明同步无误</td>
+<td>需审查全部共享路径并结合组合测试</td>
+</tr>
+</tbody></table>
+<p>审查一段并发代码时，我会先列出所有共享对象及跨越它们的不变式，再逐一确认读路径与写路径是否都落在同一把锁或同一套原子协议之下，最后核对完成条件是否由 <code>join</code>、条件等待等显式机制给出。只有这三步都对得上，运行输出才具有可解释性；单靠反复执行同一组输入，无法覆盖调度空间。</p>
+<p><strong>并发正确性来自明确定义共享对象与不变式，并让所有访问遵守同一同步机制；性能讨论必须建立在这一基础之上。</strong></p>
+<hr>
+<p><strong>相关阅读</strong>：</p>
+<ul>
+<li><a href="/posts/csapp0114/">CSAPP 14：进程、多任务与异常控制流</a></li>
+<li><a href="/posts/csapp0116/">CSAPP 16：网络编程：字节流、套接字与应用协议</a></li>
+<li><a href="/posts/csapp0118/">CSAPP 18：高级同步、条件变量与线程级并行</a></li>
+</ul>
+</article><div class="post-copyright"><div class="post-copyright__author"><span class="post-copyright-meta"><i class="fas fa-circle-user fa-fw"></i>文章作者: </span><span class="post-copyright-info"><a href="https://Hespethorn.github.io/">Hespethorn</a></span></div><div class="post-copyright__type"><span class="post-copyright-meta"><i class="fas fa-square-arrow-up-right fa-fw"></i>文章链接: </span><span class="post-copyright-info"><a href="https://hespethorn.github.io/posts/csapp0117/">https://hespethorn.github.io/posts/csapp0117/</a></span></div><div class="post-copyright__notice"><span class="post-copyright-meta"><i class="fas fa-circle-exclamation fa-fw"></i>版权声明: </span><span class="post-copyright-info">本博客所有文章除特别声明外，均采用 <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/" rel="external nofollow noreferrer" target="_blank">CC BY-NC-SA 4.0</a> 许可协议。转载请注明来源 <a href="https://Hespethorn.github.io" target="_blank">HespethornのBlog</a>！</span></div></div><div class="tag_share"><div class="post-meta__tag-list"><a class="post-meta__tags" href="/tags/%E5%B9%B6%E5%8F%91/">并发</a><a class="post-meta__tags" href="/tags/%E5%B7%A5%E7%A8%8B%E5%AE%9E%E8%B7%B5/">工程实践</a><a class="post-meta__tags" href="/tags/%E5%A4%9A%E7%BA%BF%E7%A8%8B/">多线程</a><a class="post-meta__tags" href="/tags/C%E8%AF%AD%E8%A8%80/">C语言</a><a class="post-meta__tags" href="/tags/Linux/">Linux</a></div><div class="post-share"><div class="social-share" data-image="https://hespethorn.github.io/img/butterfly-icon.png" data-sites="facebook,twitter,wechat,weibo,qq"></div><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/butterfly-extsrc@1.1.4/sharejs/dist/css/share.min.css" media="print" onload="this.media='all'"><script src="https://cdn.jsdelivr.net/npm/butterfly-extsrc@1.1.4/sharejs/dist/js/social-share.min.js" defer></script></div></div><nav class="pagination-post" id="pagination"><a class="pagination-related is-prev" href="/posts/csapp0116/" title="CSAPP 16：网络编程：字节流、套接字与应用协议"><img class="pagination-art" src="/img/prev-chibi.png" alt="" loading='lazy'><div class="info"><div class="info-1"><div class="info-item-1">上一篇</div><div class="info-item-2">CSAPP 16：网络编程：字节流、套接字与应用协议</div></div><div class="info-2"><div class="info-item-1">一、端点与分层普通程序用系统级读写访问本地文件，网络通信同样使用文件描述符，但网络资源并不是一份可以随意 lseek 的静态文件。要写出正确的网络程序，必须区分通信端点、连接、可靠字节流与应用协议这几个层次，避免把传输层提供的保证扩大为整个系统的保证。 一次连接通常由主机地址与端口号共同标识通信端点。地址解析负责...</div></div></div></a><a class="pagination-related is-next" href="/posts/cd7a1e2a/" title="基于Trie树的词频统计与前缀匹配"><img class="pagination-art" src="/img/next-chibi.png" alt="" loading='lazy'><div class="info"><div class="info-1"><div class="info-item-1">下一篇</div><div class="info-item-2">基于Trie树的词频统计与前缀匹配</div></div><div class="info-2"><div class="info-item-1">一、为什么需要 Trie 树？—— 先搞懂核心价值在开始写代码前，我们先明确 Trie 树的 “不可替代性”：   简单说：如果你的需求涉及 “前缀”（如输入 “app” 要提示 “apple”“application”），Trie 树是最优解之一。 本文实现的 Trie 树将包含以下核心功能：  单词插入（自动...</div></div></div></a></nav><div class="relatedPosts"><div class="headline"><i class="fas fa-thumbs-up fa-fw"></i><span>相关推荐</span></div><div class="relatedPosts-list"><a class="pagination-related" href="/posts/csapp0118/" title="CSAPP 18：高级同步、条件变量与线程级并行"><div class="cover" style="background: var(--default-bg-color)"></div><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2025-08-07</div><div class="info-item-2">CSAPP 18：高级同步、条件变量与线程级并行</div></div><div class="info-2"><div class="info-item-1">一、条件等待只依赖互斥锁时，线程若发现条件暂时不满足，只能反复加锁、检查、解锁，把 CPU 消耗在无效轮询上。条件变量把「等待某个条件」与「释放互斥锁」协调起来：调用 pthread_cond_wait 时原子地释放锁并进入等待，被唤醒后重新持有锁，再由调用方复查谓词。 条件变量协调的是由共享状态定义的谓词，而不...</div></div></div></a><a class="pagination-related" href="/posts/c61c0118/" title="CS61C 18：线程级并行、共享状态与 MIMD"><div class="cover" style="background: var(--default-bg-color)"></div><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2025-05-29</div><div class="info-item-2">CS61C 18：线程级并行、共享状态与 MIMD</div></div><div class="info-2"><div class="info-item-1">一、并发与并行并发指多个进行中的任务在时间上交错推进，并行指多个执行资源同时开展操作。单核处理器通过时间片切换可以并发执行多个线程，却未必存在物理并行；多核处理器则能让不同线程真正同时运行。 从 Flynn 分类看，MIMD（多指令流多数据流）允许不同执行单元各自取指、处理不同数据，典型多核 CPU 即属此类。S...</div></div></div></a><a class="pagination-related" href="/posts/csapp0116/" title="CSAPP 16：网络编程：字节流、套接字与应用协议"><div class="cover" style="background: var(--default-bg-color)"></div><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2025-07-31</div><div class="info-item-2">CSAPP 16：网络编程：字节流、套接字与应用协议</div></div><div class="info-2"><div class="info-item-1">一、端点与分层普通程序用系统级读写访问本地文件，网络通信同样使用文件描述符，但网络资源并不是一份可以随意 lseek 的静态文件。要写出正确的网络程序，必须区分通信端点、连接、可靠字节流与应用协议这几个层次，避免把传输层提供的保证扩大为整个系统的保证。 一次连接通常由主机地址与端口号共同标识通信端点。地址解析负责...</div></div></div></a></div></div></div><div class="aside-content" id="aside-content"><div class="post-rail"><div class="card-widget card-info text-center"><div class="avatar-img"><img src="https://hespethorn.github.io/img/butterfly-icon.png" onerror="this.onerror=null;this.src='/img/avatar-chibi.png'" alt="avatar"/ loading='lazy'></div><div class="author-info-name">Hespethorn</div><div class="site-data"><a href="/archives/"><div class="headline">文章</div><div class="length-num">908</div></a><a href="/tags/"><div class="headline">标签</div><div class="length-num">1119</div></a><a href="/categories/"><div class="headline">分类</div><div class="length-num">50</div></a></div><a id="card-info-btn" target="_blank" rel="noopener external nofollow noreferrer" href="https://github.com/Hespethorn"><i class="fab fa-github"></i><span>GitHub</span></a><div class="card-info-social-icons"><a class="social-icon" href="https://github.com/Hespethorn" rel="external nofollow noreferrer" target="_blank" title="Github"><i class="fa-brands fa-github" style="color: #24292e;"></i></a><a class="social-icon" href="mailto:17362995493@163.com" rel="external nofollow noreferrer" target="_blank" title="Email"><i class="fas fa-envelope" style="color: #007bff;"></i></a><a class="social-icon" href="#wechat" target="_blank" title="微信"><i class="fa-brands fa-weixin" style="color: #07C160;"></i></a><a class="social-icon" href="https://www.zhihu.com/people/96-40-70-62-86" rel="external nofollow noreferrer" target="_blank" title="知乎"><i class="fa-brands fa-zhihu" style="color: #0084FF;"></i></a><a class="social-icon" href="/portfolio/" target="_blank" title="主页"><i class="fas fa-house" style="color: #2f7d6d;"></i></a><a class="social-icon" href="/atom.xml" target="_blank" title="RSS"><i class="fas fa-rss" style="color: #f26522;"></i></a></div></div><div class="card-widget card-announcement"><div class="footer-other" style="display: flex; justify-content: center; align-items: center; gap: 20px;"><a href="/portfolio/" title="周成昕的个人主页"><img class="footer-image" src="/img/fox.jpg" alt="fox" style="border-radius: 50%; transition: transform 0.3s ease; width: 50px; height: 50px;" onmouseover="this.style.transform='scale(1.18)'" onmouseout="this.style.transform='scale(1)'"/ loading='lazy'></a><div class="ecg-icon"><i class="fa-solid fa-heart-pulse"></i></div><script>document.addEventListener('DOMContentLoaded', function() {
+  const heartIcon = document.querySelector('.ecg-icon .fa-heart-pulse');
+  let intervalId;
+
+  // 初始设置为每秒 70 次跳动
+  function setHeartRate(bpm) {
+    const interval = 60000 / bpm;
+    clearInterval(intervalId);
+    heartIcon.style.animation = `pulse ${interval}ms infinite`;
+    intervalId = setInterval(() => {
+      heartIcon.classList.toggle('pulse');
+    }, interval / 2);
+  }
+
+  // 初始心率 80 次/分钟
+  setHeartRate(80);
+
+  // 鼠标移入事件，设置为 100 次/分钟
+  heartIcon.parentElement.addEventListener('mouseover', function() {
+    setHeartRate(100);
+  });
+
+  // 鼠标移出事件，恢复为 70 次/分钟
+  heartIcon.parentElement.addEventListener('mouseout', function() {
+    setHeartRate(80);
+  });
+});
+// 添加关键帧动画
+const style = document.createElement('style');
+style.textContent = `
+  @keyframes pulse {
+    0% { transform: scale(1.5); }
+    50% { transform: scale(1.8); }
+    100% { transform: scale(1.5); }
+  }
+  .fa-heart-pulse {
+    color: red; /* 设置心图标为红色 */
+  }
+  .fa-heart-pulse.pulse {
+    animation: pulse;
+  }
+`;
+document.head.appendChild(style);</script><img class="footer-image" src="/img/ciwei.jpg" alt="ciwei" style="border-radius: 50%; transition: transform 0.3s ease; width: 50px; height: 50px;" onmouseover="this.style.transform='scale(1.18)'" onmouseout="this.style.transform='scale(1)'"/ loading='lazy'></div><!-- 确保显示相爱时间元素--><div class="footer-other" style="display: flex; justify-content: center; align-items: center; gap: 15px;"><div id="love-time" style="text-align: center;" data-love-since="2021-08-08T00:00:00"></div><script>// 起点统一读 _config.butterfly.yml 的 love_since，避免与首页侧栏漂移
+const loveTimeElement = document.getElementById('love-time');
+const startDate = new Date(loveTimeElement.dataset.loveSince || '2021-08-08T00:00:00');
+
+function updateLoveTime() {
+  const now = new Date();
+  const diff = now - startDate;
+
+  const seconds = Math.floor(diff / 1000) % 60;
+  const minutes = Math.floor(diff / (1000 * 60)) % 60;
+  const hours = Math.floor(diff / (1000 * 60 * 60)) % 24;
+  const days = Math.floor(diff / (1000 * 60 * 60 * 24));
+  // 使用 innerHTML 结合 <br> 实现换行
+  loveTimeElement.innerHTML = `情丝初系，相思始长<br>${days} 天 ${hours} 时 ${minutes} 分 ${seconds} 秒`;
+}
+
+// 初始调用
+updateLoveTime();
+// 每秒更新一次
+setInterval(updateLoveTime, 1000);</script></div></div><div class="sticky_layout"><div class="card-widget" id="card-toc"><div class="item-headline"><i class="fas fa-stream"></i><span>目录</span><span class="toc-percentage"></span></div><div class="toc-content is-expand"><ol class="toc"><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%B8%80%E3%80%81%E5%B9%B6%E5%8F%91%E4%B8%8E%E5%B9%B3%E8%A1%8C"><span class="toc-number">1.</span> <span class="toc-text">一、并发与平行</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%BA%8C%E3%80%81%E7%BA%BF%E7%A8%8B%E4%B8%8E%E5%85%B1%E4%BA%AB"><span class="toc-number">2.</span> <span class="toc-text">二、线程与共享</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#%E7%A7%81%E6%9C%89%E4%B8%8E%E5%85%B1%E4%BA%AB"><span class="toc-number">2.1.</span> <span class="toc-text">私有与共享</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%B8%89%E3%80%81%E7%AB%9E%E4%BA%89%E4%B8%8E%E6%9C%AA%E5%AE%9A%E4%B9%89"><span class="toc-number">3.</span> <span class="toc-text">三、竞争与未定义</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E5%9B%9B%E3%80%81%E4%BA%92%E6%96%A5%E4%B8%8E%E4%B8%8D%E5%8F%98%E5%BC%8F"><span class="toc-number">4.</span> <span class="toc-text">四、互斥与不变式</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#%E4%B8%B4%E7%95%8C%E5%8C%BA%E7%B2%92%E5%BA%A6"><span class="toc-number">4.1.</span> <span class="toc-text">临界区粒度</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#%E5%8E%9F%E5%AD%90%E4%B8%8E%E4%BA%92%E6%96%A5"><span class="toc-number">4.2.</span> <span class="toc-text">原子与互斥</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%BA%94%E3%80%81%E8%AE%A1%E6%95%B0%E6%8E%A8%E6%BC%94"><span class="toc-number">5.</span> <span class="toc-text">五、计数推演</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#%E9%94%81%E7%AB%9E%E4%BA%89%E4%BB%A3%E4%BB%B7"><span class="toc-number">5.1.</span> <span class="toc-text">锁竞争代价</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E5%85%AD%E3%80%81%E5%AE%9E%E6%B5%8B%E6%A0%B8%E9%AA%8C"><span class="toc-number">6.</span> <span class="toc-text">六、实测核验</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%B8%83%E3%80%81%E5%B7%A5%E7%A8%8B%E8%BE%B9%E7%95%8C"><span class="toc-number">7.</span> <span class="toc-text">七、工程边界</span></a></li></ol></div></div><div class="card-widget card-post-series"><div class="item-headline"><i class="fa-solid fa-layer-group"></i><span>系列文章</span></div><div class="aside-list"><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/csapp-01/" title="CSAPP 01：位、字节与整数表示">CSAPP 01：位、字节与整数表示</a><time datetime="2025-06-07T16:00:00.000Z" title="发表于 2025-06-08 00:00:00">2025-06-08</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/csapp0102/" title="CSAPP 02：从 C 表达式到 x86-64 指令与控制流">CSAPP 02：从 C 表达式到 x86-64 指令与控制流</a><time datetime="2025-06-11T16:00:00.000Z" title="发表于 2025-06-12 00:00:00">2025-06-12</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/csapp0103/" title="CSAPP 03：函数调用、栈帧与系统 ABI">CSAPP 03：函数调用、栈帧与系统 ABI</a><time datetime="2025-06-15T16:00:00.000Z" title="发表于 2025-06-16 00:00:00">2025-06-16</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/csapp0104/" title="CSAPP 04：数组、结构体与数据的内存布局">CSAPP 04：数组、结构体与数据的内存布局</a><time datetime="2025-06-18T16:00:00.000Z" title="发表于 2025-06-19 00:00:00">2025-06-19</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/csapp0105/" title="CSAPP 05：设计、调试与机器级安全边界">CSAPP 05：设计、调试与机器级安全边界</a><time datetime="2025-06-22T16:00:00.000Z" title="发表于 2025-06-23 00:00:00">2025-06-23</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/csapp0106/" title="CSAPP 06：编译、链接与目标文件中的符号">CSAPP 06：编译、链接与目标文件中的符号</a><time datetime="2025-06-25T16:00:00.000Z" title="发表于 2025-06-26 00:00:00">2025-06-26</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/csapp0107/" title="CSAPP 07：存储层次结构与局部性">CSAPP 07：存储层次结构与局部性</a><time datetime="2025-06-29T16:00:00.000Z" title="发表于 2025-06-30 00:00:00">2025-06-30</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/csapp0108/" title="CSAPP 08：高速缓存映射、组相联与替换">CSAPP 08：高速缓存映射、组相联与替换</a><time datetime="2025-07-02T16:00:00.000Z" title="发表于 2025-07-03 00:00:00">2025-07-03</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/csapp0109/" title="CSAPP 09：虚拟内存的概念、页与地址翻译">CSAPP 09：虚拟内存的概念、页与地址翻译</a><time datetime="2025-07-06T16:00:00.000Z" title="发表于 2025-07-07 00:00:00">2025-07-07</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/csapp0110/" title="CSAPP 10：多级页表、TLB 与转换缓存">CSAPP 10：多级页表、TLB 与转换缓存</a><time datetime="2025-07-09T16:00:00.000Z" title="发表于 2025-07-10 00:00:00">2025-07-10</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/csapp0111/" title="CSAPP 11：程序优化：成本模型、依赖链与测量">CSAPP 11：程序优化：成本模型、依赖链与测量</a><time datetime="2025-07-13T16:00:00.000Z" title="发表于 2025-07-14 00:00:00">2025-07-14</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/csapp0112/" title="CSAPP 12：动态内存分配：对象生命周期与堆块">CSAPP 12：动态内存分配：对象生命周期与堆块</a><time datetime="2025-07-16T16:00:00.000Z" title="发表于 2025-07-17 00:00:00">2025-07-17</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/csapp0113/" title="CSAPP 13：分配器的查找、分裂、合并与碎片">CSAPP 13：分配器的查找、分裂、合并与碎片</a><time datetime="2025-07-20T16:00:00.000Z" title="发表于 2025-07-21 00:00:00">2025-07-21</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/csapp0114/" title="CSAPP 14：进程、多任务与异常控制流">CSAPP 14：进程、多任务与异常控制流</a><time datetime="2025-07-23T16:00:00.000Z" title="发表于 2025-07-24 00:00:00">2025-07-24</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/csapp0115/" title="CSAPP 15：系统级 IO、文件描述符与文件系统抽象">CSAPP 15：系统级 IO、文件描述符与文件系统抽象</a><time datetime="2025-07-27T16:00:00.000Z" title="发表于 2025-07-28 00:00:00">2025-07-28</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/csapp0116/" title="CSAPP 16：网络编程：字节流、套接字与应用协议">CSAPP 16：网络编程：字节流、套接字与应用协议</a><time datetime="2025-07-30T16:00:00.000Z" title="发表于 2025-07-31 00:00:00">2025-07-31</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/csapp0117/" title="CSAPP 17：并发程序、共享状态与基础同步">CSAPP 17：并发程序、共享状态与基础同步</a><time datetime="2025-08-03T16:00:00.000Z" title="发表于 2025-08-04 00:00:00">2025-08-04</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/csapp0118/" title="CSAPP 18：高级同步、条件变量与线程级并行">CSAPP 18：高级同步、条件变量与线程级并行</a><time datetime="2025-08-06T16:00:00.000Z" title="发表于 2025-08-07 00:00:00">2025-08-07</time></div></div></div></div><div class="card-widget card-recent-post"><div class="item-headline"><i class="fas fa-history"></i><span>最新文章</span></div><div class="aside-list"><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/classic-engineering-04/" title="从异星工厂谈工业系统的休眠唤醒机制">从异星工厂谈工业系统的休眠唤醒机制</a><time datetime="2026-12-23T16:00:00.000Z" title="发表于 2026-12-24 00:00:00">2026-12-24</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/classic-engineering-05/" title="从编译器中间表示谈具身智能的意图表达">从编译器中间表示谈具身智能的意图表达</a><time datetime="2026-12-22T16:00:00.000Z" title="发表于 2026-12-23 00:00:00">2026-12-23</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/cde-02/" title="不可变数据与状态快照">不可变数据与状态快照</a><time datetime="2026-12-22T16:00:00.000Z" title="发表于 2026-12-23 00:00:00">2026-12-23</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/design-problem-02/" title="经典程序设计与架构 02：缓存与数据库的更新顺序">经典程序设计与架构 02：缓存与数据库的更新顺序</a><time datetime="2026-12-22T16:00:00.000Z" title="发表于 2026-12-23 00:00:00">2026-12-23</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/egar-02/" title="如何利用 GitHub 构建可持久化的科研工作空间">如何利用 GitHub 构建可持久化的科研工作空间</a><time datetime="2026-12-22T16:00:00.000Z" title="发表于 2026-12-23 00:00:00">2026-12-23</time></div></div></div></div></div></div></div></main><footer id="footer"><div id="footer-wrap"><div class="footer-code-wrap"><div class="footer-elegant-code elegant-code" data-elegant-code="data-elegant-code"></div></div></div></footer></div><div id="rightside"><div id="rightside-config-hide"><button id="readmode" type="button" title="阅读模式"><i class="fas fa-book-open"></i></button><button id="darkmode" type="button" title="日间和夜间模式切换"><i class="fas fa-adjust"></i></button><button id="hide-aside-btn" type="button" title="单栏和双栏切换"><i class="fas fa-arrows-alt-h"></i></button></div><div id="rightside-config-show"><button id="rightside-config" type="button" title="设置"><i class="fas fa-cog fa-spin"></i></button><button class="close" id="mobile-toc-button" type="button" title="目录"><i class="fas fa-list-ul"></i></button><a id="to_footer" href="#footer-wrap" title="直达页脚" aria-label="直达页脚"><i class="fas fa-arrow-down"></i></a><button id="go-up" type="button" title="回到顶部"><span class="scroll-percent"></span><i class="fas fa-arrow-up"></i></button></div></div><div><script src="https://cdn.jsdelivr.net/npm/hexo-theme-butterfly@5.3.4/source/js/utils.min.js"></script><script src="https://cdn.jsdelivr.net/npm/hexo-theme-butterfly@5.3.4/source/js/main.min.js"></script><script src="https://cdn.jsdelivr.net/npm/medium-zoom@1.1.0/dist/medium-zoom.min.js"></script><script src="https://cdn.jsdelivr.net/npm/instant.page@5.2.0/instantpage.min.js" type="module"></script><div class="js-pjax"><script>(async () => {
+  const showKatex = () => {
+    document.querySelectorAll('#article-container .katex').forEach(el => el.classList.add('katex-show'))
+  }
+
+  if (!window.katex_js_css) {
+    window.katex_js_css = true
+    await btf.getCSS('https://cdn.jsdelivr.net/npm/katex@0.16.21/dist/katex.min.css')
+    if (false) {
+      await btf.getScript('https://cdn.jsdelivr.net/npm/katex@0.16.21/dist/contrib/copy-tex.min.js')
+    }
+  }
+
+  showKatex()
+})()</script><script>(() => {
+  const runMermaid = ele => {
+    window.loadMermaid = true
+    const theme = document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'default'
+
+    ele.forEach((item, index) => {
+      const mermaidSrc = item.firstElementChild
+      const mermaidThemeConfig = `%%{init:{ 'theme':'${theme}'}}%%\n`
+      const mermaidID = `mermaid-${index}`
+      const mermaidDefinition = mermaidThemeConfig + mermaidSrc.textContent
+
+      const renderFn = mermaid.render(mermaidID, mermaidDefinition)
+      const renderMermaid = svg => {
+        mermaidSrc.insertAdjacentHTML('afterend', svg)
+      }
+
+      // mermaid v9 and v10 compatibility
+      typeof renderFn === 'string' ? renderMermaid(renderFn) : renderFn.then(({ svg }) => renderMermaid(svg))
+    })
+  }
+
+  const codeToMermaid = () => {
+    const codeMermaidEle = document.querySelectorAll('pre > code.mermaid')
+    if (codeMermaidEle.length === 0) return
+
+    codeMermaidEle.forEach(ele => {
+      const preEle = document.createElement('pre')
+      preEle.className = 'mermaid-src'
+      preEle.hidden = true
+      preEle.textContent = ele.textContent
+      const newEle = document.createElement('div')
+      newEle.className = 'mermaid-wrap'
+      newEle.appendChild(preEle)
+      ele.parentNode.replaceWith(newEle)
+    })
+  }
+
+  const loadMermaid = () => {
+    if (true) codeToMermaid()
+    const $mermaid = document.querySelectorAll('#article-container .mermaid-wrap')
+    if ($mermaid.length === 0) return
+
+    const runMermaidFn = () => runMermaid($mermaid)
+    btf.addGlobalFn('themeChange', runMermaidFn, 'mermaid')
+    window.loadMermaid ? runMermaidFn() : btf.getScript('https://cdn.jsdelivr.net/npm/mermaid@11.4.1/dist/mermaid.min.js').then(runMermaidFn)
+  }
+
+  btf.addGlobalFn('encrypt', loadMermaid, 'mermaid')
+  window.pjax ? loadMermaid() : document.addEventListener('DOMContentLoaded', loadMermaid)
+})()</script><script>(() => {
+  const applyThemeDefaultsConfig = theme => {
+    if (theme === 'dark-mode') {
+      Chart.defaults.color = "rgba(255, 255, 255, 0.8)"
+      Chart.defaults.borderColor = "rgba(255, 255, 255, 0.2)"
+      Chart.defaults.scale.ticks.backdropColor = "transparent"
+    } else {
+      Chart.defaults.color = "rgba(0, 0, 0, 0.8)"
+      Chart.defaults.borderColor = "rgba(0, 0, 0, 0.1)"
+      Chart.defaults.scale.ticks.backdropColor = "transparent"
+    }
+  }
+
+  // Recursively traverse the config object and automatically apply theme-specific color schemes
+  const applyThemeConfig = (obj, theme) => {
+    if (typeof obj !== 'object' || obj === null) return
+
+    Object.keys(obj).forEach(key => {
+      const value = obj[key]
+      // If the property is an object and has theme-specific options, apply them
+      if (typeof value === 'object' && value !== null) {
+        if (value[theme]) {
+          obj[key] = value[theme] // Apply the value for the current theme
+        } else {
+          // Recursively process child objects
+          applyThemeConfig(value, theme)
+        }
+      }
+    })
+  }
+
+  const runChartJS = ele => {
+    window.loadChartJS = true
+
+    Array.from(ele).forEach((item, index) => {
+      const chartSrc = item.firstElementChild
+      const chartID = item.getAttribute('data-chartjs-id') || ('chartjs-' + index) // Use custom ID or default ID
+      const width = item.getAttribute('data-width')
+      const existingCanvas = document.getElementById(chartID)
+
+      // If a canvas already exists, remove it to avoid rendering duplicates
+      if (existingCanvas) {
+          existingCanvas.parentNode.remove()
+      }
+
+      const chartDefinition = chartSrc.textContent
+      const canvas = document.createElement('canvas')
+      canvas.id = chartID
+
+      const div = document.createElement('div')
+      div.className = 'chartjs-wrap'
+
+      if (width) {
+        div.style.width = width
+      }
+
+      div.appendChild(canvas)
+      chartSrc.insertAdjacentElement('afterend', div)
+
+      const ctx = document.getElementById(chartID).getContext('2d')
+
+      const config = JSON.parse(chartDefinition)
+
+      const theme = document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark-mode' : 'light-mode'
+
+      // Set default styles (initial setup)
+      applyThemeDefaultsConfig(theme)
+
+      // Automatically traverse the config and apply dual-mode color schemes
+      applyThemeConfig(config, theme)
+
+      new Chart(ctx, config)
+    })
+  }
+
+  const loadChartJS = () => {
+    const chartJSEle = document.querySelectorAll('#article-container .chartjs-container')
+    if (chartJSEle.length === 0) return
+
+    window.loadChartJS ? runChartJS(chartJSEle) : btf.getScript('https://cdn.jsdelivr.net/npm/chart.js@4.4.8/dist/chart.umd.min.js').then(() => runChartJS(chartJSEle))
+  }
+
+  // Listen for theme change events
+  btf.addGlobalFn('themeChange', loadChartJS, 'chartjs')
+  btf.addGlobalFn('encrypt', loadChartJS, 'chartjs')
+
+  window.pjax ? loadChartJS() : document.addEventListener('DOMContentLoaded', loadChartJS)
+})()</script></div><script data-pjax src="/self/link-loader.js"></script><script data-pjax src="/self/bubble-animation.js"></script><script data-pjax src="/self/contact-popup.js"></script><script data-pjax src="/self/elegant-code.js"></script><script data-pjax src="/self/footer-jump.js"></script><script data-pjax src="/self/home-rail-love.js"></script><script data-pjax src="/self/post-rail.js"></script><script src="https://cdn.jsdelivr.net/npm/butterfly-extsrc@1.1.4/dist/activate-power-mode.min.js"></script><script>POWERMODE.colorful = false;
+POWERMODE.shake = false;
+POWERMODE.mobile = false;
+document.body.addEventListener('input', POWERMODE);
+</script><script src="https://cdn.jsdelivr.net/npm/pjax@0.2.8/pjax.min.js"></script><script>(() => {
+  const pjaxSelectors = ["head > title","#config-diff","#body-wrap","#rightside-config-hide","#rightside-config-show",".js-pjax"]
+
+  window.pjax = new Pjax({
+    elements: 'a:not([target="_blank"]):not([href="/portfolio/"])',
+    selectors: pjaxSelectors,
+    cacheBust: false,
+    analytics: true,
+    scrollRestoration: false
+  })
+
+  const triggerPjaxFn = (val) => {
+    if (!val) return
+    Object.values(val).forEach(fn => fn())
+  }
+
+  document.addEventListener('pjax:send', () => {
+    // removeEventListener
+    btf.removeGlobalFnEvent('pjaxSendOnce')
+    btf.removeGlobalFnEvent('themeChange')
+
+    // reset readmode
+    const $bodyClassList = document.body.classList
+    if ($bodyClassList.contains('read-mode')) $bodyClassList.remove('read-mode')
+
+    triggerPjaxFn(window.globalFn.pjaxSend)
+  })
+
+  document.addEventListener('pjax:complete', () => {
+    btf.removeGlobalFnEvent('pjaxCompleteOnce')
+    document.querySelectorAll('script[data-pjax]').forEach(item => {
+      const newScript = document.createElement('script')
+      const content = item.text || item.textContent || item.innerHTML || ""
+      Array.from(item.attributes).forEach(attr => newScript.setAttribute(attr.name, attr.value))
+      newScript.appendChild(document.createTextNode(content))
+      item.parentNode.replaceChild(newScript, item)
+    })
+
+    triggerPjaxFn(window.globalFn.pjaxComplete)
+  })
+
+  document.addEventListener('pjax:error', e => {
+    if (e.request.status === 404) {
+      const usePjax = true
+      true 
+        ? (usePjax ? pjax.loadUrl('/404') : window.location.href = '/404')
+        : window.location.href = e.request.responseURL
+    }
+  })
+})()</script><div id="local-search"><div class="search-dialog"><nav class="search-nav"><span class="search-dialog-title">搜索</span><span id="loading-status"></span><button class="search-close-button"><i class="fas fa-times"></i></button></nav><div class="text-center" id="loading-database"><i class="fas fa-spinner fa-pulse"></i><span>  数据加载中</span></div><div class="search-wrap"><div id="local-search-input"><div class="local-search-box"><input class="local-search-box--input" placeholder="搜索文章" type="text"/></div></div><hr/><div id="local-search-results"></div><div id="local-search-stats-wrap"></div></div></div><div id="search-mask"></div><script src="/js/search/local-search.js"></script></div></div></body></html>

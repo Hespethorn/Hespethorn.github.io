@@ -1,0 +1,735 @@
+<!DOCTYPE html><html lang="zh-CN" data-theme="light"><head><meta charset="UTF-8"><meta http-equiv="X-UA-Compatible" content="IE=edge"><meta name="viewport" content="width=device-width, initial-scale=1.0,viewport-fit=cover"><title>CSAPP 14：进程、多任务与异常控制流 | HespethornのBlog</title><meta name="author" content="Hespethorn"><meta name="copyright" content="Hespethorn"><meta name="format-detection" content="telephone=no"><meta name="theme-color" content="#F4F7F4"><meta name="description" content="一、事件与进程处理器依据程序计数器顺序取指执行，却必须不断处理打断这一顺序的事件：定时器到期、外部设备请求、系统调用、缺页以及信号送达。普通函数调用的跳转与返回由编译器和栈共同安排，而这类事件需要操作系统介入，先保存现场，再转到受控入口，最后决定是否回到原指令流。 支撑这套机制的是两个抽象。进程为一个运行中的程序提供独立的虚拟地址空间与资源集合，使多个程序能够并存而互不干扰；异常控制流则提供处理非">
+<meta property="og:type" content="article">
+<meta property="og:title" content="CSAPP 14：进程、多任务与异常控制流">
+<meta property="og:url" content="https://hespethorn.github.io/posts/csapp0114/">
+<meta property="og:site_name" content="HespethornのBlog">
+<meta property="og:description" content="一、事件与进程处理器依据程序计数器顺序取指执行，却必须不断处理打断这一顺序的事件：定时器到期、外部设备请求、系统调用、缺页以及信号送达。普通函数调用的跳转与返回由编译器和栈共同安排，而这类事件需要操作系统介入，先保存现场，再转到受控入口，最后决定是否回到原指令流。 支撑这套机制的是两个抽象。进程为一个运行中的程序提供独立的虚拟地址空间与资源集合，使多个程序能够并存而互不干扰；异常控制流则提供处理非">
+<meta property="og:locale" content="zh_CN">
+<meta property="og:image" content="https://hespethorn.github.io/img/butterfly-icon.png">
+<meta property="article:published_time" content="2025-07-23T16:00:00.000Z">
+<meta property="article:modified_time" content="2026-12-24T09:33:31.762Z">
+<meta property="article:author" content="Hespethorn">
+<meta property="article:tag" content="系统设计">
+<meta property="article:tag" content="工程实践">
+<meta property="article:tag" content="操作系统">
+<meta property="article:tag" content="C语言">
+<meta property="article:tag" content="Linux">
+<meta name="twitter:card" content="summary">
+<meta name="twitter:image" content="https://hespethorn.github.io/img/butterfly-icon.png"><script type="application/ld+json">{
+  "@context": "https://schema.org",
+  "@type": "BlogPosting",
+  "headline": "CSAPP 14：进程、多任务与异常控制流",
+  "url": "https://hespethorn.github.io/posts/csapp0114/",
+  "image": "https://hespethorn.github.io/img/butterfly-icon.png",
+  "datePublished": "2025-07-23T16:00:00.000Z",
+  "dateModified": "2026-12-24T09:33:31.762Z",
+  "author": [
+    {
+      "@type": "Person",
+      "name": "Hespethorn",
+      "url": "https://Hespethorn.github.io/"
+    }
+  ]
+}</script><link rel="shortcut icon" href="/img/favicon.png"><link rel="canonical" href="https://hespethorn.github.io/posts/csapp0114/"><link rel="preconnect" href="//cdn.jsdelivr.net"/><link rel="preconnect" href="//www.google-analytics.com" crossorigin=""/><meta/><meta/><meta/><!-- 引入 ECharts 库--><script src="https://cdn.jsdelivr.net/npm/echarts@5.4.3/dist/echarts.min.js"></script><link rel="stylesheet" href="/css/index.css?v=5.3.4"><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fortawesome/fontawesome-free@6.7.2/css/all.min.css"><script>
+    (() => {
+      
+    const saveToLocal = {
+      set: (key, value, ttl) => {
+        if (!ttl) return
+        const expiry = Date.now() + ttl * 86400000
+        localStorage.setItem(key, JSON.stringify({ value, expiry }))
+      },
+      get: key => {
+        const itemStr = localStorage.getItem(key)
+        if (!itemStr) return undefined
+        const { value, expiry } = JSON.parse(itemStr)
+        if (Date.now() > expiry) {
+          localStorage.removeItem(key)
+          return undefined
+        }
+        return value
+      }
+    }
+
+    window.btf = {
+      saveToLocal,
+      getScript: (url, attr = {}) => new Promise((resolve, reject) => {
+        const script = document.createElement('script')
+        script.src = url
+        script.async = true
+        Object.entries(attr).forEach(([key, val]) => script.setAttribute(key, val))
+        script.onload = script.onreadystatechange = () => {
+          if (!script.readyState || /loaded|complete/.test(script.readyState)) resolve()
+        }
+        script.onerror = reject
+        document.head.appendChild(script)
+      }),
+      getCSS: (url, id) => new Promise((resolve, reject) => {
+        const link = document.createElement('link')
+        link.rel = 'stylesheet'
+        link.href = url
+        if (id) link.id = id
+        link.onload = link.onreadystatechange = () => {
+          if (!link.readyState || /loaded|complete/.test(link.readyState)) resolve()
+        }
+        link.onerror = reject
+        document.head.appendChild(link)
+      }),
+      addGlobalFn: (key, fn, name = false, parent = window) => {
+        if (!true && key.startsWith('pjax')) return
+        const globalFn = parent.globalFn || {}
+        globalFn[key] = globalFn[key] || {}
+        globalFn[key][name || Object.keys(globalFn[key]).length] = fn
+        parent.globalFn = globalFn
+      }
+    }
+  
+      
+      const activateDarkMode = () => {
+        document.documentElement.setAttribute('data-theme', 'dark')
+        if (document.querySelector('meta[name="theme-color"]') !== null) {
+          document.querySelector('meta[name="theme-color"]').setAttribute('content', '#1E3A33')
+        }
+      }
+      const activateLightMode = () => {
+        document.documentElement.setAttribute('data-theme', 'light')
+        if (document.querySelector('meta[name="theme-color"]') !== null) {
+          document.querySelector('meta[name="theme-color"]').setAttribute('content', '#F4F7F4')
+        }
+      }
+
+      btf.activateDarkMode = activateDarkMode
+      btf.activateLightMode = activateLightMode
+
+      const theme = saveToLocal.get('theme')
+    
+          const mediaQueryDark = window.matchMedia('(prefers-color-scheme: dark)')
+          const mediaQueryLight = window.matchMedia('(prefers-color-scheme: light)')
+
+          if (theme === undefined) {
+            if (mediaQueryLight.matches) activateLightMode()
+            else if (mediaQueryDark.matches) activateDarkMode()
+            else {
+              const hour = new Date().getHours()
+              const isNight = hour <= 8 || hour >= 22
+              isNight ? activateDarkMode() : activateLightMode()
+            }
+            mediaQueryDark.addEventListener('change', () => {
+              if (saveToLocal.get('theme') === undefined) {
+                e.matches ? activateDarkMode() : activateLightMode()
+              }
+            })
+          } else {
+            theme === 'light' ? activateLightMode() : activateDarkMode()
+          }
+        
+      
+      const asideStatus = saveToLocal.get('aside-status')
+      if (asideStatus !== undefined) {
+        document.documentElement.classList.toggle('hide-aside', asideStatus === 'hide')
+      }
+    
+      
+    const detectApple = () => {
+      if (/iPad|iPhone|iPod|Macintosh/.test(navigator.userAgent)) {
+        document.documentElement.classList.add('apple')
+      }
+    }
+    detectApple()
+  
+    })()
+  </script><script async="async" src="https://www.googletagmanager.com/gtag/js?id=G-3GPB0TM8JH"></script><script>window.dataLayer = window.dataLayer || []
+function gtag(){dataLayer.push(arguments)}
+gtag('js', new Date())
+gtag('config', 'G-3GPB0TM8JH')
+btf.addGlobalFn('pjaxComplete', () => {
+  gtag('config', 'G-3GPB0TM8JH', {'page_path': window.location.pathname})
+}, 'google_analytics')
+</script><script>const GLOBAL_CONFIG = {
+  root: '/',
+  algolia: undefined,
+  localSearch: {"path":"/search.xml","preload":false,"top_n_per_article":1,"unescape":false,"languages":{"hits_empty":"未找到符合您查询的内容：${query}","hits_stats":"共找到 ${hits} 篇文章"}},
+  translate: undefined,
+  highlight: {"plugin":"highlight.js","highlightCopy":true,"highlightLang":true,"highlightHeightLimit":null,"highlightFullpage":true,"highlightMacStyle":true},
+  copy: {
+    success: '复制成功',
+    error: '复制失败',
+    noSupport: '浏览器不支持'
+  },
+  relativeDate: {
+    homepage: false,
+    post: false
+  },
+  runtime: '天',
+  dateSuffix: {
+    just: '刚刚',
+    min: '分钟前',
+    hour: '小时前',
+    day: '天前',
+    month: '个月前'
+  },
+  copyright: undefined,
+  lightbox: 'medium_zoom',
+  Snackbar: undefined,
+  infinitegrid: {
+    js: 'https://cdn.jsdelivr.net/npm/@egjs/infinitegrid@4.12.0/dist/infinitegrid.min.js',
+    buttonText: '加载更多'
+  },
+  isPhotoFigcaption: false,
+  islazyloadPlugin: false,
+  isAnchor: false,
+  percent: {
+    toc: true,
+    rightside: true,
+  },
+  autoDarkmode: true
+}</script><script id="config-diff">var GLOBAL_CONFIG_SITE = {
+  title: 'CSAPP 14：进程、多任务与异常控制流',
+  isHighlightShrink: false,
+  isToc: true,
+  pageType: 'post'
+}</script><link href="/self/btf.css" rel="stylesheet"><link href="/self/base.css" rel="stylesheet"><link href="/self/redesign.css" rel="stylesheet"><link href="/self/contact-popup.css" rel="stylesheet"><link href="/self/elegant-code.css" rel="stylesheet"><link href="/self/line-pages.css" rel="stylesheet"><script src="https://cdn.jsdelivr.net/npm/jquery@3.6.0/dist/jquery.min.js"></script><link rel="alternate" href="/atom.xml" title="HespethornのBlog" type="application/atom+xml">
+</head><body><div id="web_bg" style="background-color: #edf2ec;"></div><div id="sidebar"><div id="menu-mask"></div><div id="sidebar-menus"><div class="avatar-img text-center"><img src="https://hespethorn.github.io/img/butterfly-icon.png" onerror="this.onerror=null;this.src='/img/avatar-chibi.png'" alt="avatar"/ loading='lazy'></div><div class="site-data text-center"><a href="/archives/"><div class="headline">文章</div><div class="length-num">908</div></a><a href="/tags/"><div class="headline">标签</div><div class="length-num">1119</div></a><a href="/categories/"><div class="headline">分类</div><div class="length-num">50</div></a></div><div class="menus_items"><div class="menus_item"><a class="site-page" href="/"><i class="fa-fw fas fa-home"></i><span> 首页</span></a></div><div class="menus_item"><a class="site-page" href="/categories/"><i class="fa-fw fas fa-layer-group"></i><span> 目录</span></a></div><div class="menus_item"><a class="site-page" href="/archives/"><i class="fa-fw fas fa-file-lines"></i><span> 归档</span></a></div><div class="menus_item"><a class="site-page" href="/tags/"><i class="fa-fw fas fa-tags"></i><span> 标签</span></a></div><div class="menus_item"><a class="site-page" href="/about/"><i class="fa-fw fas fa-user"></i><span> 关于</span></a></div><div class="menus_item"><a class="site-page" href="/portfolio/"><i class="fa-fw fas fa-id-card"></i><span> 个人主页</span></a></div><div class="menus_item"><span class="site-page group"><i class="fa-fw fas fa-envelope"></i><span> 家书</span><i class="fas fa-chevron-down"></i></span><ul class="menus_item_child"><li><a class="site-page child" href="/posts/FamilyProse/"><i class="fa-fw fas fa-book"></i><span> 父亲的与子书</span></a></li><li><a class="site-page child" href="/posts/LoveDays/"><i class="fa-fw fas fa-heart"></i><span> 给女友的情书</span></a></li></ul></div></div></div></div><div class="post" id="body-wrap"><header class="post-bg" id="page-header" style="background-image: url(/img/hero-fuhua.jpg);"><nav id="nav"><span id="blog-info"><a class="nav-site-title" href="/"><img class="site-icon" src="/img/chibi-2.png" alt="Logo" loading='lazy'><span class="site-name">HespethornのBlog</span></a><a class="nav-page-title" href="/"><span class="site-name">CSAPP 14：进程、多任务与异常控制流</span></a></span><div id="menus"><div id="search-button"><span class="site-page social-icon search"><i class="fas fa-search fa-fw"></i><span> 搜索</span></span></div><div class="menus_items"><div class="menus_item"><a class="site-page" href="/"><i class="fa-fw fas fa-home"></i><span> 首页</span></a></div><div class="menus_item"><a class="site-page" href="/categories/"><i class="fa-fw fas fa-layer-group"></i><span> 目录</span></a></div><div class="menus_item"><a class="site-page" href="/archives/"><i class="fa-fw fas fa-file-lines"></i><span> 归档</span></a></div><div class="menus_item"><a class="site-page" href="/tags/"><i class="fa-fw fas fa-tags"></i><span> 标签</span></a></div><div class="menus_item"><a class="site-page" href="/about/"><i class="fa-fw fas fa-user"></i><span> 关于</span></a></div><div class="menus_item"><a class="site-page" href="/portfolio/"><i class="fa-fw fas fa-id-card"></i><span> 个人主页</span></a></div><div class="menus_item"><span class="site-page group"><i class="fa-fw fas fa-envelope"></i><span> 家书</span><i class="fas fa-chevron-down"></i></span><ul class="menus_item_child"><li><a class="site-page child" href="/posts/FamilyProse/"><i class="fa-fw fas fa-book"></i><span> 父亲的与子书</span></a></li><li><a class="site-page child" href="/posts/LoveDays/"><i class="fa-fw fas fa-heart"></i><span> 给女友的情书</span></a></li></ul></div></div><div id="toggle-menu"><span class="site-page"><i class="fas fa-bars fa-fw"></i></span></div></div></nav><div class="hero-corner-mask"></div><div id="post-info"><h1 class="post-title">CSAPP 14：进程、多任务与异常控制流</h1><div id="post-meta"><div class="meta-firstline"><span class="post-meta-date"><i class="fa-fw post-meta-icon far fa-calendar-alt"></i><span class="post-meta-label">发表于</span><time datetime="2025-07-23T16:00:00.000Z" title="发表于 2025-07-24 00:00:00">2025-07-24</time></span><span class="post-meta-categories"><span class="post-meta-separator">|</span><i class="fas fa-inbox fa-fw post-meta-icon"></i><a class="post-meta-categories" href="/categories/CS-Fundamentals/">CS-Fundamentals</a><i class="fas fa-angle-right post-meta-separator"></i><i class="fas fa-inbox fa-fw post-meta-icon"></i><a class="post-meta-categories" href="/categories/CS-Fundamentals/CSAPP/">CSAPP</a></span></div><div class="meta-secondline"><span class="post-meta-separator">|</span><span class="post-meta-wordcount"><i class="far fa-file-word fa-fw post-meta-icon"></i><span class="post-meta-label">总字数:</span><span class="word-count">3k</span><span class="post-meta-separator">|</span><i class="far fa-clock fa-fw post-meta-icon"></i><span class="post-meta-label">阅读时长:</span><span>9分钟</span></span></div></div></div></header><main class="layout" id="content-inner"><div id="post"><article class="container post-content" id="article-container"><h2 id="一、事件与进程"><a href="#一、事件与进程" class="headerlink" title="一、事件与进程"></a>一、事件与进程</h2><p>处理器依据程序计数器顺序取指执行，却必须不断处理打断这一顺序的事件：定时器到期、外部设备请求、系统调用、缺页以及信号送达。普通函数调用的跳转与返回由编译器和栈共同安排，而这类事件需要操作系统介入，先保存现场，再转到受控入口，最后决定是否回到原指令流。</p>
+<p>支撑这套机制的是两个抽象。进程为一个运行中的程序提供独立的虚拟地址空间与资源集合，使多个程序能够并存而互不干扰；异常控制流则提供处理非顺序事件的统一入口。系统编程要能区分「函数返回」和「内核把控制权交还给用户态」这两类看似相似、语义完全不同的转移。</p>
+<p>下面的讨论限定在 x86-64 Linux 用户态与 POSIX 接口，用可控的本地 <code>fork</code>、<code>waitpid</code> 与自信号观察进程生命周期，不涉及外部程序或不可复现的定时器事件。</p>
+<p><strong>进程提供的本质是一份独立地址空间与资源句柄的隔离视图；异常控制流的本质是受操作系统管理的非顺序控制转移。</strong></p>
+<table>
+<thead>
+<tr>
+<th>维度</th>
+<th>普通控制流</th>
+<th>异常控制流</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>触发来源</td>
+<td>源程序的 <code>call</code>、<code>jmp</code>、<code>ret</code></td>
+<td>硬件中断、指令陷阱、故障、信号</td>
+</tr>
+<tr>
+<td>转移中介</td>
+<td>编译器生成的指令</td>
+<td>内核异常入口与分派表</td>
+</tr>
+<tr>
+<td>现场保存</td>
+<td>栈上的返回地址与寄存器约定</td>
+<td>内核保存完整用户态上下文</td>
+</tr>
+<tr>
+<td>返回位置</td>
+<td>调用点之后一条指令</td>
+<td>视类别而定，可回到当前或下一条</td>
+</tr>
+<tr>
+<td>可见性</td>
+<td>进程内部</td>
+<td>通常跨越用户态与内核态边界</td>
+</tr>
+</tbody></table>
+<h2 id="二、异常分类"><a href="#二、异常分类" class="headerlink" title="二、异常分类"></a>二、异常分类</h2><p>异常按触发时机与返回行为分成四类。分类的判据不是「严重与否」，而是同步性、能否恢复以及返回后从哪条指令继续。</p>
+<table>
+<thead>
+<tr>
+<th>类别</th>
+<th>同步性</th>
+<th>返回行为</th>
+<th>典型例子</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>interrupt（中断）</td>
+<td>异步</td>
+<td>回到下一条指令</td>
+<td>定时器通知、设备完成</td>
+</tr>
+<tr>
+<td>trap（陷阱）</td>
+<td>同步</td>
+<td>回到下一条指令</td>
+<td>系统调用 <code>syscall</code></td>
+</tr>
+<tr>
+<td>fault（故障）</td>
+<td>同步</td>
+<td>回到当前指令或终止</td>
+<td>按需分页的缺页处理</td>
+</tr>
+<tr>
+<td>abort（终止）</td>
+<td>同步</td>
+<td>不返回</td>
+<td>不可恢复的硬件错误</td>
+</tr>
+</tbody></table>
+<p>具体命名和向量编号随体系结构变化，但共同点是：原本顺序执行的用户控制流必须经由一个受管理的入口转入内核，由内核决定后续动作。</p>
+<h3 id="异常入口"><a href="#异常入口" class="headerlink" title="异常入口"></a>异常入口</h3><p>发生异常时，处理器依据异常编号查内核设好的分派表，切换到内核栈并保存程序计数器与状态寄存器。内核完成处理后，用保存的现场恢复用户态。返回位置的选择直接体现类别差异：中断与陷阱已经「跨过」了触发点，回到下一条指令；故障尝试修复触发条件，因此重试当前指令；终止类异常不打算恢复，直接结束进程。</p>
+<div><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 680 260" width="100%" font-family="system-ui, sans-serif"> <rect width="680" height="260" rx="12" fill="#f7f9fc"/> <text x="340" y="27" text-anchor="middle" font-size="17" font-weight="bold" fill="#1f2933">四类异常的入口与返回去向</text> <rect x="35" y="48" width="150" height="44" rx="7" fill="#dbeafe"/> <text x="110" y="75" text-anchor="middle" font-size="14" fill="#1f2933">用户控制流</text> <line x1="185" y1="70" x2="235" y2="70" stroke="#64748b" stroke-width="2"/> <polygon points="242,70 232,65 232,75" fill="#64748b"/> <rect x="242" y="48" width="170" height="44" rx="7" fill="#fef3c7"/> <text x="327" y="75" text-anchor="middle" font-size="14" fill="#1f2933">内核异常入口</text> <text x="327" y="108" text-anchor="middle" font-size="12" fill="#64748b">保存现场 → 分派处理 → 恢复现场</text> <rect x="455" y="48" width="190" height="44" rx="7" fill="#d1fae5"/> <text x="550" y="68" text-anchor="middle" font-size="13" fill="#1f2933">interrupt / trap</text> <text x="550" y="85" text-anchor="middle" font-size="12" fill="#475569">返回下一条指令</text> <rect x="455" y="108" width="190" height="44" rx="7" fill="#bfdbfe"/> <text x="550" y="128" text-anchor="middle" font-size="13" fill="#1f2933">fault</text> <text x="550" y="145" text-anchor="middle" font-size="12" fill="#475569">重试当前指令或终止</text> <rect x="455" y="168" width="190" height="44" rx="7" fill="#fecaca"/> <text x="550" y="188" text-anchor="middle" font-size="13" fill="#1f2933">abort</text> <text x="550" y="205" text-anchor="middle" font-size="12" fill="#475569">不返回</text> <path d="M412 70 L440 70 L440 70 L455 70" stroke="#64748b" stroke-width="2" fill="none"/> <polygon points="455,70 445,65 445,75" fill="#64748b"/> <path d="M412 70 L430 70 L430 130 L455 130" stroke="#64748b" stroke-width="2" fill="none"/> <polygon points="455,130 445,125 445,135" fill="#64748b"/> <path d="M412 70 L422 70 L422 190 L455 190" stroke="#dc2626" stroke-width="2" fill="none"/> <polygon points="455,190 445,185 445,195" fill="#dc2626"/> <text x="340" y="240" text-anchor="middle" font-size="13" fill="#475569">同一入口机制，通过返回位置区分语义</text> </svg></div>
+
+
+
+<h2 id="三、上下文切换"><a href="#三、上下文切换" class="headerlink" title="三、上下文切换"></a>三、上下文切换</h2><p>进程是资源与隔离的单位，线程是更直接的调度实体。一个进程可以包含多个线程，它们共享地址空间与打开文件，各自持有独立的栈、寄存器现场和程序计数器。本章先讨论单线程进程，以便把上下文切换的过程看清楚。</p>
+<p>在 x86-64 的规范地址布局下，用户态可见的虚拟地址空间按 48 位编址，一页通常为 4096 字节，因此单个进程的页表需要覆盖的页数为：</p>
+<p><span class="katex-display"><span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.9694em;vertical-align:-0.2861em;"></span><span class="mord"><span class="mord mathnormal" style="margin-right:0.10903em;">N</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.1514em;"><span style="top:-2.55em;margin-left:-0.109em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord text mtight"><span class="mord mtight">page</span></span></span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.2861em;"><span></span></span></span></span></span></span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:2.1771em;vertical-align:-0.686em;"></span><span class="mord"><span class="mopen nulldelimiter"></span><span class="mfrac"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:1.4911em;"><span style="top:-2.314em;"><span class="pstrut" style="height:3em;"></span><span class="mord"><span class="mord"><span class="mord">2</span><span class="msupsub"><span class="vlist-t"><span class="vlist-r"><span class="vlist" style="height:0.7401em;"><span style="top:-2.989em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord mtight">12</span></span></span></span></span></span></span></span></span></span></span><span style="top:-3.23em;"><span class="pstrut" style="height:3em;"></span><span class="frac-line" style="border-bottom-width:0.04em;"></span></span><span style="top:-3.677em;"><span class="pstrut" style="height:3em;"></span><span class="mord"><span class="mord"><span class="mord">2</span><span class="msupsub"><span class="vlist-t"><span class="vlist-r"><span class="vlist" style="height:0.8141em;"><span style="top:-3.063em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord mtight">48</span></span></span></span></span></span></span></span></span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.686em;"><span></span></span></span></span></span><span class="mclose nulldelimiter"></span></span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.8641em;"></span><span class="mord"><span class="mord">2</span><span class="msupsub"><span class="vlist-t"><span class="vlist-r"><span class="vlist" style="height:0.8641em;"><span style="top:-3.113em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord mtight">36</span></span></span></span></span></span></span></span></span></span></span></span></span></p>
+<p>每个进程拥有独立的页表，这正是隔离的物理基础：同一个虚拟地址在不同进程里可以映射到不同的物理页，互不影响。</p>
+<table>
+<thead>
+<tr>
+<th>上下文成分</th>
+<th>归属</th>
+<th>切换时是否保存</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>程序计数器、通用寄存器</td>
+<td>线程</td>
+<td>是</td>
+</tr>
+<tr>
+<td>栈指针、栈内容</td>
+<td>线程</td>
+<td>是</td>
+</tr>
+<tr>
+<td>页表基址寄存器</td>
+<td>进程</td>
+<td>是，随地址空间切换</td>
+</tr>
+<tr>
+<td>打开文件描述符表</td>
+<td>进程</td>
+<td>否，随进程保持不变</td>
+</tr>
+<tr>
+<td>信号掩码与待处理集合</td>
+<td>线程&#x2F;进程</td>
+<td>是</td>
+</tr>
+</tbody></table>
+<p>操作系统在时钟中断或系统调用等入口保存当前上下文，装入下一个线程的上下文，再以恢复后的现场返回用户态。对进程而言，这场切换的代价不仅是寄存器的存取，还包括地址空间切换带来的转换缓存失效。</p>
+<h2 id="四、进程生命周期"><a href="#四、进程生命周期" class="headerlink" title="四、进程生命周期"></a>四、进程生命周期</h2><p><code>fork</code> 是 Unix 创建新进程的基本接口。调用成功后它返回两次：在父进程里返回子进程 PID，在子进程里返回 0，失败则返回 −1 并设置 <code>errno</code>。父子从同一调用点继续，但之后各走各的分支。</p>
+<p>地址空间通常采用写时复制：创建时父子共享物理页，只有在任一方写入时才复制该页，从而避免整份地址空间的即时拷贝。写时复制是保留隔离语义的实现优化，并不意味着子进程的修改会传播到父进程。<code>exec</code> 家族则用新程序替换当前进程的执行映像，进程 ID 不变而地址空间重建。</p>
+<table>
+<thead>
+<tr>
+<th>接口</th>
+<th>语义</th>
+<th>关键判断</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>fork</code></td>
+<td>复制调用进程，返回两次</td>
+<td>必须区分 −1、0、正数三种返回</td>
+</tr>
+<tr>
+<td><code>_exit</code></td>
+<td>立即终止，不刷新标准库缓冲</td>
+<td>常用于子进程退出路径</td>
+</tr>
+<tr>
+<td><code>waitpid</code></td>
+<td>等待指定子进程并回收记录</td>
+<td>检查返回 PID、<code>errno</code> 与状态类型</td>
+</tr>
+<tr>
+<td><code>exec</code></td>
+<td>替换进程映像</td>
+<td>成功不返回，失败返回 −1</td>
+</tr>
+</tbody></table>
+<p>正常退出时，<code>waitpid</code> 写回的状态字把退出码放在高位字节，低位保存终止原因等标志：</p>
+<p><span class="katex-display"><span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.6151em;"></span><span class="mord text"><span class="mord">status</span></span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:1.06em;vertical-align:-0.31em;"></span><span class="mopen">(</span><span class="mord text"><span class="mord">exit_code</span></span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">≪</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:1.06em;vertical-align:-0.31em;"></span><span class="mord">8</span><span class="mclose">)</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mord">∣</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mord text"><span class="mord">term_flags</span></span><span class="mpunct">,</span><span class="mspace" style="margin-right:2em;"></span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mord">17</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">≪</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.6444em;"></span><span class="mord">8</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.6444em;"></span><span class="mord">4352</span></span></span></span></span></p>
+<p>所以必须先以 <code>WIFEXITED(status)</code> 确认进程是正常退出，再用 <code>WEXITSTATUS(status)</code> 取出低 8 位退出码；若进程是被信号终止，这样解释就会得到无意义的结果。</p>
+<div><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 680 250" width="100%" font-family="system-ui, sans-serif"> <rect width="680" height="250" rx="12" fill="#f7f9fc"/> <text x="340" y="27" text-anchor="middle" font-size="17" font-weight="bold" fill="#1f2933">fork 与 waitpid 的父子时序</text> <rect x="245" y="46" width="190" height="40" rx="7" fill="#dbeafe"/> <text x="340" y="71" text-anchor="middle" font-size="14" fill="#1f2933">parent: fork()</text> <line x1="340" y1="86" x2="340" y2="118" stroke="#64748b" stroke-width="2"/> <polygon points="340,125 334,115 346,115" fill="#64748b"/> <rect x="245" y="125" width="190" height="40" rx="7" fill="#fef3c7"/> <text x="340" y="150" text-anchor="middle" font-size="14" fill="#1f2933">waitpid(p, &amp;status, 0)</text> <line x1="340" y1="165" x2="340" y2="196" stroke="#64748b" stroke-width="2"/> <polygon points="340,203 334,193 346,193" fill="#64748b"/> <rect x="230" y="203" width="220" height="36" rx="7" fill="#d1fae5"/> <text x="340" y="226" text-anchor="middle" font-size="13" fill="#1f2933">WIFEXITED → WEXITSTATUS = 17</text> <path d="M245 66 L120 66 L120 196" stroke="#dc2626" stroke-width="2" fill="none"/> <text x="180" y="58" text-anchor="middle" font-size="13" fill="#dc2626">返回 0</text> <polygon points="120,203 114,193 126,193" fill="#dc2626"/> <rect x="30" y="203" width="180" height="36" rx="7" fill="#fecaca"/> <text x="120" y="226" text-anchor="middle" font-size="13" fill="#1f2933">child: _exit(17)</text> <path d="M120 203 L120 145 L245 145" stroke="#64748b" stroke-width="2" fill="none" stroke-dasharray="4 3"/> <text x="182" y="138" text-anchor="middle" font-size="12" fill="#475569">退出状态回传</text> <text x="535" y="130" text-anchor="middle" font-size="13" fill="#475569">写时复制</text> <text x="535" y="150" text-anchor="middle" font-size="13" fill="#475569">共享物理页</text> <text x="535" y="170" text-anchor="middle" font-size="13" fill="#475569">写入时再复制</text> </svg></div>
+
+
+
+<h2 id="五、信号与标志"><a href="#五、信号与标志" class="headerlink" title="五、信号与标志"></a>五、信号与标志</h2><p>信号是面向进程或线程的通知机制。内核在目标上下文从内核态返回用户态的时机递送待处理信号，因此信号到达点取决于调度，而不是发送语句所在的精确指令之后。进程可以用 <code>sigaction</code> 安装处理函数，也可以阻塞、忽略或采用默认动作。</p>
+<p>标准信号以位集合表示，同一信号在被阻塞期间重复发送，通常只保留一次待处理记录：</p>
+<p><span class="katex-display"><span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.8333em;vertical-align:-0.15em;"></span><span class="mord"><span class="mord mathnormal" style="margin-right:0.10903em;">N</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3361em;"><span style="top:-2.55em;margin-left:-0.109em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord text mtight"><span class="mord mtight">handler</span></span></span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">≤</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.8333em;vertical-align:-0.15em;"></span><span class="mord"><span class="mord mathnormal" style="margin-right:0.10903em;">N</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3361em;"><span style="top:-2.55em;margin-left:-0.109em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord text mtight"><span class="mord mtight">send</span></span></span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span></span></span></span></span></p>
+<p>这就是「普通标准信号可能合并」的数学表述，它不能当作事件计数器使用，更不能靠发送次数推断处理次数。</p>
+<p>信号处理函数运行在主流程被打断的上下文中，只能调用保证 async-signal-safe 的接口。传递通知的一种简单做法是让处理函数只写 <code>volatile sig_atomic_t</code> 标志，主流程在安全点检查该标志。</p>
+<table>
+<thead>
+<tr>
+<th>做法</th>
+<th>是否合适</th>
+<th>原因</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>handler 中写 <code>volatile sig_atomic_t</code></td>
+<td>合适</td>
+<td>单对象赋值，受 async-signal-safe 约束</td>
+</tr>
+<tr>
+<td>handler 中调用 <code>printf</code></td>
+<td>不合适</td>
+<td>标准库缓冲涉及锁与全局状态</td>
+</tr>
+<tr>
+<td>handler 中 <code>malloc</code> &#x2F; <code>free</code></td>
+<td>不合适</td>
+<td>堆管理数据结构可能被主流程持锁修改</td>
+</tr>
+<tr>
+<td>用标准信号计数高频事件</td>
+<td>不合适</td>
+<td>待处理集合合并且递送时机不确定</td>
+</tr>
+</tbody></table>
+<h2 id="六、同步判据"><a href="#六、同步判据" class="headerlink" title="六、同步判据"></a>六、同步判据</h2><p>父子进程的调度顺序不固定，打印两行的先后不能作为同步保证。要可靠取得退出结果，必须以 <code>waitpid</code> 成功返回指定 PID 为完成条件，并先验证状态类型再解释退出码：</p>
+<p><span class="katex-display"><span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.6833em;"></span><span class="mord text"><span class="mord cjk_fallback">完成</span></span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:1.2em;vertical-align:-0.35em;"></span><span class="mopen"><span class="delimsizing size1">(</span></span><span class="mord text"><span class="mord">waitpid</span></span><span class="mopen">(</span><span class="mord mathnormal">p</span><span class="mpunct">,</span><span class="mspace"> </span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mord">&amp;</span><span class="mord text"><span class="mord">status</span></span><span class="mpunct">,</span><span class="mspace"> </span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mord">0</span><span class="mclose">)</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:1.2em;vertical-align:-0.35em;"></span><span class="mord mathnormal">p</span><span class="mclose"><span class="delimsizing size1">)</span></span><span class="mspace"> </span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">∧</span><span class="mspace"> </span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="base"><span class="strut" style="height:1em;vertical-align:-0.25em;"></span><span class="mord text"><span class="mord">WIFEXITED</span></span><span class="mopen">(</span><span class="mord text"><span class="mord">status</span></span><span class="mclose">)</span></span></span></span></span></p>
+<p>若 <code>waitpid</code> 被信号打断返回 −1 且 <code>errno == EINTR</code>，应重新调用，而不是把这次返回当作子进程失败。固定长度的 <code>sleep</code> 只引入等待，不提供任何完成证据。</p>
+<div><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 680 230" width="100%" font-family="system-ui, sans-serif"> <rect width="680" height="230" rx="12" fill="#f7f9fc"/> <text x="340" y="27" text-anchor="middle" font-size="17" font-weight="bold" fill="#1f2933">信号递送与自信号检查</text> <rect x="30" y="52" width="140" height="44" rx="7" fill="#dbeafe"/> <text x="100" y="79" text-anchor="middle" font-size="14" fill="#1f2933">raise(SIGUSR1)</text> <line x1="170" y1="74" x2="210" y2="74" stroke="#64748b" stroke-width="2"/> <polygon points="217,74 207,69 207,79" fill="#64748b"/> <rect x="217" y="52" width="160" height="44" rx="7" fill="#fef3c7"/> <text x="297" y="79" text-anchor="middle" font-size="14" fill="#1f2933">内核递送待处理信号</text> <line x1="377" y1="74" x2="415" y2="74" stroke="#64748b" stroke-width="2"/> <polygon points="422,74 412,69 412,79" fill="#64748b"/> <rect x="422" y="52" width="225" height="44" rx="7" fill="#d1fae5"/> <text x="534" y="79" text-anchor="middle" font-size="14" fill="#1f2933">handler 设置 seen = 1</text> <path d="M534 96 L534 130 L340 130 L340 150" stroke="#64748b" stroke-width="2" fill="none"/> <polygon points="340,157 334,147 346,147" fill="#64748b"/> <rect x="185" y="157" width="310" height="48" rx="7" fill="#bfdbfe"/> <text x="340" y="186" text-anchor="middle" font-size="14" fill="#1f2933">返回原上下文 → 主流程检查 seen</text> <text x="340" y="218" text-anchor="middle" font-size="13" fill="#64748b">信号不是事件计数器，仅表示一次通知被观察到</text> </svg></div>
+
+
+
+<h2 id="七、实测核验"><a href="#七、实测核验" class="headerlink" title="七、实测核验"></a>七、实测核验</h2><p>下面的程序把 <code>fork</code>、<code>waitpid</code> 与 <code>sigaction</code> 放在一个可控流程中：子进程用 <code>_exit(17)</code> 退出，父进程在 <code>waitpid</code> 成功后再解释状态，并通过 <code>raise</code> 触发一次自信号供主流程检查。</p>
+<p><strong>demo.c</strong></p>
+<figure class="highlight c"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br><span class="line">18</span><br><span class="line">19</span><br><span class="line">20</span><br><span class="line">21</span><br><span class="line">22</span><br><span class="line">23</span><br><span class="line">24</span><br><span class="line">25</span><br><span class="line">26</span><br></pre></td><td class="code"><pre><span class="line"><span class="meta">#<span class="keyword">define</span> _POSIX_C_SOURCE 200809L</span></span><br><span class="line"><span class="meta">#<span class="keyword">include</span> <span class="string">&lt;sys/types.h&gt;</span></span></span><br><span class="line"><span class="meta">#<span class="keyword">include</span> <span class="string">&lt;sys/wait.h&gt;</span></span></span><br><span class="line"><span class="meta">#<span class="keyword">include</span> <span class="string">&lt;unistd.h&gt;</span></span></span><br><span class="line"><span class="meta">#<span class="keyword">include</span> <span class="string">&lt;signal.h&gt;</span></span></span><br><span class="line"><span class="meta">#<span class="keyword">include</span> <span class="string">&lt;stdio.h&gt;</span></span></span><br><span class="line"><span class="meta">#<span class="keyword">include</span> <span class="string">&lt;errno.h&gt;</span></span></span><br><span class="line"><span class="type">static</span> <span class="keyword">volatile</span> <span class="type">sig_atomic_t</span> seen=<span class="number">0</span>;</span><br><span class="line"><span class="type">static</span> <span class="type">void</span> <span class="title function_">handler</span><span class="params">(<span class="type">int</span> signum)</span>&#123;(<span class="type">void</span>)signum;seen=<span class="number">1</span>;&#125;</span><br><span class="line"><span class="type">int</span> <span class="title function_">main</span><span class="params">(<span class="type">void</span>)</span>&#123;</span><br><span class="line">    <span class="type">pid_t</span> p=fork();</span><br><span class="line">    <span class="keyword">if</span>(p&lt;<span class="number">0</span>)&#123;perror(<span class="string">&quot;fork&quot;</span>);<span class="keyword">return</span> <span class="number">1</span>;&#125;</span><br><span class="line">    <span class="keyword">if</span>(p==<span class="number">0</span>)_exit(<span class="number">17</span>);</span><br><span class="line">    <span class="type">int</span> status;</span><br><span class="line">    <span class="type">pid_t</span> got;</span><br><span class="line">    <span class="keyword">do</span>&#123;got=waitpid(p,&amp;status,<span class="number">0</span>);&#125;<span class="keyword">while</span>(got&lt;<span class="number">0</span>&amp;&amp;errno==EINTR);</span><br><span class="line">    <span class="keyword">if</span>(got&lt;<span class="number">0</span>)&#123;perror(<span class="string">&quot;waitpid&quot;</span>);<span class="keyword">return</span> <span class="number">1</span>;&#125;</span><br><span class="line">    <span class="keyword">if</span>(!WIFEXITED(status))<span class="keyword">return</span> <span class="number">1</span>;</span><br><span class="line">    <span class="built_in">printf</span>(<span class="string">&quot;child exit=%d\n&quot;</span>,WEXITSTATUS(status));</span><br><span class="line">    <span class="class"><span class="keyword">struct</span> <span class="title">sigaction</span> <span class="title">sa</span>=</span>&#123;<span class="number">0</span>&#125;;</span><br><span class="line">    sa.sa_handler=handler;</span><br><span class="line">    <span class="keyword">if</span>(sigemptyset(&amp;sa.sa_mask)||sigaction(SIGUSR1,&amp;sa,<span class="literal">NULL</span>))<span class="keyword">return</span> <span class="number">1</span>;</span><br><span class="line">    <span class="keyword">if</span>(raise(SIGUSR1))<span class="keyword">return</span> <span class="number">1</span>;</span><br><span class="line">    <span class="built_in">printf</span>(<span class="string">&quot;signal handled=%s\n&quot;</span>,seen?<span class="string">&quot;yes&quot;</span>:<span class="string">&quot;no&quot;</span>);</span><br><span class="line">    <span class="keyword">return</span> WEXITSTATUS(status)==<span class="number">17</span>&amp;&amp;seen?<span class="number">0</span>:<span class="number">1</span>;</span><br><span class="line">&#125;</span><br></pre></td></tr></table></figure>
+
+<p><strong>复现命令</strong></p>
+<figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br></pre></td><td class="code"><pre><span class="line">gcc -std=c11 -Wall -Wextra -Werror -O2 demo.c -o demo</span><br><span class="line">./demo</span><br></pre></td></tr></table></figure>
+
+<p><strong>实际输出</strong>（本次环境的结果，不是跨平台普遍保证）</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br></pre></td><td class="code"><pre><span class="line"><span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.7778em;vertical-align:-0.1944em;"></span><span class="mord mathnormal" style="margin-right:0.03588em;">g</span><span class="mord mathnormal">cc</span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">−</span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="base"><span class="strut" style="height:0.6944em;"></span><span class="mord mathnormal">s</span><span class="mord mathnormal">t</span><span class="mord mathnormal">d</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.7278em;vertical-align:-0.0833em;"></span><span class="mord mathnormal">c</span><span class="mord">11</span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">−</span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="base"><span class="strut" style="height:0.7778em;vertical-align:-0.0833em;"></span><span class="mord mathnormal">Wa</span><span class="mord mathnormal" style="margin-right:0.01968em;">ll</span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">−</span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="base"><span class="strut" style="height:0.7667em;vertical-align:-0.0833em;"></span><span class="mord mathnormal" style="margin-right:0.13889em;">W</span><span class="mord mathnormal">e</span><span class="mord mathnormal">x</span><span class="mord mathnormal">t</span><span class="mord mathnormal" style="margin-right:0.02778em;">r</span><span class="mord mathnormal">a</span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">−</span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="base"><span class="strut" style="height:0.7667em;vertical-align:-0.0833em;"></span><span class="mord mathnormal" style="margin-right:0.13889em;">W</span><span class="mord mathnormal" style="margin-right:0.02778em;">error</span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">−</span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="base"><span class="strut" style="height:0.7778em;vertical-align:-0.0833em;"></span><span class="mord mathnormal" style="margin-right:0.02778em;">O</span><span class="mord">2</span><span class="mord mathnormal">d</span><span class="mord mathnormal">e</span><span class="mord mathnormal">m</span><span class="mord mathnormal">o</span><span class="mord">.</span><span class="mord mathnormal">c</span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">−</span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="base"><span class="strut" style="height:0.7335em;vertical-align:-0.0391em;"></span><span class="mord mathnormal">o</span><span class="mord mathnormal">d</span><span class="mord mathnormal">e</span><span class="mord mathnormal">m</span><span class="mord mathnormal">o</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">&lt;</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:1em;vertical-align:-0.25em;"></span><span class="mord">/</span><span class="mord mathnormal">s</span><span class="mord mathnormal">p</span><span class="mord mathnormal">an</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">&gt;&lt;</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.7335em;vertical-align:-0.0391em;"></span><span class="mord mathnormal">b</span><span class="mord mathnormal" style="margin-right:0.02778em;">r</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">&gt;&lt;</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.8889em;vertical-align:-0.1944em;"></span><span class="mord mathnormal">s</span><span class="mord mathnormal">p</span><span class="mord mathnormal">an</span><span class="mord mathnormal">c</span><span class="mord mathnormal" style="margin-right:0.01968em;">l</span><span class="mord mathnormal">a</span><span class="mord mathnormal">ss</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.7335em;vertical-align:-0.0391em;"></span><span class="mord">&quot;</span><span class="mord mathnormal" style="margin-right:0.01968em;">l</span><span class="mord mathnormal">in</span><span class="mord mathnormal">e</span><span class="mord">&quot;</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">&gt;&lt;</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:1em;vertical-align:-0.25em;"></span><span class="mord">/</span><span class="mord mathnormal">s</span><span class="mord mathnormal">p</span><span class="mord mathnormal">an</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">&gt;&lt;</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.7335em;vertical-align:-0.0391em;"></span><span class="mord mathnormal">b</span><span class="mord mathnormal" style="margin-right:0.02778em;">r</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">&gt;&lt;</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.8889em;vertical-align:-0.1944em;"></span><span class="mord mathnormal">s</span><span class="mord mathnormal">p</span><span class="mord mathnormal">an</span><span class="mord mathnormal">c</span><span class="mord mathnormal" style="margin-right:0.01968em;">l</span><span class="mord mathnormal">a</span><span class="mord mathnormal">ss</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.7335em;vertical-align:-0.0391em;"></span><span class="mord">&quot;</span><span class="mord mathnormal" style="margin-right:0.01968em;">l</span><span class="mord mathnormal">in</span><span class="mord mathnormal">e</span><span class="mord">&quot;</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">&gt;</span></span></span></span> ./demo</span><br><span class="line">child exit=17</span><br><span class="line">signal handled=yes</span><br></pre></td></tr></table></figure>
+
+<p>逐项核验：</p>
+<table>
+<thead>
+<tr>
+<th>验证项目</th>
+<th>实际结果</th>
+<th>依据</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>child exit</code></td>
+<td>17</td>
+<td><code>waitpid</code> 取得指定子进程状态，经 <code>WIFEXITED</code> 与 <code>WEXITSTATUS</code> 解释</td>
+</tr>
+<tr>
+<td><code>signal handled</code></td>
+<td>yes</td>
+<td><code>raise(SIGUSR1)</code> 递送后 handler 置 <code>seen=1</code></td>
+</tr>
+<tr>
+<td><code>EINTR</code> 重试</td>
+<td>未触发但已覆盖</td>
+<td><code>do...while</code> 在 <code>errno==EINTR</code> 时重调 <code>waitpid</code></td>
+</tr>
+<tr>
+<td>进程退出码</td>
+<td>0</td>
+<td>退出码 17 且 <code>seen</code> 为真，满足返回条件</td>
+</tr>
+</tbody></table>
+<p>输出不含进程 ID、调度时序或信号延迟，因此语义相对稳定；父子调度顺序和多线程下的信号分发方式不能从这个小实验泛化。</p>
+<h2 id="八、工程边界"><a href="#八、工程边界" class="headerlink" title="八、工程边界"></a>八、工程边界</h2><p>把一次本地实验的结论外推到任意系统环境，容易在同步语义与信号约束上出现偏差。</p>
+<table>
+<thead>
+<tr>
+<th>易错判断</th>
+<th>更准确的说法</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>fork</code> 在父子进程中返回值相同</td>
+<td>父进程得子进程 PID，子进程得 0，失败为 −1</td>
+</tr>
+<tr>
+<td>用固定 <code>sleep</code> 等待子进程即可</td>
+<td>只有 <code>waitpid</code> 等完成条件才提供退出证据</td>
+</tr>
+<tr>
+<td>写时复制意味着父子共享后续写入</td>
+<td>共享的是只读物理页，写入触发复制以保持隔离</td>
+</tr>
+<tr>
+<td>标准信号发送一次必触发一次 handler</td>
+<td>待处理集合可能合并，不能当作可靠计数</td>
+</tr>
+<tr>
+<td>信号处理函数可调用任意库函数</td>
+<td>仅保证 async-signal-safe 接口可用</td>
+</tr>
+<tr>
+<td>任意 <code>waitpid</code> 返回后都能读退出码</td>
+<td>需先以 <code>WIFEXITED</code> 判定终止类型</td>
+</tr>
+</tbody></table>
+<p><strong>同步的正确性来自可检查的完成条件与受约束的处理逻辑，而不是偶然的运行顺序。</strong></p>
+<hr>
+<p><strong>相关阅读</strong>：</p>
+<ul>
+<li><a href="/posts/csapp0103/">CSAPP 03：函数调用、栈帧与系统 ABI</a></li>
+<li><a href="/posts/csapp0115/">CSAPP 15：系统级 IO、文件描述符与文件系统抽象</a></li>
+<li><a href="/posts/csapp0117/">CSAPP 17：并发程序、共享状态与基础同步</a></li>
+</ul>
+</article><div class="post-copyright"><div class="post-copyright__author"><span class="post-copyright-meta"><i class="fas fa-circle-user fa-fw"></i>文章作者: </span><span class="post-copyright-info"><a href="https://Hespethorn.github.io/">Hespethorn</a></span></div><div class="post-copyright__type"><span class="post-copyright-meta"><i class="fas fa-square-arrow-up-right fa-fw"></i>文章链接: </span><span class="post-copyright-info"><a href="https://hespethorn.github.io/posts/csapp0114/">https://hespethorn.github.io/posts/csapp0114/</a></span></div><div class="post-copyright__notice"><span class="post-copyright-meta"><i class="fas fa-circle-exclamation fa-fw"></i>版权声明: </span><span class="post-copyright-info">本博客所有文章除特别声明外，均采用 <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/" rel="external nofollow noreferrer" target="_blank">CC BY-NC-SA 4.0</a> 许可协议。转载请注明来源 <a href="https://Hespethorn.github.io" target="_blank">HespethornのBlog</a>！</span></div></div><div class="tag_share"><div class="post-meta__tag-list"><a class="post-meta__tags" href="/tags/%E7%B3%BB%E7%BB%9F%E8%AE%BE%E8%AE%A1/">系统设计</a><a class="post-meta__tags" href="/tags/%E5%B7%A5%E7%A8%8B%E5%AE%9E%E8%B7%B5/">工程实践</a><a class="post-meta__tags" href="/tags/%E6%93%8D%E4%BD%9C%E7%B3%BB%E7%BB%9F/">操作系统</a><a class="post-meta__tags" href="/tags/C%E8%AF%AD%E8%A8%80/">C语言</a><a class="post-meta__tags" href="/tags/Linux/">Linux</a></div><div class="post-share"><div class="social-share" data-image="https://hespethorn.github.io/img/butterfly-icon.png" data-sites="facebook,twitter,wechat,weibo,qq"></div><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/butterfly-extsrc@1.1.4/sharejs/dist/css/share.min.css" media="print" onload="this.media='all'"><script src="https://cdn.jsdelivr.net/npm/butterfly-extsrc@1.1.4/sharejs/dist/js/social-share.min.js" defer></script></div></div><nav class="pagination-post" id="pagination"><a class="pagination-related is-prev" href="/posts/e34d474/" title="C/C++ 中两种结构体 typedef 定义的差异与实践"><img class="pagination-art" src="/img/prev-chibi.png" alt="" loading='lazy'><div class="info"><div class="info-1"><div class="info-item-1">上一篇</div><div class="info-item-2">C/C++ 中两种结构体 typedef 定义的差异与实践</div></div><div class="info-2"><div class="info-item-1">导言在 C 和 C++ 编程中，结构体（struct）是组织复杂数据的核心工具，而 typedef 则常用于简化类型名、提升代码可读性。实际开发中，我们常会见到两种结构体 + typedef 的定义方式：typedef struct Person{} Person; 与 typedef struct {} Per...</div></div></div></a><a class="pagination-related is-next" href="/posts/c75958ed/" title="Trie 树核心原理"><img class="pagination-art" src="/img/next-chibi.png" alt="" loading='lazy'><div class="info"><div class="info-1"><div class="info-item-1">下一篇</div><div class="info-item-2">Trie 树核心原理</div></div><div class="info-2"><div class="info-item-1">一、Trie 树定位Trie 树（前缀树 &#x2F; 字典树）是专为字符串设计的树形结构，核心价值是通过 “前缀共享” 减少内存冗余，同时实现 O (k)（k 为字符串长度）的插入 &#x2F; 查询效率，尤其适合 “前缀相关场景”（如自动补全、拼写检查）。 二、核心结构：节点设计与前缀共享1. 节点结构体Tr...</div></div></div></a></nav><div class="relatedPosts"><div class="headline"><i class="fas fa-thumbs-up fa-fw"></i><span>相关推荐</span></div><div class="relatedPosts-list"><a class="pagination-related" href="/posts/csapp0116/" title="CSAPP 16：网络编程：字节流、套接字与应用协议"><div class="cover" style="background: var(--default-bg-color)"></div><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2025-07-31</div><div class="info-item-2">CSAPP 16：网络编程：字节流、套接字与应用协议</div></div><div class="info-2"><div class="info-item-1">一、端点与分层普通程序用系统级读写访问本地文件，网络通信同样使用文件描述符，但网络资源并不是一份可以随意 lseek 的静态文件。要写出正确的网络程序，必须区分通信端点、连接、可靠字节流与应用协议这几个层次，避免把传输层提供的保证扩大为整个系统的保证。 一次连接通常由主机地址与端口号共同标识通信端点。地址解析负责...</div></div></div></a><a class="pagination-related" href="/posts/csapp0115/" title="CSAPP 15：系统级 IO、文件描述符与文件系统抽象"><div class="cover" style="background: var(--default-bg-color)"></div><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2025-07-28</div><div class="info-item-2">CSAPP 15：系统级 IO、文件描述符与文件系统抽象</div></div><div class="info-2"><div class="info-item-1">一、描述符与资源在 C 中调用 printf 或 fopen 读写数据十分便利，这些标准库接口内部维护用户态缓冲，最终仍要经由操作系统提供的系统调用完成实际读写。当程序涉及文件描述符、网络流或短读写时，只掌握缓冲库接口并不够，必须理解系统级 I&#x2F;O 的返回语义与资源共享关系。 Unix 风格的文件描述符...</div></div></div></a><a class="pagination-related" href="/posts/csapp0106/" title="CSAPP 06：编译、链接与目标文件中的符号"><div class="cover" style="background: var(--default-bg-color)"></div><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2025-06-26</div><div class="info-item-2">CSAPP 06：编译、链接与目标文件中的符号</div></div><div class="info-2"><div class="info-item-1">一、翻译阶段两个 C 文件各自编译成功，链接时却仍可能报告「未定义的引用」。原因是编译器只检查单个翻译单元的语言规则，而跨文件的符号配对、地址分配与重定位发生在链接阶段。 从源文件到可执行程序，经典流程分为四步：预处理展开宏与 #include，编译生成汇编或内部中间表示，汇编产出可重定位目标文件，链接器解析符号...</div></div></div></a></div></div></div><div class="aside-content" id="aside-content"><div class="post-rail"><div class="card-widget card-info text-center"><div class="avatar-img"><img src="https://hespethorn.github.io/img/butterfly-icon.png" onerror="this.onerror=null;this.src='/img/avatar-chibi.png'" alt="avatar"/ loading='lazy'></div><div class="author-info-name">Hespethorn</div><div class="site-data"><a href="/archives/"><div class="headline">文章</div><div class="length-num">908</div></a><a href="/tags/"><div class="headline">标签</div><div class="length-num">1119</div></a><a href="/categories/"><div class="headline">分类</div><div class="length-num">50</div></a></div><a id="card-info-btn" target="_blank" rel="noopener external nofollow noreferrer" href="https://github.com/Hespethorn"><i class="fab fa-github"></i><span>GitHub</span></a><div class="card-info-social-icons"><a class="social-icon" href="https://github.com/Hespethorn" rel="external nofollow noreferrer" target="_blank" title="Github"><i class="fa-brands fa-github" style="color: #24292e;"></i></a><a class="social-icon" href="mailto:17362995493@163.com" rel="external nofollow noreferrer" target="_blank" title="Email"><i class="fas fa-envelope" style="color: #007bff;"></i></a><a class="social-icon" href="#wechat" target="_blank" title="微信"><i class="fa-brands fa-weixin" style="color: #07C160;"></i></a><a class="social-icon" href="https://www.zhihu.com/people/96-40-70-62-86" rel="external nofollow noreferrer" target="_blank" title="知乎"><i class="fa-brands fa-zhihu" style="color: #0084FF;"></i></a><a class="social-icon" href="/portfolio/" target="_blank" title="主页"><i class="fas fa-house" style="color: #2f7d6d;"></i></a><a class="social-icon" href="/atom.xml" target="_blank" title="RSS"><i class="fas fa-rss" style="color: #f26522;"></i></a></div></div><div class="card-widget card-announcement"><div class="footer-other" style="display: flex; justify-content: center; align-items: center; gap: 20px;"><a href="/portfolio/" title="周成昕的个人主页"><img class="footer-image" src="/img/fox.jpg" alt="fox" style="border-radius: 50%; transition: transform 0.3s ease; width: 50px; height: 50px;" onmouseover="this.style.transform='scale(1.18)'" onmouseout="this.style.transform='scale(1)'"/ loading='lazy'></a><div class="ecg-icon"><i class="fa-solid fa-heart-pulse"></i></div><script>document.addEventListener('DOMContentLoaded', function() {
+  const heartIcon = document.querySelector('.ecg-icon .fa-heart-pulse');
+  let intervalId;
+
+  // 初始设置为每秒 70 次跳动
+  function setHeartRate(bpm) {
+    const interval = 60000 / bpm;
+    clearInterval(intervalId);
+    heartIcon.style.animation = `pulse ${interval}ms infinite`;
+    intervalId = setInterval(() => {
+      heartIcon.classList.toggle('pulse');
+    }, interval / 2);
+  }
+
+  // 初始心率 80 次/分钟
+  setHeartRate(80);
+
+  // 鼠标移入事件，设置为 100 次/分钟
+  heartIcon.parentElement.addEventListener('mouseover', function() {
+    setHeartRate(100);
+  });
+
+  // 鼠标移出事件，恢复为 70 次/分钟
+  heartIcon.parentElement.addEventListener('mouseout', function() {
+    setHeartRate(80);
+  });
+});
+// 添加关键帧动画
+const style = document.createElement('style');
+style.textContent = `
+  @keyframes pulse {
+    0% { transform: scale(1.5); }
+    50% { transform: scale(1.8); }
+    100% { transform: scale(1.5); }
+  }
+  .fa-heart-pulse {
+    color: red; /* 设置心图标为红色 */
+  }
+  .fa-heart-pulse.pulse {
+    animation: pulse;
+  }
+`;
+document.head.appendChild(style);</script><img class="footer-image" src="/img/ciwei.jpg" alt="ciwei" style="border-radius: 50%; transition: transform 0.3s ease; width: 50px; height: 50px;" onmouseover="this.style.transform='scale(1.18)'" onmouseout="this.style.transform='scale(1)'"/ loading='lazy'></div><!-- 确保显示相爱时间元素--><div class="footer-other" style="display: flex; justify-content: center; align-items: center; gap: 15px;"><div id="love-time" style="text-align: center;" data-love-since="2021-08-08T00:00:00"></div><script>// 起点统一读 _config.butterfly.yml 的 love_since，避免与首页侧栏漂移
+const loveTimeElement = document.getElementById('love-time');
+const startDate = new Date(loveTimeElement.dataset.loveSince || '2021-08-08T00:00:00');
+
+function updateLoveTime() {
+  const now = new Date();
+  const diff = now - startDate;
+
+  const seconds = Math.floor(diff / 1000) % 60;
+  const minutes = Math.floor(diff / (1000 * 60)) % 60;
+  const hours = Math.floor(diff / (1000 * 60 * 60)) % 24;
+  const days = Math.floor(diff / (1000 * 60 * 60 * 24));
+  // 使用 innerHTML 结合 <br> 实现换行
+  loveTimeElement.innerHTML = `情丝初系，相思始长<br>${days} 天 ${hours} 时 ${minutes} 分 ${seconds} 秒`;
+}
+
+// 初始调用
+updateLoveTime();
+// 每秒更新一次
+setInterval(updateLoveTime, 1000);</script></div></div><div class="sticky_layout"><div class="card-widget" id="card-toc"><div class="item-headline"><i class="fas fa-stream"></i><span>目录</span><span class="toc-percentage"></span></div><div class="toc-content is-expand"><ol class="toc"><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%B8%80%E3%80%81%E4%BA%8B%E4%BB%B6%E4%B8%8E%E8%BF%9B%E7%A8%8B"><span class="toc-number">1.</span> <span class="toc-text">一、事件与进程</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%BA%8C%E3%80%81%E5%BC%82%E5%B8%B8%E5%88%86%E7%B1%BB"><span class="toc-number">2.</span> <span class="toc-text">二、异常分类</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#%E5%BC%82%E5%B8%B8%E5%85%A5%E5%8F%A3"><span class="toc-number">2.1.</span> <span class="toc-text">异常入口</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%B8%89%E3%80%81%E4%B8%8A%E4%B8%8B%E6%96%87%E5%88%87%E6%8D%A2"><span class="toc-number">3.</span> <span class="toc-text">三、上下文切换</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E5%9B%9B%E3%80%81%E8%BF%9B%E7%A8%8B%E7%94%9F%E5%91%BD%E5%91%A8%E6%9C%9F"><span class="toc-number">4.</span> <span class="toc-text">四、进程生命周期</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%BA%94%E3%80%81%E4%BF%A1%E5%8F%B7%E4%B8%8E%E6%A0%87%E5%BF%97"><span class="toc-number">5.</span> <span class="toc-text">五、信号与标志</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E5%85%AD%E3%80%81%E5%90%8C%E6%AD%A5%E5%88%A4%E6%8D%AE"><span class="toc-number">6.</span> <span class="toc-text">六、同步判据</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%B8%83%E3%80%81%E5%AE%9E%E6%B5%8B%E6%A0%B8%E9%AA%8C"><span class="toc-number">7.</span> <span class="toc-text">七、实测核验</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E5%85%AB%E3%80%81%E5%B7%A5%E7%A8%8B%E8%BE%B9%E7%95%8C"><span class="toc-number">8.</span> <span class="toc-text">八、工程边界</span></a></li></ol></div></div><div class="card-widget card-post-series"><div class="item-headline"><i class="fa-solid fa-layer-group"></i><span>系列文章</span></div><div class="aside-list"><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/csapp-01/" title="CSAPP 01：位、字节与整数表示">CSAPP 01：位、字节与整数表示</a><time datetime="2025-06-07T16:00:00.000Z" title="发表于 2025-06-08 00:00:00">2025-06-08</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/csapp0102/" title="CSAPP 02：从 C 表达式到 x86-64 指令与控制流">CSAPP 02：从 C 表达式到 x86-64 指令与控制流</a><time datetime="2025-06-11T16:00:00.000Z" title="发表于 2025-06-12 00:00:00">2025-06-12</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/csapp0103/" title="CSAPP 03：函数调用、栈帧与系统 ABI">CSAPP 03：函数调用、栈帧与系统 ABI</a><time datetime="2025-06-15T16:00:00.000Z" title="发表于 2025-06-16 00:00:00">2025-06-16</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/csapp0104/" title="CSAPP 04：数组、结构体与数据的内存布局">CSAPP 04：数组、结构体与数据的内存布局</a><time datetime="2025-06-18T16:00:00.000Z" title="发表于 2025-06-19 00:00:00">2025-06-19</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/csapp0105/" title="CSAPP 05：设计、调试与机器级安全边界">CSAPP 05：设计、调试与机器级安全边界</a><time datetime="2025-06-22T16:00:00.000Z" title="发表于 2025-06-23 00:00:00">2025-06-23</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/csapp0106/" title="CSAPP 06：编译、链接与目标文件中的符号">CSAPP 06：编译、链接与目标文件中的符号</a><time datetime="2025-06-25T16:00:00.000Z" title="发表于 2025-06-26 00:00:00">2025-06-26</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/csapp0107/" title="CSAPP 07：存储层次结构与局部性">CSAPP 07：存储层次结构与局部性</a><time datetime="2025-06-29T16:00:00.000Z" title="发表于 2025-06-30 00:00:00">2025-06-30</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/csapp0108/" title="CSAPP 08：高速缓存映射、组相联与替换">CSAPP 08：高速缓存映射、组相联与替换</a><time datetime="2025-07-02T16:00:00.000Z" title="发表于 2025-07-03 00:00:00">2025-07-03</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/csapp0109/" title="CSAPP 09：虚拟内存的概念、页与地址翻译">CSAPP 09：虚拟内存的概念、页与地址翻译</a><time datetime="2025-07-06T16:00:00.000Z" title="发表于 2025-07-07 00:00:00">2025-07-07</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/csapp0110/" title="CSAPP 10：多级页表、TLB 与转换缓存">CSAPP 10：多级页表、TLB 与转换缓存</a><time datetime="2025-07-09T16:00:00.000Z" title="发表于 2025-07-10 00:00:00">2025-07-10</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/csapp0111/" title="CSAPP 11：程序优化：成本模型、依赖链与测量">CSAPP 11：程序优化：成本模型、依赖链与测量</a><time datetime="2025-07-13T16:00:00.000Z" title="发表于 2025-07-14 00:00:00">2025-07-14</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/csapp0112/" title="CSAPP 12：动态内存分配：对象生命周期与堆块">CSAPP 12：动态内存分配：对象生命周期与堆块</a><time datetime="2025-07-16T16:00:00.000Z" title="发表于 2025-07-17 00:00:00">2025-07-17</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/csapp0113/" title="CSAPP 13：分配器的查找、分裂、合并与碎片">CSAPP 13：分配器的查找、分裂、合并与碎片</a><time datetime="2025-07-20T16:00:00.000Z" title="发表于 2025-07-21 00:00:00">2025-07-21</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/csapp0114/" title="CSAPP 14：进程、多任务与异常控制流">CSAPP 14：进程、多任务与异常控制流</a><time datetime="2025-07-23T16:00:00.000Z" title="发表于 2025-07-24 00:00:00">2025-07-24</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/csapp0115/" title="CSAPP 15：系统级 IO、文件描述符与文件系统抽象">CSAPP 15：系统级 IO、文件描述符与文件系统抽象</a><time datetime="2025-07-27T16:00:00.000Z" title="发表于 2025-07-28 00:00:00">2025-07-28</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/csapp0116/" title="CSAPP 16：网络编程：字节流、套接字与应用协议">CSAPP 16：网络编程：字节流、套接字与应用协议</a><time datetime="2025-07-30T16:00:00.000Z" title="发表于 2025-07-31 00:00:00">2025-07-31</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/csapp0117/" title="CSAPP 17：并发程序、共享状态与基础同步">CSAPP 17：并发程序、共享状态与基础同步</a><time datetime="2025-08-03T16:00:00.000Z" title="发表于 2025-08-04 00:00:00">2025-08-04</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/csapp0118/" title="CSAPP 18：高级同步、条件变量与线程级并行">CSAPP 18：高级同步、条件变量与线程级并行</a><time datetime="2025-08-06T16:00:00.000Z" title="发表于 2025-08-07 00:00:00">2025-08-07</time></div></div></div></div><div class="card-widget card-recent-post"><div class="item-headline"><i class="fas fa-history"></i><span>最新文章</span></div><div class="aside-list"><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/classic-engineering-04/" title="从异星工厂谈工业系统的休眠唤醒机制">从异星工厂谈工业系统的休眠唤醒机制</a><time datetime="2026-12-23T16:00:00.000Z" title="发表于 2026-12-24 00:00:00">2026-12-24</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/classic-engineering-05/" title="从编译器中间表示谈具身智能的意图表达">从编译器中间表示谈具身智能的意图表达</a><time datetime="2026-12-22T16:00:00.000Z" title="发表于 2026-12-23 00:00:00">2026-12-23</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/cde-02/" title="不可变数据与状态快照">不可变数据与状态快照</a><time datetime="2026-12-22T16:00:00.000Z" title="发表于 2026-12-23 00:00:00">2026-12-23</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/design-problem-02/" title="经典程序设计与架构 02：缓存与数据库的更新顺序">经典程序设计与架构 02：缓存与数据库的更新顺序</a><time datetime="2026-12-22T16:00:00.000Z" title="发表于 2026-12-23 00:00:00">2026-12-23</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/egar-02/" title="如何利用 GitHub 构建可持久化的科研工作空间">如何利用 GitHub 构建可持久化的科研工作空间</a><time datetime="2026-12-22T16:00:00.000Z" title="发表于 2026-12-23 00:00:00">2026-12-23</time></div></div></div></div></div></div></div></main><footer id="footer"><div id="footer-wrap"><div class="footer-code-wrap"><div class="footer-elegant-code elegant-code" data-elegant-code="data-elegant-code"></div></div></div></footer></div><div id="rightside"><div id="rightside-config-hide"><button id="readmode" type="button" title="阅读模式"><i class="fas fa-book-open"></i></button><button id="darkmode" type="button" title="日间和夜间模式切换"><i class="fas fa-adjust"></i></button><button id="hide-aside-btn" type="button" title="单栏和双栏切换"><i class="fas fa-arrows-alt-h"></i></button></div><div id="rightside-config-show"><button id="rightside-config" type="button" title="设置"><i class="fas fa-cog fa-spin"></i></button><button class="close" id="mobile-toc-button" type="button" title="目录"><i class="fas fa-list-ul"></i></button><a id="to_footer" href="#footer-wrap" title="直达页脚" aria-label="直达页脚"><i class="fas fa-arrow-down"></i></a><button id="go-up" type="button" title="回到顶部"><span class="scroll-percent"></span><i class="fas fa-arrow-up"></i></button></div></div><div><script src="https://cdn.jsdelivr.net/npm/hexo-theme-butterfly@5.3.4/source/js/utils.min.js"></script><script src="https://cdn.jsdelivr.net/npm/hexo-theme-butterfly@5.3.4/source/js/main.min.js"></script><script src="https://cdn.jsdelivr.net/npm/medium-zoom@1.1.0/dist/medium-zoom.min.js"></script><script src="https://cdn.jsdelivr.net/npm/instant.page@5.2.0/instantpage.min.js" type="module"></script><div class="js-pjax"><script>(async () => {
+  const showKatex = () => {
+    document.querySelectorAll('#article-container .katex').forEach(el => el.classList.add('katex-show'))
+  }
+
+  if (!window.katex_js_css) {
+    window.katex_js_css = true
+    await btf.getCSS('https://cdn.jsdelivr.net/npm/katex@0.16.21/dist/katex.min.css')
+    if (false) {
+      await btf.getScript('https://cdn.jsdelivr.net/npm/katex@0.16.21/dist/contrib/copy-tex.min.js')
+    }
+  }
+
+  showKatex()
+})()</script><script>(() => {
+  const runMermaid = ele => {
+    window.loadMermaid = true
+    const theme = document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'default'
+
+    ele.forEach((item, index) => {
+      const mermaidSrc = item.firstElementChild
+      const mermaidThemeConfig = `%%{init:{ 'theme':'${theme}'}}%%\n`
+      const mermaidID = `mermaid-${index}`
+      const mermaidDefinition = mermaidThemeConfig + mermaidSrc.textContent
+
+      const renderFn = mermaid.render(mermaidID, mermaidDefinition)
+      const renderMermaid = svg => {
+        mermaidSrc.insertAdjacentHTML('afterend', svg)
+      }
+
+      // mermaid v9 and v10 compatibility
+      typeof renderFn === 'string' ? renderMermaid(renderFn) : renderFn.then(({ svg }) => renderMermaid(svg))
+    })
+  }
+
+  const codeToMermaid = () => {
+    const codeMermaidEle = document.querySelectorAll('pre > code.mermaid')
+    if (codeMermaidEle.length === 0) return
+
+    codeMermaidEle.forEach(ele => {
+      const preEle = document.createElement('pre')
+      preEle.className = 'mermaid-src'
+      preEle.hidden = true
+      preEle.textContent = ele.textContent
+      const newEle = document.createElement('div')
+      newEle.className = 'mermaid-wrap'
+      newEle.appendChild(preEle)
+      ele.parentNode.replaceWith(newEle)
+    })
+  }
+
+  const loadMermaid = () => {
+    if (true) codeToMermaid()
+    const $mermaid = document.querySelectorAll('#article-container .mermaid-wrap')
+    if ($mermaid.length === 0) return
+
+    const runMermaidFn = () => runMermaid($mermaid)
+    btf.addGlobalFn('themeChange', runMermaidFn, 'mermaid')
+    window.loadMermaid ? runMermaidFn() : btf.getScript('https://cdn.jsdelivr.net/npm/mermaid@11.4.1/dist/mermaid.min.js').then(runMermaidFn)
+  }
+
+  btf.addGlobalFn('encrypt', loadMermaid, 'mermaid')
+  window.pjax ? loadMermaid() : document.addEventListener('DOMContentLoaded', loadMermaid)
+})()</script><script>(() => {
+  const applyThemeDefaultsConfig = theme => {
+    if (theme === 'dark-mode') {
+      Chart.defaults.color = "rgba(255, 255, 255, 0.8)"
+      Chart.defaults.borderColor = "rgba(255, 255, 255, 0.2)"
+      Chart.defaults.scale.ticks.backdropColor = "transparent"
+    } else {
+      Chart.defaults.color = "rgba(0, 0, 0, 0.8)"
+      Chart.defaults.borderColor = "rgba(0, 0, 0, 0.1)"
+      Chart.defaults.scale.ticks.backdropColor = "transparent"
+    }
+  }
+
+  // Recursively traverse the config object and automatically apply theme-specific color schemes
+  const applyThemeConfig = (obj, theme) => {
+    if (typeof obj !== 'object' || obj === null) return
+
+    Object.keys(obj).forEach(key => {
+      const value = obj[key]
+      // If the property is an object and has theme-specific options, apply them
+      if (typeof value === 'object' && value !== null) {
+        if (value[theme]) {
+          obj[key] = value[theme] // Apply the value for the current theme
+        } else {
+          // Recursively process child objects
+          applyThemeConfig(value, theme)
+        }
+      }
+    })
+  }
+
+  const runChartJS = ele => {
+    window.loadChartJS = true
+
+    Array.from(ele).forEach((item, index) => {
+      const chartSrc = item.firstElementChild
+      const chartID = item.getAttribute('data-chartjs-id') || ('chartjs-' + index) // Use custom ID or default ID
+      const width = item.getAttribute('data-width')
+      const existingCanvas = document.getElementById(chartID)
+
+      // If a canvas already exists, remove it to avoid rendering duplicates
+      if (existingCanvas) {
+          existingCanvas.parentNode.remove()
+      }
+
+      const chartDefinition = chartSrc.textContent
+      const canvas = document.createElement('canvas')
+      canvas.id = chartID
+
+      const div = document.createElement('div')
+      div.className = 'chartjs-wrap'
+
+      if (width) {
+        div.style.width = width
+      }
+
+      div.appendChild(canvas)
+      chartSrc.insertAdjacentElement('afterend', div)
+
+      const ctx = document.getElementById(chartID).getContext('2d')
+
+      const config = JSON.parse(chartDefinition)
+
+      const theme = document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark-mode' : 'light-mode'
+
+      // Set default styles (initial setup)
+      applyThemeDefaultsConfig(theme)
+
+      // Automatically traverse the config and apply dual-mode color schemes
+      applyThemeConfig(config, theme)
+
+      new Chart(ctx, config)
+    })
+  }
+
+  const loadChartJS = () => {
+    const chartJSEle = document.querySelectorAll('#article-container .chartjs-container')
+    if (chartJSEle.length === 0) return
+
+    window.loadChartJS ? runChartJS(chartJSEle) : btf.getScript('https://cdn.jsdelivr.net/npm/chart.js@4.4.8/dist/chart.umd.min.js').then(() => runChartJS(chartJSEle))
+  }
+
+  // Listen for theme change events
+  btf.addGlobalFn('themeChange', loadChartJS, 'chartjs')
+  btf.addGlobalFn('encrypt', loadChartJS, 'chartjs')
+
+  window.pjax ? loadChartJS() : document.addEventListener('DOMContentLoaded', loadChartJS)
+})()</script></div><script data-pjax src="/self/link-loader.js"></script><script data-pjax src="/self/bubble-animation.js"></script><script data-pjax src="/self/contact-popup.js"></script><script data-pjax src="/self/elegant-code.js"></script><script data-pjax src="/self/footer-jump.js"></script><script data-pjax src="/self/home-rail-love.js"></script><script data-pjax src="/self/post-rail.js"></script><script src="https://cdn.jsdelivr.net/npm/butterfly-extsrc@1.1.4/dist/activate-power-mode.min.js"></script><script>POWERMODE.colorful = false;
+POWERMODE.shake = false;
+POWERMODE.mobile = false;
+document.body.addEventListener('input', POWERMODE);
+</script><script src="https://cdn.jsdelivr.net/npm/pjax@0.2.8/pjax.min.js"></script><script>(() => {
+  const pjaxSelectors = ["head > title","#config-diff","#body-wrap","#rightside-config-hide","#rightside-config-show",".js-pjax"]
+
+  window.pjax = new Pjax({
+    elements: 'a:not([target="_blank"]):not([href="/portfolio/"])',
+    selectors: pjaxSelectors,
+    cacheBust: false,
+    analytics: true,
+    scrollRestoration: false
+  })
+
+  const triggerPjaxFn = (val) => {
+    if (!val) return
+    Object.values(val).forEach(fn => fn())
+  }
+
+  document.addEventListener('pjax:send', () => {
+    // removeEventListener
+    btf.removeGlobalFnEvent('pjaxSendOnce')
+    btf.removeGlobalFnEvent('themeChange')
+
+    // reset readmode
+    const $bodyClassList = document.body.classList
+    if ($bodyClassList.contains('read-mode')) $bodyClassList.remove('read-mode')
+
+    triggerPjaxFn(window.globalFn.pjaxSend)
+  })
+
+  document.addEventListener('pjax:complete', () => {
+    btf.removeGlobalFnEvent('pjaxCompleteOnce')
+    document.querySelectorAll('script[data-pjax]').forEach(item => {
+      const newScript = document.createElement('script')
+      const content = item.text || item.textContent || item.innerHTML || ""
+      Array.from(item.attributes).forEach(attr => newScript.setAttribute(attr.name, attr.value))
+      newScript.appendChild(document.createTextNode(content))
+      item.parentNode.replaceChild(newScript, item)
+    })
+
+    triggerPjaxFn(window.globalFn.pjaxComplete)
+  })
+
+  document.addEventListener('pjax:error', e => {
+    if (e.request.status === 404) {
+      const usePjax = true
+      true 
+        ? (usePjax ? pjax.loadUrl('/404') : window.location.href = '/404')
+        : window.location.href = e.request.responseURL
+    }
+  })
+})()</script><div id="local-search"><div class="search-dialog"><nav class="search-nav"><span class="search-dialog-title">搜索</span><span id="loading-status"></span><button class="search-close-button"><i class="fas fa-times"></i></button></nav><div class="text-center" id="loading-database"><i class="fas fa-spinner fa-pulse"></i><span>  数据加载中</span></div><div class="search-wrap"><div id="local-search-input"><div class="local-search-box"><input class="local-search-box--input" placeholder="搜索文章" type="text"/></div></div><hr/><div id="local-search-results"></div><div id="local-search-stats-wrap"></div></div></div><div id="search-mask"></div><script src="/js/search/local-search.js"></script></div></div></body></html>

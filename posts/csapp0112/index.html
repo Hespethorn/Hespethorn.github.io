@@ -1,0 +1,679 @@
+<!DOCTYPE html><html lang="zh-CN" data-theme="light"><head><meta charset="UTF-8"><meta http-equiv="X-UA-Compatible" content="IE=edge"><meta name="viewport" content="width=device-width, initial-scale=1.0,viewport-fit=cover"><title>CSAPP 12：动态内存分配：对象生命周期与堆块 | HespethornのBlog</title><meta name="author" content="Hespethorn"><meta name="copyright" content="Hespethorn"><meta name="format-detection" content="telephone=no"><meta name="theme-color" content="#F4F7F4"><meta name="description" content="一、对象生命周期静态存储与栈上的对象，其大小和存活区间通常在编译期或进入作用域时就已确定；而许多程序要到运行时才知道需要多少个元素、要保存多久。动态分配把「何时创建、创建多大、何时销毁」交给程序在运行期决定，代价是调用者必须显式维护所有权与释放时机。 malloc 与 free 不只是两个库函数，而是一套由调用者与分配器共同遵守的资源契约。调用者负责不越界、不重复释放、不在释放后访问；分配器负责返">
+<meta property="og:type" content="article">
+<meta property="og:title" content="CSAPP 12：动态内存分配：对象生命周期与堆块">
+<meta property="og:url" content="https://hespethorn.github.io/posts/csapp0112/">
+<meta property="og:site_name" content="HespethornのBlog">
+<meta property="og:description" content="一、对象生命周期静态存储与栈上的对象，其大小和存活区间通常在编译期或进入作用域时就已确定；而许多程序要到运行时才知道需要多少个元素、要保存多久。动态分配把「何时创建、创建多大、何时销毁」交给程序在运行期决定，代价是调用者必须显式维护所有权与释放时机。 malloc 与 free 不只是两个库函数，而是一套由调用者与分配器共同遵守的资源契约。调用者负责不越界、不重复释放、不在释放后访问；分配器负责返">
+<meta property="og:locale" content="zh_CN">
+<meta property="og:image" content="https://hespethorn.github.io/img/butterfly-icon.png">
+<meta property="article:published_time" content="2025-07-16T16:00:00.000Z">
+<meta property="article:modified_time" content="2026-12-24T09:33:31.762Z">
+<meta property="article:author" content="Hespethorn">
+<meta property="article:tag" content="工程实践">
+<meta property="article:tag" content="内存管理">
+<meta property="article:tag" content="操作系统">
+<meta property="article:tag" content="C语言">
+<meta property="article:tag" content="Linux">
+<meta name="twitter:card" content="summary">
+<meta name="twitter:image" content="https://hespethorn.github.io/img/butterfly-icon.png"><script type="application/ld+json">{
+  "@context": "https://schema.org",
+  "@type": "BlogPosting",
+  "headline": "CSAPP 12：动态内存分配：对象生命周期与堆块",
+  "url": "https://hespethorn.github.io/posts/csapp0112/",
+  "image": "https://hespethorn.github.io/img/butterfly-icon.png",
+  "datePublished": "2025-07-16T16:00:00.000Z",
+  "dateModified": "2026-12-24T09:33:31.762Z",
+  "author": [
+    {
+      "@type": "Person",
+      "name": "Hespethorn",
+      "url": "https://Hespethorn.github.io/"
+    }
+  ]
+}</script><link rel="shortcut icon" href="/img/favicon.png"><link rel="canonical" href="https://hespethorn.github.io/posts/csapp0112/"><link rel="preconnect" href="//cdn.jsdelivr.net"/><link rel="preconnect" href="//www.google-analytics.com" crossorigin=""/><meta/><meta/><meta/><!-- 引入 ECharts 库--><script src="https://cdn.jsdelivr.net/npm/echarts@5.4.3/dist/echarts.min.js"></script><link rel="stylesheet" href="/css/index.css?v=5.3.4"><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fortawesome/fontawesome-free@6.7.2/css/all.min.css"><script>
+    (() => {
+      
+    const saveToLocal = {
+      set: (key, value, ttl) => {
+        if (!ttl) return
+        const expiry = Date.now() + ttl * 86400000
+        localStorage.setItem(key, JSON.stringify({ value, expiry }))
+      },
+      get: key => {
+        const itemStr = localStorage.getItem(key)
+        if (!itemStr) return undefined
+        const { value, expiry } = JSON.parse(itemStr)
+        if (Date.now() > expiry) {
+          localStorage.removeItem(key)
+          return undefined
+        }
+        return value
+      }
+    }
+
+    window.btf = {
+      saveToLocal,
+      getScript: (url, attr = {}) => new Promise((resolve, reject) => {
+        const script = document.createElement('script')
+        script.src = url
+        script.async = true
+        Object.entries(attr).forEach(([key, val]) => script.setAttribute(key, val))
+        script.onload = script.onreadystatechange = () => {
+          if (!script.readyState || /loaded|complete/.test(script.readyState)) resolve()
+        }
+        script.onerror = reject
+        document.head.appendChild(script)
+      }),
+      getCSS: (url, id) => new Promise((resolve, reject) => {
+        const link = document.createElement('link')
+        link.rel = 'stylesheet'
+        link.href = url
+        if (id) link.id = id
+        link.onload = link.onreadystatechange = () => {
+          if (!link.readyState || /loaded|complete/.test(link.readyState)) resolve()
+        }
+        link.onerror = reject
+        document.head.appendChild(link)
+      }),
+      addGlobalFn: (key, fn, name = false, parent = window) => {
+        if (!true && key.startsWith('pjax')) return
+        const globalFn = parent.globalFn || {}
+        globalFn[key] = globalFn[key] || {}
+        globalFn[key][name || Object.keys(globalFn[key]).length] = fn
+        parent.globalFn = globalFn
+      }
+    }
+  
+      
+      const activateDarkMode = () => {
+        document.documentElement.setAttribute('data-theme', 'dark')
+        if (document.querySelector('meta[name="theme-color"]') !== null) {
+          document.querySelector('meta[name="theme-color"]').setAttribute('content', '#1E3A33')
+        }
+      }
+      const activateLightMode = () => {
+        document.documentElement.setAttribute('data-theme', 'light')
+        if (document.querySelector('meta[name="theme-color"]') !== null) {
+          document.querySelector('meta[name="theme-color"]').setAttribute('content', '#F4F7F4')
+        }
+      }
+
+      btf.activateDarkMode = activateDarkMode
+      btf.activateLightMode = activateLightMode
+
+      const theme = saveToLocal.get('theme')
+    
+          const mediaQueryDark = window.matchMedia('(prefers-color-scheme: dark)')
+          const mediaQueryLight = window.matchMedia('(prefers-color-scheme: light)')
+
+          if (theme === undefined) {
+            if (mediaQueryLight.matches) activateLightMode()
+            else if (mediaQueryDark.matches) activateDarkMode()
+            else {
+              const hour = new Date().getHours()
+              const isNight = hour <= 8 || hour >= 22
+              isNight ? activateDarkMode() : activateLightMode()
+            }
+            mediaQueryDark.addEventListener('change', () => {
+              if (saveToLocal.get('theme') === undefined) {
+                e.matches ? activateDarkMode() : activateLightMode()
+              }
+            })
+          } else {
+            theme === 'light' ? activateLightMode() : activateDarkMode()
+          }
+        
+      
+      const asideStatus = saveToLocal.get('aside-status')
+      if (asideStatus !== undefined) {
+        document.documentElement.classList.toggle('hide-aside', asideStatus === 'hide')
+      }
+    
+      
+    const detectApple = () => {
+      if (/iPad|iPhone|iPod|Macintosh/.test(navigator.userAgent)) {
+        document.documentElement.classList.add('apple')
+      }
+    }
+    detectApple()
+  
+    })()
+  </script><script async="async" src="https://www.googletagmanager.com/gtag/js?id=G-3GPB0TM8JH"></script><script>window.dataLayer = window.dataLayer || []
+function gtag(){dataLayer.push(arguments)}
+gtag('js', new Date())
+gtag('config', 'G-3GPB0TM8JH')
+btf.addGlobalFn('pjaxComplete', () => {
+  gtag('config', 'G-3GPB0TM8JH', {'page_path': window.location.pathname})
+}, 'google_analytics')
+</script><script>const GLOBAL_CONFIG = {
+  root: '/',
+  algolia: undefined,
+  localSearch: {"path":"/search.xml","preload":false,"top_n_per_article":1,"unescape":false,"languages":{"hits_empty":"未找到符合您查询的内容：${query}","hits_stats":"共找到 ${hits} 篇文章"}},
+  translate: undefined,
+  highlight: {"plugin":"highlight.js","highlightCopy":true,"highlightLang":true,"highlightHeightLimit":null,"highlightFullpage":true,"highlightMacStyle":true},
+  copy: {
+    success: '复制成功',
+    error: '复制失败',
+    noSupport: '浏览器不支持'
+  },
+  relativeDate: {
+    homepage: false,
+    post: false
+  },
+  runtime: '天',
+  dateSuffix: {
+    just: '刚刚',
+    min: '分钟前',
+    hour: '小时前',
+    day: '天前',
+    month: '个月前'
+  },
+  copyright: undefined,
+  lightbox: 'medium_zoom',
+  Snackbar: undefined,
+  infinitegrid: {
+    js: 'https://cdn.jsdelivr.net/npm/@egjs/infinitegrid@4.12.0/dist/infinitegrid.min.js',
+    buttonText: '加载更多'
+  },
+  isPhotoFigcaption: false,
+  islazyloadPlugin: false,
+  isAnchor: false,
+  percent: {
+    toc: true,
+    rightside: true,
+  },
+  autoDarkmode: true
+}</script><script id="config-diff">var GLOBAL_CONFIG_SITE = {
+  title: 'CSAPP 12：动态内存分配：对象生命周期与堆块',
+  isHighlightShrink: false,
+  isToc: true,
+  pageType: 'post'
+}</script><link href="/self/btf.css" rel="stylesheet"><link href="/self/base.css" rel="stylesheet"><link href="/self/redesign.css" rel="stylesheet"><link href="/self/contact-popup.css" rel="stylesheet"><link href="/self/elegant-code.css" rel="stylesheet"><link href="/self/line-pages.css" rel="stylesheet"><script src="https://cdn.jsdelivr.net/npm/jquery@3.6.0/dist/jquery.min.js"></script><link rel="alternate" href="/atom.xml" title="HespethornのBlog" type="application/atom+xml">
+</head><body><div id="web_bg" style="background-color: #edf2ec;"></div><div id="sidebar"><div id="menu-mask"></div><div id="sidebar-menus"><div class="avatar-img text-center"><img src="https://hespethorn.github.io/img/butterfly-icon.png" onerror="this.onerror=null;this.src='/img/avatar-chibi.png'" alt="avatar"/ loading='lazy'></div><div class="site-data text-center"><a href="/archives/"><div class="headline">文章</div><div class="length-num">908</div></a><a href="/tags/"><div class="headline">标签</div><div class="length-num">1119</div></a><a href="/categories/"><div class="headline">分类</div><div class="length-num">50</div></a></div><div class="menus_items"><div class="menus_item"><a class="site-page" href="/"><i class="fa-fw fas fa-home"></i><span> 首页</span></a></div><div class="menus_item"><a class="site-page" href="/categories/"><i class="fa-fw fas fa-layer-group"></i><span> 目录</span></a></div><div class="menus_item"><a class="site-page" href="/archives/"><i class="fa-fw fas fa-file-lines"></i><span> 归档</span></a></div><div class="menus_item"><a class="site-page" href="/tags/"><i class="fa-fw fas fa-tags"></i><span> 标签</span></a></div><div class="menus_item"><a class="site-page" href="/about/"><i class="fa-fw fas fa-user"></i><span> 关于</span></a></div><div class="menus_item"><a class="site-page" href="/portfolio/"><i class="fa-fw fas fa-id-card"></i><span> 个人主页</span></a></div><div class="menus_item"><span class="site-page group"><i class="fa-fw fas fa-envelope"></i><span> 家书</span><i class="fas fa-chevron-down"></i></span><ul class="menus_item_child"><li><a class="site-page child" href="/posts/FamilyProse/"><i class="fa-fw fas fa-book"></i><span> 父亲的与子书</span></a></li><li><a class="site-page child" href="/posts/LoveDays/"><i class="fa-fw fas fa-heart"></i><span> 给女友的情书</span></a></li></ul></div></div></div></div><div class="post" id="body-wrap"><header class="post-bg" id="page-header" style="background-image: url(/img/hero-fuhua.jpg);"><nav id="nav"><span id="blog-info"><a class="nav-site-title" href="/"><img class="site-icon" src="/img/chibi-2.png" alt="Logo" loading='lazy'><span class="site-name">HespethornのBlog</span></a><a class="nav-page-title" href="/"><span class="site-name">CSAPP 12：动态内存分配：对象生命周期与堆块</span></a></span><div id="menus"><div id="search-button"><span class="site-page social-icon search"><i class="fas fa-search fa-fw"></i><span> 搜索</span></span></div><div class="menus_items"><div class="menus_item"><a class="site-page" href="/"><i class="fa-fw fas fa-home"></i><span> 首页</span></a></div><div class="menus_item"><a class="site-page" href="/categories/"><i class="fa-fw fas fa-layer-group"></i><span> 目录</span></a></div><div class="menus_item"><a class="site-page" href="/archives/"><i class="fa-fw fas fa-file-lines"></i><span> 归档</span></a></div><div class="menus_item"><a class="site-page" href="/tags/"><i class="fa-fw fas fa-tags"></i><span> 标签</span></a></div><div class="menus_item"><a class="site-page" href="/about/"><i class="fa-fw fas fa-user"></i><span> 关于</span></a></div><div class="menus_item"><a class="site-page" href="/portfolio/"><i class="fa-fw fas fa-id-card"></i><span> 个人主页</span></a></div><div class="menus_item"><span class="site-page group"><i class="fa-fw fas fa-envelope"></i><span> 家书</span><i class="fas fa-chevron-down"></i></span><ul class="menus_item_child"><li><a class="site-page child" href="/posts/FamilyProse/"><i class="fa-fw fas fa-book"></i><span> 父亲的与子书</span></a></li><li><a class="site-page child" href="/posts/LoveDays/"><i class="fa-fw fas fa-heart"></i><span> 给女友的情书</span></a></li></ul></div></div><div id="toggle-menu"><span class="site-page"><i class="fas fa-bars fa-fw"></i></span></div></div></nav><div class="hero-corner-mask"></div><div id="post-info"><h1 class="post-title">CSAPP 12：动态内存分配：对象生命周期与堆块</h1><div id="post-meta"><div class="meta-firstline"><span class="post-meta-date"><i class="fa-fw post-meta-icon far fa-calendar-alt"></i><span class="post-meta-label">发表于</span><time datetime="2025-07-16T16:00:00.000Z" title="发表于 2025-07-17 00:00:00">2025-07-17</time></span><span class="post-meta-categories"><span class="post-meta-separator">|</span><i class="fas fa-inbox fa-fw post-meta-icon"></i><a class="post-meta-categories" href="/categories/CS-Fundamentals/">CS-Fundamentals</a><i class="fas fa-angle-right post-meta-separator"></i><i class="fas fa-inbox fa-fw post-meta-icon"></i><a class="post-meta-categories" href="/categories/CS-Fundamentals/CSAPP/">CSAPP</a></span></div><div class="meta-secondline"><span class="post-meta-separator">|</span><span class="post-meta-wordcount"><i class="far fa-file-word fa-fw post-meta-icon"></i><span class="post-meta-label">总字数:</span><span class="word-count">3.7k</span><span class="post-meta-separator">|</span><i class="far fa-clock fa-fw post-meta-icon"></i><span class="post-meta-label">阅读时长:</span><span>12分钟</span></span></div></div></div></header><main class="layout" id="content-inner"><div id="post"><article class="container post-content" id="article-container"><h2 id="一、对象生命周期"><a href="#一、对象生命周期" class="headerlink" title="一、对象生命周期"></a>一、对象生命周期</h2><p>静态存储与栈上的对象，其大小和存活区间通常在编译期或进入作用域时就已确定；而许多程序要到运行时才知道需要多少个元素、要保存多久。动态分配把「何时创建、创建多大、何时销毁」交给程序在运行期决定，代价是调用者必须显式维护所有权与释放时机。</p>
+<p><code>malloc</code> 与 <code>free</code> 不只是两个库函数，而是一套由调用者与分配器共同遵守的资源契约。调用者负责不越界、不重复释放、不在释放后访问；分配器负责返回满足对齐要求的可用空间，并管理回收后的复用。</p>
+<p><strong>动态内存分配的本质是运行时对象存储的所有权转移，而非简单的「向系统要一块内存」。</strong></p>
+<p>本文从标准接口和一个教学用的堆块模型建立直觉，不复刻任何具体 C 库分配器的实现，也不探讨并发优化细节。</p>
+<h2 id="二、接口契约"><a href="#二、接口契约" class="headerlink" title="二、接口契约"></a>二、接口契约</h2><p>标准库提供了几个彼此配合的入口，它们的语义边界需要逐条分清：</p>
+<table>
+<thead>
+<tr>
+<th>接口</th>
+<th>行为</th>
+<th>关键约束</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>malloc(n)</code></td>
+<td>分配至少 <span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.4306em;"></span><span class="mord mathnormal">n</span></span></span></span> 字节的连续空间</td>
+<td>内容未初始化；可能返回 <code>NULL</code></td>
+</tr>
+<tr>
+<td><code>calloc(n, size)</code></td>
+<td>分配 <span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.6667em;vertical-align:-0.0833em;"></span><span class="mord mathnormal">n</span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">×</span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="base"><span class="strut" style="height:0.6679em;"></span><span class="mord text"><span class="mord">size</span></span></span></span></span> 字节并清零</td>
+<td>需防范乘积回绕；零长度行为需按实现约定</td>
+</tr>
+<tr>
+<td><code>realloc(p, n)</code></td>
+<td>调整已分配块大小</td>
+<td>可能搬移原块，旧指针随之失效；失败时原块仍有效</td>
+</tr>
+<tr>
+<td><code>free(p)</code></td>
+<td>归还 <code>malloc</code> 系列返回的指针</td>
+<td><code>free(NULL)</code> 无效果；非起始地址或重复释放属于未定义行为</td>
+</tr>
+</tbody></table>
+<p>最容易出错的是「归还的地址必须是分配返回的原值」。对结构体数组 <code>a</code>，<code>free(&amp;a[i].field)</code> 或 <code>free(a + 1)</code> 都偏离了起始地址，分配器无法据此找到块元数据；正确做法始终是保存并释放最初那个指针。</p>
+<p><code>realloc</code> 的失败语义也值得单独记住：返回 <code>NULL</code> 时原块没有被释放，因此应先把返回值存进临时变量，确认非空后再覆盖原指针，否则会丢失对原块的唯一引用。</p>
+<h2 id="三、堆块模型"><a href="#三、堆块模型" class="headerlink" title="三、堆块模型"></a>三、堆块模型</h2><p>分配器把可管理的区域切成若干「块」，每块由元数据与用户可用区（payload）组成。教学模型在块首放一个头部，记录块大小与分配标志，payload 按对齐要求紧跟其后：</p>
+<div><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 680 230" width="100%" font-family="system-ui, sans-serif"> <rect width="680" height="230" rx="12" fill="#f7f9fc"/> <text x="340" y="27" text-anchor="middle" font-size="17" font-weight="bold" fill="#1f2933">教学堆块：元数据与对齐后的 payload</text> <rect x="40" y="52" width="170" height="56" rx="6" fill="#fed7aa"/> <rect x="210" y="52" width="390" height="56" rx="6" fill="#dbeafe"/> <text x="125" y="76" text-anchor="middle" font-size="14" fill="#1f2933">header</text> <text x="125" y="96" text-anchor="middle" font-size="12" fill="#475569">大小 + 分配标志</text> <text x="405" y="76" text-anchor="middle" font-size="14" fill="#1f2933">aligned payload</text> <text x="405" y="96" text-anchor="middle" font-size="12" fill="#475569">用户可读写范围</text> <path d="M210 132 L210 152" stroke="#dc2626" stroke-width="2" fill="none"/> <polygon points="210,159 204,149 216,149" fill="#dc2626"/> <text x="210" y="176" text-anchor="middle" font-size="13" fill="#dc2626">malloc 返回指针</text> <text x="405" y="176" text-anchor="middle" font-size="12" fill="#64748b">调用方只能使用申请字节数之内的区域</text> <rect x="40" y="190" width="560" height="26" rx="5" fill="#f1f5f9" stroke="#cbd5e1" stroke-dasharray="4 3"/> <text x="320" y="208" text-anchor="middle" font-size="12" fill="#475569">free 之后调用方失去访问权，块元数据由分配器回收处理</text> </svg></div>
+
+
+
+<p>设对齐值为 <span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.4306em;"></span><span class="mord mathnormal">a</span></span></span></span>、头部长度为 <span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.6944em;"></span><span class="mord mathnormal">h</span></span></span></span>、请求字节数为 <span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.4306em;"></span><span class="mord mathnormal">n</span></span></span></span>，则 payload 需要向上取整到 <span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.4306em;"></span><span class="mord mathnormal">a</span></span></span></span> 的倍数，块保留量至少为：</p>
+<p><span class="katex-display"><span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.8889em;vertical-align:-0.1944em;"></span><span class="mord text"><span class="mord">payload</span></span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.4445em;"></span><span class="mord mathnormal">a</span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">⋅</span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="base"><span class="strut" style="height:1.836em;vertical-align:-0.686em;"></span><span class="minner"><span class="mopen delimcenter" style="top:0em;"><span class="delimsizing size2">⌈</span></span><span class="mord"><span class="mopen nulldelimiter"></span><span class="mfrac"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:1.1076em;"><span style="top:-2.314em;"><span class="pstrut" style="height:3em;"></span><span class="mord"><span class="mord mathnormal">a</span></span></span><span style="top:-3.23em;"><span class="pstrut" style="height:3em;"></span><span class="frac-line" style="border-bottom-width:0.04em;"></span></span><span style="top:-3.677em;"><span class="pstrut" style="height:3em;"></span><span class="mord"><span class="mord mathnormal">n</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.686em;"><span></span></span></span></span></span><span class="mclose nulldelimiter"></span></span><span class="mclose delimcenter" style="top:0em;"><span class="delimsizing size2">⌉</span></span></span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mpunct">,</span><span class="mspace" style="margin-right:2em;"></span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mord text"><span class="mord">block</span></span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.7778em;vertical-align:-0.0833em;"></span><span class="mord mathnormal">h</span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">+</span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="base"><span class="strut" style="height:0.8889em;vertical-align:-0.1944em;"></span><span class="mord text"><span class="mord">payload</span></span></span></span></span></span></p>
+<p>若请求 13 字节、对齐 <span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.4306em;"></span><span class="mord mathnormal">a</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.6444em;"></span><span class="mord">8</span></span></span></span>、头部 <span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.6944em;"></span><span class="mord mathnormal">h</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.6444em;"></span><span class="mord">8</span></span></span></span>，则 payload 为 <span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.7278em;vertical-align:-0.0833em;"></span><span class="mord">8</span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">×</span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="base"><span class="strut" style="height:1em;vertical-align:-0.25em;"></span><span class="mopen">⌈</span><span class="mord">13/8</span><span class="mclose">⌉</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.6444em;"></span><span class="mord">16</span></span></span></span> 字节，块保留量为 <span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.7278em;vertical-align:-0.0833em;"></span><span class="mord">8</span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">+</span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="base"><span class="strut" style="height:0.6444em;"></span><span class="mord">16</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.6444em;"></span><span class="mord">24</span></span></span></span> 字节。这里的 <span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.6444em;"></span><span class="mord">16</span></span></span></span> 与 <span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.6444em;"></span><span class="mord">24</span></span></span></span> 只属于教学模型，用来区分「用户可用空间」与「分配器内部块大小」，不表示实际 libc 对同样请求一定保留相同字节数。</p>
+<h3 id="对齐保证"><a href="#对齐保证" class="headerlink" title="对齐保证"></a>对齐保证</h3><p>在 x86-64 System V ABI 中，<code>malloc</code> 返回的地址至少满足最大基础类型的对齐要求（通常为 16 字节），因此可直接用来存放 <code>long double</code>、指针或向量类型之前的普通标量。分配器若要支持过对齐类型（如 <code>_Alignas(64)</code> 用于缓存行对齐），则需要额外的对齐分配接口并在元数据中记录原始起点。</p>
+<p>对齐值不一定是 8 或 16：它由目标 ABI 与类型共同决定，可用 <code>_Alignof</code> 查询。把模型的 <span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.4306em;"></span><span class="mord mathnormal">a</span></span></span></span> 当成固定常量，会在过对齐或嵌入式平台上给出错误的块大小推算。</p>
+<p>因此本文的块大小公式只用于建立「请求量、对齐与元数据共同决定保留空间」这一结构关系，具体数值必须在目标平台上重新代入核实。</p>
+<h2 id="四、对齐与碎片"><a href="#四、对齐与碎片" class="headerlink" title="四、对齐与碎片"></a>四、对齐与碎片</h2><p>对齐是分配器必须提供的契约：返回地址要适合存放任意基础类型，否则写入 <code>uint64_t</code> 或指针时可能落在非自然对齐地址上。为满足对齐而多留的空间，加上元数据与最小块大小限制，构成内部碎片；而空闲空间被已分配块隔开、总量足够却无法拼出连续大块，则是外部碎片。</p>
+<table>
+<thead>
+<tr>
+<th>成本</th>
+<th>来源</th>
+<th>可否仅靠增大堆总量解决</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>内部碎片</td>
+<td>块对齐、元数据、最小块大小</td>
+<td>否，属于每块固有开销</td>
+</tr>
+<tr>
+<td>外部碎片</td>
+<td>空闲块分散，缺乏连续大块</td>
+<td>否，需合并或搬移</td>
+</tr>
+<tr>
+<td>分配延迟</td>
+<td>搜索空闲块、维护索引、扩展区域</td>
+<td>通常否，需改进数据结构</td>
+</tr>
+<tr>
+<td>释放延迟</td>
+<td>更新状态、合并相邻空闲块</td>
+<td>通常否，需权衡立即与延迟合并</td>
+</tr>
+</tbody></table>
+<p>内部碎片有一个简洁的上界。当对齐值为 <span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.4306em;"></span><span class="mord mathnormal">a</span></span></span></span>、元数据为 <span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.6944em;"></span><span class="mord mathnormal">h</span></span></span></span> 时，单个块因向上取整多出的字节小于 <span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.4306em;"></span><span class="mord mathnormal">a</span></span></span></span>，加上头部后每块额外开销不超过 <span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.7778em;vertical-align:-0.0833em;"></span><span class="mord mathnormal">h</span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">+</span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="base"><span class="strut" style="height:0.6667em;vertical-align:-0.0833em;"></span><span class="mord mathnormal">a</span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">−</span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="base"><span class="strut" style="height:0.6444em;"></span><span class="mord">1</span></span></span></span>：</p>
+<p><span class="katex-display"><span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.8444em;vertical-align:-0.15em;"></span><span class="mord"><span class="mord text"><span class="mord">overhead</span></span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3361em;"><span style="top:-2.55em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord text mtight"><span class="mord mtight">block</span></span></span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">≤</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.7778em;vertical-align:-0.0833em;"></span><span class="mord mathnormal">h</span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">+</span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="base"><span class="strut" style="height:1em;vertical-align:-0.25em;"></span><span class="mopen">(</span><span class="mord mathnormal">a</span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">−</span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="base"><span class="strut" style="height:1em;vertical-align:-0.25em;"></span><span class="mord">1</span><span class="mclose">)</span></span></span></span></span></p>
+<p>对大量小对象而言，这项按块计数的固定开销会被放大：一万个 1 字节请求，在 <span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.6944em;"></span><span class="mord mathnormal">h</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.8389em;vertical-align:-0.1944em;"></span><span class="mord">8</span><span class="mpunct">,</span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mord mathnormal">a</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.6444em;"></span><span class="mord">8</span></span></span></span> 的模型下可能消耗二十余万字节，利用率不到百分之五。这也是「小对象池」与 slab 类分配策略存在的动机——用统一规格的槽位摊薄元数据成本。</p>
+<p>两类碎片在处置方式上也不同。内部碎片随块分配即已确定，只能通过减小元数据、调整对齐或共享槽位来降低；外部碎片则取决于块的布局与释放顺序，可以通过合并相邻空闲块、按大小分类组织空闲块，或在允许搬移的场景下紧缩堆来缓解。把二者统称为「内存浪费」而不区分成因，往往会导致选错改进手段：增加堆总量无法消除按块计数的内部开销，而缩小头部也无法把被隔开的空闲块拼成连续大块。</p>
+<h2 id="五、大小检查"><a href="#五、大小检查" class="headerlink" title="五、大小检查"></a>五、大小检查</h2><p>分配数组时先算 <code>count * element_size</code>。在 <code>size_t</code> 为无符号整数的前提下，若乘积超过 <code>SIZE_MAX</code>，结果会按模 <span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.888em;"></span><span class="mord"><span class="mord">2</span><span class="msupsub"><span class="vlist-t"><span class="vlist-r"><span class="vlist" style="height:0.888em;"><span style="top:-3.063em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord text mtight"><span class="mord mtight">sizeof(size_t)</span></span><span class="mbin mtight">×</span><span class="mord mtight">8</span></span></span></span></span></span></span></span></span></span></span></span> 回绕成一个较小的值，导致分配空间远小于实际需求，后续写入随即越界。</p>
+<p>安全的做法是在乘法之前做除法判断：当 <code>size != 0</code> 且 <code>count &gt; SIZE_MAX / size</code> 时拒绝请求：</p>
+<p><span class="katex-display"><span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.7073em;vertical-align:-0.024em;"></span><span class="mord text"><span class="mord cjk_fallback">可安全计算</span></span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">⟺</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.6679em;"></span><span class="mord text"><span class="mord">size</span></span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.8193em;vertical-align:-0.136em;"></span><span class="mord">0</span><span class="mspace"> </span><span class="mord text"><span class="mord cjk_fallback">或</span></span><span class="mspace"> </span><span class="mord text"><span class="mord">count</span></span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">≤</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:2.4em;vertical-align:-0.95em;"></span><span class="minner"><span class="mopen delimcenter" style="top:0em;"><span class="delimsizing size3">⌊</span></span><span class="mord"><span class="mopen nulldelimiter"></span><span class="mfrac"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:1.3833em;"><span style="top:-2.314em;"><span class="pstrut" style="height:3em;"></span><span class="mord"><span class="mord text"><span class="mord">size</span></span></span></span><span style="top:-3.23em;"><span class="pstrut" style="height:3em;"></span><span class="frac-line" style="border-bottom-width:0.04em;"></span></span><span style="top:-3.7em;"><span class="pstrut" style="height:3em;"></span><span class="mord"><span class="mord text"><span class="mord">SIZE_MAX</span></span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.686em;"><span></span></span></span></span></span><span class="mclose nulldelimiter"></span></span><span class="mclose delimcenter" style="top:0em;"><span class="delimsizing size3">⌋</span></span></span></span></span></span></span></p>
+<p>以 64 位 <code>size_t</code>、<code>size=2</code> 为例，<code>SIZE_MAX/2 = 2^&#123;63&#125;-1</code>；请求 <code>count=SIZE_MAX</code> 时显然超过上界，必须拒绝。这个检查不依赖分配器实现，是调用方在把乘积交给 <code>malloc</code> 之前就能完成的确定性判断。</p>
+<p>对 <code>calloc</code> 来说，库实现通常会自行检查乘积，但调用方仍应明确零长度与失败时的行为约定，不要把「实现可能帮我检查」当成可移植保证。</p>
+<h3 id="零长度与失败处理"><a href="#零长度与失败处理" class="headerlink" title="零长度与失败处理"></a>零长度与失败处理</h3><p><code>malloc(0)</code> 在 C 标准里有两种允许的实现：返回 <code>NULL</code>，或返回一个不能被解引用但可传给 <code>free</code> 的唯一指针。两种行为都合法，因此把「非空返回」当作可用对象去写入 1 字节会越界；在应用层统一约定零长度时的处理，比依赖某个 libc 的表现更稳妥。</p>
+<p>失败路径同样需要预先设计。分配失败时 <code>malloc</code> 返回 <code>NULL</code>，此时若直接写入 <code>a[0]</code>，解引用空指针会让进程崩溃；更可取的是让封装函数返回错误码，由调用方决定是释放已有资源后重试、缩小规模，还是逐层向上报告失败。</p>
+<table>
+<thead>
+<tr>
+<th>边界情形</th>
+<th>标准或实现语义</th>
+<th>建议的应用层契约</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>malloc(0)</code></td>
+<td>可返回 <code>NULL</code> 或唯一可释放指针</td>
+<td>零长度时不进入分配路径</td>
+</tr>
+<tr>
+<td><code>malloc</code> 失败</td>
+<td>返回 <code>NULL</code>，不修改原状态</td>
+<td>立即返回错误，不写入返回值</td>
+</tr>
+<tr>
+<td><code>calloc(0, size)</code></td>
+<td>实现相关</td>
+<td>与 <code>malloc(0)</code> 统一处理</td>
+</tr>
+<tr>
+<td><code>free(NULL)</code></td>
+<td>明确无效果</td>
+<td>可用于简化条件释放</td>
+</tr>
+<tr>
+<td>乘积回绕</td>
+<td>由调用方在乘法前判断</td>
+<td>拒绝请求，不交给 <code>malloc</code></td>
+</tr>
+</tbody></table>
+<p>把这些边界写进一个统一的分配封装里，能避免每个调用点重复判断，也让失败处理策略集中可控。</p>
+<h2 id="六、所有权状态"><a href="#六、所有权状态" class="headerlink" title="六、所有权状态"></a>六、所有权状态</h2><p>一个对象从分配到释放，会经历「未分配 → 已分配可写 → 已释放」的状态迁移。程序里的指针只是指向这块存储的地址值，它本身不携带状态；状态是否合法，取决于对这块存储的最后一次操作。</p>
+<div><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 680 240" width="100%" font-family="system-ui, sans-serif"> <rect width="680" height="240" rx="12" fill="#f7f9fc"/> <text x="340" y="27" text-anchor="middle" font-size="17" font-weight="bold" fill="#1f2933">动态对象的所有权状态迁移</text> <rect x="40" y="60" width="150" height="52" rx="7" fill="#f1f5f9" stroke="#cbd5e1"/> <text x="115" y="84" text-anchor="middle" font-size="14" fill="#1f2933">未分配</text> <text x="115" y="102" text-anchor="middle" font-size="12" fill="#64748b">无可用对象</text> <line x1="190" y1="86" x2="255" y2="86" stroke="#64748b" stroke-width="2"/> <polygon points="262,86 252,81 252,91" fill="#64748b"/> <text x="226" y="76" text-anchor="middle" font-size="12" fill="#475569">malloc 成功</text> <rect x="262" y="60" width="170" height="52" rx="7" fill="#d1fae5"/> <text x="347" y="84" text-anchor="middle" font-size="14" fill="#1f2933">已分配</text> <text x="347" y="102" text-anchor="middle" font-size="12" fill="#475569">持有者可读写</text> <line x1="432" y1="86" x2="497" y2="86" stroke="#dc2626" stroke-width="2"/> <polygon points="504,86 494,81 494,91" fill="#dc2626"/> <text x="468" y="76" text-anchor="middle" font-size="12" fill="#dc2626">free</text> <rect x="504" y="60" width="140" height="52" rx="7" fill="#fecaca"/> <text x="574" y="84" text-anchor="middle" font-size="14" fill="#1f2933">已释放</text> <text x="574" y="102" text-anchor="middle" font-size="12" fill="#475569">不再有访问权</text> <path d="M347 112 L347 165 L115 165 L115 112" stroke="#64748b" stroke-width="2" fill="none"/> <polygon points="115,105 109,115 121,115" fill="#64748b"/> <text x="230" y="157" text-anchor="middle" font-size="12" fill="#475569">free 后归还分配器，可再次被分配</text> <rect x="240" y="188" width="420" height="34" rx="6" fill="#fef3c7"/> <text x="450" y="210" text-anchor="middle" font-size="13" fill="#1f2933">悬垂指针与重复 free 都源于沿用了已失效的状态</text> </svg></div>
+
+
+
+<p>把唯一持有的指针置为 <code>NULL</code>，可以让本模块后续不再误用这个地址，却不会自动清除其他拷贝。只要还有别名指向已释放存储，use-after-free 的风险就仍然存在；所有权边界必须由模块契约与清晰的释放责任来维护，而不是靠某一处赋值。</p>
+<h2 id="七、实测核验"><a href="#七、实测核验" class="headerlink" title="七、实测核验"></a>七、实测核验</h2><p>实验先调用 <code>checked_bytes</code> 验证一次会回绕的溢出请求被拒绝，再按安全乘积分配 4 个整数、写入并求和，最后释放并把持有指针置空。它只通过标准接口观察行为，不读取分配器私有头部。</p>
+<p><strong>demo.c</strong></p>
+<figure class="highlight c"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br><span class="line">18</span><br><span class="line">19</span><br><span class="line">20</span><br><span class="line">21</span><br><span class="line">22</span><br><span class="line">23</span><br></pre></td><td class="code"><pre><span class="line"><span class="meta">#<span class="keyword">include</span> <span class="string">&lt;stdio.h&gt;</span></span></span><br><span class="line"><span class="meta">#<span class="keyword">include</span> <span class="string">&lt;stdint.h&gt;</span></span></span><br><span class="line"><span class="meta">#<span class="keyword">include</span> <span class="string">&lt;stdlib.h&gt;</span></span></span><br><span class="line"><span class="meta">#<span class="keyword">include</span> <span class="string">&lt;stdbool.h&gt;</span></span></span><br><span class="line"><span class="meta">#<span class="keyword">include</span> <span class="string">&lt;assert.h&gt;</span></span></span><br><span class="line"><span class="type">static</span> <span class="type">bool</span> <span class="title function_">checked_bytes</span><span class="params">(<span class="type">size_t</span> n,<span class="type">size_t</span> size,<span class="type">size_t</span> *bytes)</span> &#123;</span><br><span class="line">    <span class="keyword">if</span>(size &amp;&amp; n&gt;SIZE_MAX/size) <span class="keyword">return</span> <span class="literal">false</span>;</span><br><span class="line">    *bytes=n*size; <span class="keyword">return</span> <span class="literal">true</span>;</span><br><span class="line">&#125;</span><br><span class="line"><span class="type">int</span> <span class="title function_">main</span><span class="params">(<span class="type">void</span>)</span> &#123;</span><br><span class="line">    <span class="type">size_t</span> bytes;</span><br><span class="line">    <span class="type">bool</span> ok=checked_bytes(SIZE_MAX,<span class="number">2</span>,&amp;bytes);</span><br><span class="line">    <span class="built_in">printf</span>(<span class="string">&quot;overflow request: %s\n&quot;</span>,ok?<span class="string">&quot;accepted&quot;</span>:<span class="string">&quot;rejected&quot;</span>);</span><br><span class="line">    <span class="keyword">if</span>(!checked_bytes(<span class="number">4</span>,<span class="keyword">sizeof</span>(<span class="type">int</span>),&amp;bytes)) <span class="keyword">return</span> <span class="number">1</span>;</span><br><span class="line">    <span class="type">int</span> *a=<span class="built_in">malloc</span>(bytes);</span><br><span class="line">    <span class="keyword">if</span>(!a) <span class="keyword">return</span> <span class="number">1</span>;</span><br><span class="line">    <span class="type">int</span> sum=<span class="number">0</span>;</span><br><span class="line">    <span class="keyword">for</span>(<span class="type">size_t</span> i=<span class="number">0</span>;i&lt;<span class="number">4</span>;i++)&#123;a[i]=(<span class="type">int</span>)(i+<span class="number">1</span>);sum+=a[i];&#125;</span><br><span class="line">    <span class="built_in">printf</span>(<span class="string">&quot;allocated elements=4 sum=%d\n&quot;</span>,sum);</span><br><span class="line">    assert(sum==<span class="number">10</span>);</span><br><span class="line">    <span class="built_in">free</span>(a); a=<span class="literal">NULL</span>;</span><br><span class="line">    <span class="built_in">printf</span>(<span class="string">&quot;owner pointer cleared=%s\n&quot;</span>,a?<span class="string">&quot;no&quot;</span>:<span class="string">&quot;yes&quot;</span>);</span><br><span class="line">&#125;</span><br></pre></td></tr></table></figure>
+
+<p><strong>复现命令</strong></p>
+<figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br></pre></td><td class="code"><pre><span class="line">gcc -std=c11 -Wall -Wextra -Werror -O2 demo.c -o demo</span><br><span class="line">./demo</span><br></pre></td></tr></table></figure>
+
+<p><strong>实际输出</strong>（本次环境的结果，不是跨平台普遍保证）</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br></pre></td><td class="code"><pre><span class="line"><span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.7778em;vertical-align:-0.1944em;"></span><span class="mord mathnormal" style="margin-right:0.03588em;">g</span><span class="mord mathnormal">cc</span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">−</span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="base"><span class="strut" style="height:0.6944em;"></span><span class="mord mathnormal">s</span><span class="mord mathnormal">t</span><span class="mord mathnormal">d</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.7278em;vertical-align:-0.0833em;"></span><span class="mord mathnormal">c</span><span class="mord">11</span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">−</span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="base"><span class="strut" style="height:0.7778em;vertical-align:-0.0833em;"></span><span class="mord mathnormal">Wa</span><span class="mord mathnormal" style="margin-right:0.01968em;">ll</span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">−</span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="base"><span class="strut" style="height:0.7667em;vertical-align:-0.0833em;"></span><span class="mord mathnormal" style="margin-right:0.13889em;">W</span><span class="mord mathnormal">e</span><span class="mord mathnormal">x</span><span class="mord mathnormal">t</span><span class="mord mathnormal" style="margin-right:0.02778em;">r</span><span class="mord mathnormal">a</span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">−</span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="base"><span class="strut" style="height:0.7667em;vertical-align:-0.0833em;"></span><span class="mord mathnormal" style="margin-right:0.13889em;">W</span><span class="mord mathnormal" style="margin-right:0.02778em;">error</span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">−</span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="base"><span class="strut" style="height:0.7778em;vertical-align:-0.0833em;"></span><span class="mord mathnormal" style="margin-right:0.02778em;">O</span><span class="mord">2</span><span class="mord mathnormal">d</span><span class="mord mathnormal">e</span><span class="mord mathnormal">m</span><span class="mord mathnormal">o</span><span class="mord">.</span><span class="mord mathnormal">c</span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">−</span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="base"><span class="strut" style="height:0.7335em;vertical-align:-0.0391em;"></span><span class="mord mathnormal">o</span><span class="mord mathnormal">d</span><span class="mord mathnormal">e</span><span class="mord mathnormal">m</span><span class="mord mathnormal">o</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">&lt;</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:1em;vertical-align:-0.25em;"></span><span class="mord">/</span><span class="mord mathnormal">s</span><span class="mord mathnormal">p</span><span class="mord mathnormal">an</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">&gt;&lt;</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.7335em;vertical-align:-0.0391em;"></span><span class="mord mathnormal">b</span><span class="mord mathnormal" style="margin-right:0.02778em;">r</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">&gt;&lt;</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.8889em;vertical-align:-0.1944em;"></span><span class="mord mathnormal">s</span><span class="mord mathnormal">p</span><span class="mord mathnormal">an</span><span class="mord mathnormal">c</span><span class="mord mathnormal" style="margin-right:0.01968em;">l</span><span class="mord mathnormal">a</span><span class="mord mathnormal">ss</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.7335em;vertical-align:-0.0391em;"></span><span class="mord">&quot;</span><span class="mord mathnormal" style="margin-right:0.01968em;">l</span><span class="mord mathnormal">in</span><span class="mord mathnormal">e</span><span class="mord">&quot;</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">&gt;&lt;</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:1em;vertical-align:-0.25em;"></span><span class="mord">/</span><span class="mord mathnormal">s</span><span class="mord mathnormal">p</span><span class="mord mathnormal">an</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">&gt;&lt;</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.7335em;vertical-align:-0.0391em;"></span><span class="mord mathnormal">b</span><span class="mord mathnormal" style="margin-right:0.02778em;">r</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">&gt;&lt;</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.8889em;vertical-align:-0.1944em;"></span><span class="mord mathnormal">s</span><span class="mord mathnormal">p</span><span class="mord mathnormal">an</span><span class="mord mathnormal">c</span><span class="mord mathnormal" style="margin-right:0.01968em;">l</span><span class="mord mathnormal">a</span><span class="mord mathnormal">ss</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.7335em;vertical-align:-0.0391em;"></span><span class="mord">&quot;</span><span class="mord mathnormal" style="margin-right:0.01968em;">l</span><span class="mord mathnormal">in</span><span class="mord mathnormal">e</span><span class="mord">&quot;</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">&gt;</span></span></span></span> ./demo</span><br><span class="line">overflow request: rejected</span><br><span class="line">allocated elements=4 sum=10</span><br><span class="line">owner pointer cleared=yes</span><br></pre></td></tr></table></figure>
+
+<p>逐项对照核验：</p>
+<table>
+<thead>
+<tr>
+<th>验证项目</th>
+<th>实际结果</th>
+<th>依据</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>checked_bytes(SIZE_MAX, 2, …)</code></td>
+<td>rejected</td>
+<td><code>SIZE_MAX &gt; SIZE_MAX/2</code>，乘法前即拒绝</td>
+</tr>
+<tr>
+<td><code>checked_bytes(4, sizeof(int), …)</code></td>
+<td>通过</td>
+<td><code>4 ≤ SIZE_MAX/4</code>，安全乘积</td>
+</tr>
+<tr>
+<td>4 个元素之和</td>
+<td>10</td>
+<td><code>1+2+3+4</code>，<code>assert(sum==10)</code> 通过</td>
+</tr>
+<tr>
+<td>持有指针置空</td>
+<td>yes</td>
+<td><code>free(a); a=NULL;</code> 后 <code>a</code> 为空</td>
+</tr>
+</tbody></table>
+<p>溢出请求在分配前被拒绝，说明检查发生在乘积回绕之前，而不是依赖分配器去发现异常大小。程序随后将唯一持有的指针设为 <code>NULL</code>，但这仅影响本作用域内的这一个变量，不能泛化为「置空即可彻底防止 use-after-free」。</p>
+<h2 id="八、内存口径"><a href="#八、内存口径" class="headerlink" title="八、内存口径"></a>八、内存口径</h2><p>分析动态内存程序的资源消耗时，有三个常被混用的数字：逻辑存活对象占用的字节、分配器从系统获得后仍保留的堆区大小、以及进程当前实际驻留的物理页（RSS）。它们不相等，也不必同步变化。</p>
+<div><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 680 220" width="100%" font-family="system-ui, sans-serif"> <rect width="680" height="220" rx="12" fill="#f7f9fc"/> <text x="340" y="27" text-anchor="middle" font-size="17" font-weight="bold" fill="#1f2933">逻辑存活、分配器保留与物理驻留的层次</text> <rect x="70" y="50" width="540" height="40" rx="6" fill="#fef3c7"/> <text x="340" y="75" text-anchor="middle" font-size="14" fill="#1f2933">分配器保留：含空闲块缓存、元数据与未归还的堆区</text> <rect x="130" y="102" width="420" height="40" rx="6" fill="#dbeafe"/> <text x="340" y="127" text-anchor="middle" font-size="14" fill="#1f2933">物理驻留 RSS：当前映射到物理页的部分</text> <rect x="190" y="154" width="300" height="40" rx="6" fill="#d1fae5"/> <text x="340" y="179" text-anchor="middle" font-size="14" fill="#1f2933">逻辑存活：应用仍在使用的对象字节</text> <text x="340" y="212" text-anchor="middle" font-size="12" fill="#64748b">free 后逻辑存活先下降，分配器缓存与 RSS 未必立即变化</text> </svg></div>
+
+
+
+<p>实际分配器通常会把释放的内存留在空闲链表中供后续复用，只有满足一定条件时才把堆顶空间归还操作系统。因此「<code>free</code> 之后 RSS 必须立刻下降」并非可靠判据：一次分配几 MB 再释放的程序，进程 RSS 可能保持不变，这既不是内存泄漏，也不是分配器失效。</p>
+<h2 id="九、推演练习"><a href="#九、推演练习" class="headerlink" title="九、推演练习"></a>九、推演练习</h2><ol>
+<li>给 <code>checked_bytes</code> 补齐三类边界：<code>n=0</code>、<code>size=0</code>、以及 <code>n</code> 恰好等于 <code>SIZE_MAX/size</code>。</li>
+<li>定义一个拥有动态数组的结构体，写明初始化函数与销毁函数的输入、输出和失败处理约定。</li>
+<li>用纸笔跟踪三次分配与释放之后各指针的所有权归属，确保不读取已释放对象。</li>
+<li>对比逻辑对象计数与 RSS 的变化时机，说明二者为何不能互相替代。</li>
+</ol>
+<h2 id="十、工程边界"><a href="#十、工程边界" class="headerlink" title="十、工程边界"></a>十、工程边界</h2><table>
+<thead>
+<tr>
+<th>易错判断</th>
+<th>更准确的说法</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>malloc(count*sizeof(T))</code> 直接写即可</td>
+<td>乘法前先检查 <code>count &lt;= SIZE_MAX/sizeof(T)</code></td>
+</tr>
+<tr>
+<td><code>malloc</code> 返回非空就一定能写入任意长度</td>
+<td>返回值仅保证至少申请字节数，越界写入破坏元数据</td>
+</tr>
+<tr>
+<td><code>free</code> 内部字段指针即可回收整块</td>
+<td>必须归还分配返回的起始地址</td>
+</tr>
+<tr>
+<td><code>free</code> 后 RSS 必然立刻下降</td>
+<td>分配器可能缓存空闲块供复用，归还 OS 有条件</td>
+</tr>
+<tr>
+<td>置空一个指针就消除了悬垂引用</td>
+<td>其他别名仍可能指向已释放存储</td>
+</tr>
+<tr>
+<td><code>realloc</code> 失败会释放原块</td>
+<td>失败时原块仍有效，需用临时变量承接返回值</td>
+</tr>
+</tbody></table>
+<p>一个典型的接口缺陷是模块之间对所有权约定不清：函数 A 分配一块内存并返回指针，调用方 B 不确定该由自己 <code>free</code> 还是由 A 内部持有，于是要么泄漏，要么重复释放。把「谁分配、谁释放、失败时谁清理」写进函数契约，比事后排查内存问题更可靠。</p>
+<p><strong>生命周期契约决定动态内存的正确性，堆块元数据与缓存策略决定其成本；先守住契约，再讨论分配策略。</strong></p>
+<hr>
+<p><strong>相关阅读</strong>：</p>
+<ul>
+<li><a href="/posts/csapp0104/">CSAPP 04：数组、结构体与数据的内存布局</a></li>
+<li><a href="/posts/csapp0111/">CSAPP 11：程序优化：成本模型、依赖链与测量</a></li>
+<li><a href="/posts/csapp0113/">CSAPP 13：分配器的查找、分裂、合并与碎片</a></li>
+</ul>
+</article><div class="post-copyright"><div class="post-copyright__author"><span class="post-copyright-meta"><i class="fas fa-circle-user fa-fw"></i>文章作者: </span><span class="post-copyright-info"><a href="https://Hespethorn.github.io/">Hespethorn</a></span></div><div class="post-copyright__type"><span class="post-copyright-meta"><i class="fas fa-square-arrow-up-right fa-fw"></i>文章链接: </span><span class="post-copyright-info"><a href="https://hespethorn.github.io/posts/csapp0112/">https://hespethorn.github.io/posts/csapp0112/</a></span></div><div class="post-copyright__notice"><span class="post-copyright-meta"><i class="fas fa-circle-exclamation fa-fw"></i>版权声明: </span><span class="post-copyright-info">本博客所有文章除特别声明外，均采用 <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/" rel="external nofollow noreferrer" target="_blank">CC BY-NC-SA 4.0</a> 许可协议。转载请注明来源 <a href="https://Hespethorn.github.io" target="_blank">HespethornのBlog</a>！</span></div></div><div class="tag_share"><div class="post-meta__tag-list"><a class="post-meta__tags" href="/tags/%E5%B7%A5%E7%A8%8B%E5%AE%9E%E8%B7%B5/">工程实践</a><a class="post-meta__tags" href="/tags/%E5%86%85%E5%AD%98%E7%AE%A1%E7%90%86/">内存管理</a><a class="post-meta__tags" href="/tags/%E6%93%8D%E4%BD%9C%E7%B3%BB%E7%BB%9F/">操作系统</a><a class="post-meta__tags" href="/tags/C%E8%AF%AD%E8%A8%80/">C语言</a><a class="post-meta__tags" href="/tags/Linux/">Linux</a></div><div class="post-share"><div class="social-share" data-image="https://hespethorn.github.io/img/butterfly-icon.png" data-sites="facebook,twitter,wechat,weibo,qq"></div><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/butterfly-extsrc@1.1.4/sharejs/dist/css/share.min.css" media="print" onload="this.media='all'"><script src="https://cdn.jsdelivr.net/npm/butterfly-extsrc@1.1.4/sharejs/dist/js/social-share.min.js" defer></script></div></div><nav class="pagination-post" id="pagination"><a class="pagination-related is-prev" href="/posts/csapp0111/" title="CSAPP 11：程序优化：成本模型、依赖链与测量"><img class="pagination-art" src="/img/prev-chibi.png" alt="" loading='lazy'><div class="info"><div class="info-1"><div class="info-item-1">上一篇</div><div class="info-item-2">CSAPP 11：程序优化：成本模型、依赖链与测量</div></div><div class="info-2"><div class="info-item-1">一、优化目标优化程序时首先要确定要优化的量。减少循环次数不一定减少编译后的指令数量，减少指令数量也不一定降低应用耗时：处理器的流水线、执行资源、数据依赖和存储层次会共同决定实际时间。 我在做优化判断时坚持一个顺序：先确立源级等价关系，再建立可检验的操作数量模型，最后在固定环境下测量。跳过等价性去谈加速，很容易得到...</div></div></div></a><a class="pagination-related is-next" href="/posts/5eb028e2/" title="Redis RDB 持久化"><img class="pagination-art" src="/img/next-chibi.png" alt="" loading='lazy'><div class="info"><div class="info-1"><div class="info-item-1">下一篇</div><div class="info-item-2">Redis RDB 持久化</div></div><div class="info-2"><div class="info-item-1">一、RDB 概念解析Redis 数据库的 RDB（Redis Database）持久化机制，本质上是一种将内存数据以二进制快照形式存储至磁盘的技术方案。该机制通过创建一个名为dump.rdb的文件（默认文件名），将 Redis 内存中的全部数据进行序列化保存。例如，当 Redis 实例包含 10,000 条数据记...</div></div></div></a></nav><div class="relatedPosts"><div class="headline"><i class="fas fa-thumbs-up fa-fw"></i><span>相关推荐</span></div><div class="relatedPosts-list"><a class="pagination-related" href="/posts/csapp0114/" title="CSAPP 14：进程、多任务与异常控制流"><div class="cover" style="background: var(--default-bg-color)"></div><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2025-07-24</div><div class="info-item-2">CSAPP 14：进程、多任务与异常控制流</div></div><div class="info-2"><div class="info-item-1">一、事件与进程处理器依据程序计数器顺序取指执行，却必须不断处理打断这一顺序的事件：定时器到期、外部设备请求、系统调用、缺页以及信号送达。普通函数调用的跳转与返回由编译器和栈共同安排，而这类事件需要操作系统介入，先保存现场，再转到受控入口，最后决定是否回到原指令流。 支撑这套机制的是两个抽象。进程为一个运行中的程序...</div></div></div></a><a class="pagination-related" href="/posts/csapp0113/" title="CSAPP 13：分配器的查找、分裂、合并与碎片"><div class="cover" style="background: var(--default-bg-color)"></div><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2025-07-21</div><div class="info-item-2">CSAPP 13：分配器的查找、分裂、合并与碎片</div></div><div class="info-2"><div class="info-item-1">一、总量与连续空闲内存总量大于请求量，并不代表存在一块足够大的连续空闲空间。这是理解分配器行为的第一道关口：总量是聚合指标，位置关系才决定某个具体请求能否被满足。 设全部空闲块长度之和为 F，最大连续空闲块长度为 Lmax​，请求长度为 n，则一次连续分配可行的充要条件是： n≤Lmax​≤F 仅看 F≥n 会漏...</div></div></div></a><a class="pagination-related" href="/posts/csapp0110/" title="CSAPP 10：多级页表、TLB 与转换缓存"><div class="cover" style="background: var(--default-bg-color)"></div><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2025-07-10</div><div class="info-item-2">CSAPP 10：多级页表、TLB 与转换缓存</div></div><div class="info-2"><div class="info-item-1">一、转换开销每条访存指令给出的都是虚拟地址，处理器必须先查出对应的物理页号，才能真正读写数据。如果每次转换都要到内存里查一张完整的页表，那么一次原本只需一次访存的操作会被放大成多次访存，代价难以接受。 这里存在两个彼此独立的问题。第一，稀疏的虚拟地址空间若用一张平坦大表表示，会浪费大量存储；第二，即便表结构紧凑，...</div></div></div></a></div></div></div><div class="aside-content" id="aside-content"><div class="post-rail"><div class="card-widget card-info text-center"><div class="avatar-img"><img src="https://hespethorn.github.io/img/butterfly-icon.png" onerror="this.onerror=null;this.src='/img/avatar-chibi.png'" alt="avatar"/ loading='lazy'></div><div class="author-info-name">Hespethorn</div><div class="site-data"><a href="/archives/"><div class="headline">文章</div><div class="length-num">908</div></a><a href="/tags/"><div class="headline">标签</div><div class="length-num">1119</div></a><a href="/categories/"><div class="headline">分类</div><div class="length-num">50</div></a></div><a id="card-info-btn" target="_blank" rel="noopener external nofollow noreferrer" href="https://github.com/Hespethorn"><i class="fab fa-github"></i><span>GitHub</span></a><div class="card-info-social-icons"><a class="social-icon" href="https://github.com/Hespethorn" rel="external nofollow noreferrer" target="_blank" title="Github"><i class="fa-brands fa-github" style="color: #24292e;"></i></a><a class="social-icon" href="mailto:17362995493@163.com" rel="external nofollow noreferrer" target="_blank" title="Email"><i class="fas fa-envelope" style="color: #007bff;"></i></a><a class="social-icon" href="#wechat" target="_blank" title="微信"><i class="fa-brands fa-weixin" style="color: #07C160;"></i></a><a class="social-icon" href="https://www.zhihu.com/people/96-40-70-62-86" rel="external nofollow noreferrer" target="_blank" title="知乎"><i class="fa-brands fa-zhihu" style="color: #0084FF;"></i></a><a class="social-icon" href="/portfolio/" target="_blank" title="主页"><i class="fas fa-house" style="color: #2f7d6d;"></i></a><a class="social-icon" href="/atom.xml" target="_blank" title="RSS"><i class="fas fa-rss" style="color: #f26522;"></i></a></div></div><div class="card-widget card-announcement"><div class="footer-other" style="display: flex; justify-content: center; align-items: center; gap: 20px;"><a href="/portfolio/" title="周成昕的个人主页"><img class="footer-image" src="/img/fox.jpg" alt="fox" style="border-radius: 50%; transition: transform 0.3s ease; width: 50px; height: 50px;" onmouseover="this.style.transform='scale(1.18)'" onmouseout="this.style.transform='scale(1)'"/ loading='lazy'></a><div class="ecg-icon"><i class="fa-solid fa-heart-pulse"></i></div><script>document.addEventListener('DOMContentLoaded', function() {
+  const heartIcon = document.querySelector('.ecg-icon .fa-heart-pulse');
+  let intervalId;
+
+  // 初始设置为每秒 70 次跳动
+  function setHeartRate(bpm) {
+    const interval = 60000 / bpm;
+    clearInterval(intervalId);
+    heartIcon.style.animation = `pulse ${interval}ms infinite`;
+    intervalId = setInterval(() => {
+      heartIcon.classList.toggle('pulse');
+    }, interval / 2);
+  }
+
+  // 初始心率 80 次/分钟
+  setHeartRate(80);
+
+  // 鼠标移入事件，设置为 100 次/分钟
+  heartIcon.parentElement.addEventListener('mouseover', function() {
+    setHeartRate(100);
+  });
+
+  // 鼠标移出事件，恢复为 70 次/分钟
+  heartIcon.parentElement.addEventListener('mouseout', function() {
+    setHeartRate(80);
+  });
+});
+// 添加关键帧动画
+const style = document.createElement('style');
+style.textContent = `
+  @keyframes pulse {
+    0% { transform: scale(1.5); }
+    50% { transform: scale(1.8); }
+    100% { transform: scale(1.5); }
+  }
+  .fa-heart-pulse {
+    color: red; /* 设置心图标为红色 */
+  }
+  .fa-heart-pulse.pulse {
+    animation: pulse;
+  }
+`;
+document.head.appendChild(style);</script><img class="footer-image" src="/img/ciwei.jpg" alt="ciwei" style="border-radius: 50%; transition: transform 0.3s ease; width: 50px; height: 50px;" onmouseover="this.style.transform='scale(1.18)'" onmouseout="this.style.transform='scale(1)'"/ loading='lazy'></div><!-- 确保显示相爱时间元素--><div class="footer-other" style="display: flex; justify-content: center; align-items: center; gap: 15px;"><div id="love-time" style="text-align: center;" data-love-since="2021-08-08T00:00:00"></div><script>// 起点统一读 _config.butterfly.yml 的 love_since，避免与首页侧栏漂移
+const loveTimeElement = document.getElementById('love-time');
+const startDate = new Date(loveTimeElement.dataset.loveSince || '2021-08-08T00:00:00');
+
+function updateLoveTime() {
+  const now = new Date();
+  const diff = now - startDate;
+
+  const seconds = Math.floor(diff / 1000) % 60;
+  const minutes = Math.floor(diff / (1000 * 60)) % 60;
+  const hours = Math.floor(diff / (1000 * 60 * 60)) % 24;
+  const days = Math.floor(diff / (1000 * 60 * 60 * 24));
+  // 使用 innerHTML 结合 <br> 实现换行
+  loveTimeElement.innerHTML = `情丝初系，相思始长<br>${days} 天 ${hours} 时 ${minutes} 分 ${seconds} 秒`;
+}
+
+// 初始调用
+updateLoveTime();
+// 每秒更新一次
+setInterval(updateLoveTime, 1000);</script></div></div><div class="sticky_layout"><div class="card-widget" id="card-toc"><div class="item-headline"><i class="fas fa-stream"></i><span>目录</span><span class="toc-percentage"></span></div><div class="toc-content is-expand"><ol class="toc"><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%B8%80%E3%80%81%E5%AF%B9%E8%B1%A1%E7%94%9F%E5%91%BD%E5%91%A8%E6%9C%9F"><span class="toc-number">1.</span> <span class="toc-text">一、对象生命周期</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%BA%8C%E3%80%81%E6%8E%A5%E5%8F%A3%E5%A5%91%E7%BA%A6"><span class="toc-number">2.</span> <span class="toc-text">二、接口契约</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%B8%89%E3%80%81%E5%A0%86%E5%9D%97%E6%A8%A1%E5%9E%8B"><span class="toc-number">3.</span> <span class="toc-text">三、堆块模型</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#%E5%AF%B9%E9%BD%90%E4%BF%9D%E8%AF%81"><span class="toc-number">3.1.</span> <span class="toc-text">对齐保证</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E5%9B%9B%E3%80%81%E5%AF%B9%E9%BD%90%E4%B8%8E%E7%A2%8E%E7%89%87"><span class="toc-number">4.</span> <span class="toc-text">四、对齐与碎片</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%BA%94%E3%80%81%E5%A4%A7%E5%B0%8F%E6%A3%80%E6%9F%A5"><span class="toc-number">5.</span> <span class="toc-text">五、大小检查</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#%E9%9B%B6%E9%95%BF%E5%BA%A6%E4%B8%8E%E5%A4%B1%E8%B4%A5%E5%A4%84%E7%90%86"><span class="toc-number">5.1.</span> <span class="toc-text">零长度与失败处理</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E5%85%AD%E3%80%81%E6%89%80%E6%9C%89%E6%9D%83%E7%8A%B6%E6%80%81"><span class="toc-number">6.</span> <span class="toc-text">六、所有权状态</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%B8%83%E3%80%81%E5%AE%9E%E6%B5%8B%E6%A0%B8%E9%AA%8C"><span class="toc-number">7.</span> <span class="toc-text">七、实测核验</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E5%85%AB%E3%80%81%E5%86%85%E5%AD%98%E5%8F%A3%E5%BE%84"><span class="toc-number">8.</span> <span class="toc-text">八、内存口径</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%B9%9D%E3%80%81%E6%8E%A8%E6%BC%94%E7%BB%83%E4%B9%A0"><span class="toc-number">9.</span> <span class="toc-text">九、推演练习</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E5%8D%81%E3%80%81%E5%B7%A5%E7%A8%8B%E8%BE%B9%E7%95%8C"><span class="toc-number">10.</span> <span class="toc-text">十、工程边界</span></a></li></ol></div></div><div class="card-widget card-post-series"><div class="item-headline"><i class="fa-solid fa-layer-group"></i><span>系列文章</span></div><div class="aside-list"><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/csapp-01/" title="CSAPP 01：位、字节与整数表示">CSAPP 01：位、字节与整数表示</a><time datetime="2025-06-07T16:00:00.000Z" title="发表于 2025-06-08 00:00:00">2025-06-08</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/csapp0102/" title="CSAPP 02：从 C 表达式到 x86-64 指令与控制流">CSAPP 02：从 C 表达式到 x86-64 指令与控制流</a><time datetime="2025-06-11T16:00:00.000Z" title="发表于 2025-06-12 00:00:00">2025-06-12</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/csapp0103/" title="CSAPP 03：函数调用、栈帧与系统 ABI">CSAPP 03：函数调用、栈帧与系统 ABI</a><time datetime="2025-06-15T16:00:00.000Z" title="发表于 2025-06-16 00:00:00">2025-06-16</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/csapp0104/" title="CSAPP 04：数组、结构体与数据的内存布局">CSAPP 04：数组、结构体与数据的内存布局</a><time datetime="2025-06-18T16:00:00.000Z" title="发表于 2025-06-19 00:00:00">2025-06-19</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/csapp0105/" title="CSAPP 05：设计、调试与机器级安全边界">CSAPP 05：设计、调试与机器级安全边界</a><time datetime="2025-06-22T16:00:00.000Z" title="发表于 2025-06-23 00:00:00">2025-06-23</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/csapp0106/" title="CSAPP 06：编译、链接与目标文件中的符号">CSAPP 06：编译、链接与目标文件中的符号</a><time datetime="2025-06-25T16:00:00.000Z" title="发表于 2025-06-26 00:00:00">2025-06-26</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/csapp0107/" title="CSAPP 07：存储层次结构与局部性">CSAPP 07：存储层次结构与局部性</a><time datetime="2025-06-29T16:00:00.000Z" title="发表于 2025-06-30 00:00:00">2025-06-30</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/csapp0108/" title="CSAPP 08：高速缓存映射、组相联与替换">CSAPP 08：高速缓存映射、组相联与替换</a><time datetime="2025-07-02T16:00:00.000Z" title="发表于 2025-07-03 00:00:00">2025-07-03</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/csapp0109/" title="CSAPP 09：虚拟内存的概念、页与地址翻译">CSAPP 09：虚拟内存的概念、页与地址翻译</a><time datetime="2025-07-06T16:00:00.000Z" title="发表于 2025-07-07 00:00:00">2025-07-07</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/csapp0110/" title="CSAPP 10：多级页表、TLB 与转换缓存">CSAPP 10：多级页表、TLB 与转换缓存</a><time datetime="2025-07-09T16:00:00.000Z" title="发表于 2025-07-10 00:00:00">2025-07-10</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/csapp0111/" title="CSAPP 11：程序优化：成本模型、依赖链与测量">CSAPP 11：程序优化：成本模型、依赖链与测量</a><time datetime="2025-07-13T16:00:00.000Z" title="发表于 2025-07-14 00:00:00">2025-07-14</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/csapp0112/" title="CSAPP 12：动态内存分配：对象生命周期与堆块">CSAPP 12：动态内存分配：对象生命周期与堆块</a><time datetime="2025-07-16T16:00:00.000Z" title="发表于 2025-07-17 00:00:00">2025-07-17</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/csapp0113/" title="CSAPP 13：分配器的查找、分裂、合并与碎片">CSAPP 13：分配器的查找、分裂、合并与碎片</a><time datetime="2025-07-20T16:00:00.000Z" title="发表于 2025-07-21 00:00:00">2025-07-21</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/csapp0114/" title="CSAPP 14：进程、多任务与异常控制流">CSAPP 14：进程、多任务与异常控制流</a><time datetime="2025-07-23T16:00:00.000Z" title="发表于 2025-07-24 00:00:00">2025-07-24</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/csapp0115/" title="CSAPP 15：系统级 IO、文件描述符与文件系统抽象">CSAPP 15：系统级 IO、文件描述符与文件系统抽象</a><time datetime="2025-07-27T16:00:00.000Z" title="发表于 2025-07-28 00:00:00">2025-07-28</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/csapp0116/" title="CSAPP 16：网络编程：字节流、套接字与应用协议">CSAPP 16：网络编程：字节流、套接字与应用协议</a><time datetime="2025-07-30T16:00:00.000Z" title="发表于 2025-07-31 00:00:00">2025-07-31</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/csapp0117/" title="CSAPP 17：并发程序、共享状态与基础同步">CSAPP 17：并发程序、共享状态与基础同步</a><time datetime="2025-08-03T16:00:00.000Z" title="发表于 2025-08-04 00:00:00">2025-08-04</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/csapp0118/" title="CSAPP 18：高级同步、条件变量与线程级并行">CSAPP 18：高级同步、条件变量与线程级并行</a><time datetime="2025-08-06T16:00:00.000Z" title="发表于 2025-08-07 00:00:00">2025-08-07</time></div></div></div></div><div class="card-widget card-recent-post"><div class="item-headline"><i class="fas fa-history"></i><span>最新文章</span></div><div class="aside-list"><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/classic-engineering-04/" title="从异星工厂谈工业系统的休眠唤醒机制">从异星工厂谈工业系统的休眠唤醒机制</a><time datetime="2026-12-23T16:00:00.000Z" title="发表于 2026-12-24 00:00:00">2026-12-24</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/classic-engineering-05/" title="从编译器中间表示谈具身智能的意图表达">从编译器中间表示谈具身智能的意图表达</a><time datetime="2026-12-22T16:00:00.000Z" title="发表于 2026-12-23 00:00:00">2026-12-23</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/cde-02/" title="不可变数据与状态快照">不可变数据与状态快照</a><time datetime="2026-12-22T16:00:00.000Z" title="发表于 2026-12-23 00:00:00">2026-12-23</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/design-problem-02/" title="经典程序设计与架构 02：缓存与数据库的更新顺序">经典程序设计与架构 02：缓存与数据库的更新顺序</a><time datetime="2026-12-22T16:00:00.000Z" title="发表于 2026-12-23 00:00:00">2026-12-23</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/egar-02/" title="如何利用 GitHub 构建可持久化的科研工作空间">如何利用 GitHub 构建可持久化的科研工作空间</a><time datetime="2026-12-22T16:00:00.000Z" title="发表于 2026-12-23 00:00:00">2026-12-23</time></div></div></div></div></div></div></div></main><footer id="footer"><div id="footer-wrap"><div class="footer-code-wrap"><div class="footer-elegant-code elegant-code" data-elegant-code="data-elegant-code"></div></div></div></footer></div><div id="rightside"><div id="rightside-config-hide"><button id="readmode" type="button" title="阅读模式"><i class="fas fa-book-open"></i></button><button id="darkmode" type="button" title="日间和夜间模式切换"><i class="fas fa-adjust"></i></button><button id="hide-aside-btn" type="button" title="单栏和双栏切换"><i class="fas fa-arrows-alt-h"></i></button></div><div id="rightside-config-show"><button id="rightside-config" type="button" title="设置"><i class="fas fa-cog fa-spin"></i></button><button class="close" id="mobile-toc-button" type="button" title="目录"><i class="fas fa-list-ul"></i></button><a id="to_footer" href="#footer-wrap" title="直达页脚" aria-label="直达页脚"><i class="fas fa-arrow-down"></i></a><button id="go-up" type="button" title="回到顶部"><span class="scroll-percent"></span><i class="fas fa-arrow-up"></i></button></div></div><div><script src="https://cdn.jsdelivr.net/npm/hexo-theme-butterfly@5.3.4/source/js/utils.min.js"></script><script src="https://cdn.jsdelivr.net/npm/hexo-theme-butterfly@5.3.4/source/js/main.min.js"></script><script src="https://cdn.jsdelivr.net/npm/medium-zoom@1.1.0/dist/medium-zoom.min.js"></script><script src="https://cdn.jsdelivr.net/npm/instant.page@5.2.0/instantpage.min.js" type="module"></script><div class="js-pjax"><script>(async () => {
+  const showKatex = () => {
+    document.querySelectorAll('#article-container .katex').forEach(el => el.classList.add('katex-show'))
+  }
+
+  if (!window.katex_js_css) {
+    window.katex_js_css = true
+    await btf.getCSS('https://cdn.jsdelivr.net/npm/katex@0.16.21/dist/katex.min.css')
+    if (false) {
+      await btf.getScript('https://cdn.jsdelivr.net/npm/katex@0.16.21/dist/contrib/copy-tex.min.js')
+    }
+  }
+
+  showKatex()
+})()</script><script>(() => {
+  const runMermaid = ele => {
+    window.loadMermaid = true
+    const theme = document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'default'
+
+    ele.forEach((item, index) => {
+      const mermaidSrc = item.firstElementChild
+      const mermaidThemeConfig = `%%{init:{ 'theme':'${theme}'}}%%\n`
+      const mermaidID = `mermaid-${index}`
+      const mermaidDefinition = mermaidThemeConfig + mermaidSrc.textContent
+
+      const renderFn = mermaid.render(mermaidID, mermaidDefinition)
+      const renderMermaid = svg => {
+        mermaidSrc.insertAdjacentHTML('afterend', svg)
+      }
+
+      // mermaid v9 and v10 compatibility
+      typeof renderFn === 'string' ? renderMermaid(renderFn) : renderFn.then(({ svg }) => renderMermaid(svg))
+    })
+  }
+
+  const codeToMermaid = () => {
+    const codeMermaidEle = document.querySelectorAll('pre > code.mermaid')
+    if (codeMermaidEle.length === 0) return
+
+    codeMermaidEle.forEach(ele => {
+      const preEle = document.createElement('pre')
+      preEle.className = 'mermaid-src'
+      preEle.hidden = true
+      preEle.textContent = ele.textContent
+      const newEle = document.createElement('div')
+      newEle.className = 'mermaid-wrap'
+      newEle.appendChild(preEle)
+      ele.parentNode.replaceWith(newEle)
+    })
+  }
+
+  const loadMermaid = () => {
+    if (true) codeToMermaid()
+    const $mermaid = document.querySelectorAll('#article-container .mermaid-wrap')
+    if ($mermaid.length === 0) return
+
+    const runMermaidFn = () => runMermaid($mermaid)
+    btf.addGlobalFn('themeChange', runMermaidFn, 'mermaid')
+    window.loadMermaid ? runMermaidFn() : btf.getScript('https://cdn.jsdelivr.net/npm/mermaid@11.4.1/dist/mermaid.min.js').then(runMermaidFn)
+  }
+
+  btf.addGlobalFn('encrypt', loadMermaid, 'mermaid')
+  window.pjax ? loadMermaid() : document.addEventListener('DOMContentLoaded', loadMermaid)
+})()</script><script>(() => {
+  const applyThemeDefaultsConfig = theme => {
+    if (theme === 'dark-mode') {
+      Chart.defaults.color = "rgba(255, 255, 255, 0.8)"
+      Chart.defaults.borderColor = "rgba(255, 255, 255, 0.2)"
+      Chart.defaults.scale.ticks.backdropColor = "transparent"
+    } else {
+      Chart.defaults.color = "rgba(0, 0, 0, 0.8)"
+      Chart.defaults.borderColor = "rgba(0, 0, 0, 0.1)"
+      Chart.defaults.scale.ticks.backdropColor = "transparent"
+    }
+  }
+
+  // Recursively traverse the config object and automatically apply theme-specific color schemes
+  const applyThemeConfig = (obj, theme) => {
+    if (typeof obj !== 'object' || obj === null) return
+
+    Object.keys(obj).forEach(key => {
+      const value = obj[key]
+      // If the property is an object and has theme-specific options, apply them
+      if (typeof value === 'object' && value !== null) {
+        if (value[theme]) {
+          obj[key] = value[theme] // Apply the value for the current theme
+        } else {
+          // Recursively process child objects
+          applyThemeConfig(value, theme)
+        }
+      }
+    })
+  }
+
+  const runChartJS = ele => {
+    window.loadChartJS = true
+
+    Array.from(ele).forEach((item, index) => {
+      const chartSrc = item.firstElementChild
+      const chartID = item.getAttribute('data-chartjs-id') || ('chartjs-' + index) // Use custom ID or default ID
+      const width = item.getAttribute('data-width')
+      const existingCanvas = document.getElementById(chartID)
+
+      // If a canvas already exists, remove it to avoid rendering duplicates
+      if (existingCanvas) {
+          existingCanvas.parentNode.remove()
+      }
+
+      const chartDefinition = chartSrc.textContent
+      const canvas = document.createElement('canvas')
+      canvas.id = chartID
+
+      const div = document.createElement('div')
+      div.className = 'chartjs-wrap'
+
+      if (width) {
+        div.style.width = width
+      }
+
+      div.appendChild(canvas)
+      chartSrc.insertAdjacentElement('afterend', div)
+
+      const ctx = document.getElementById(chartID).getContext('2d')
+
+      const config = JSON.parse(chartDefinition)
+
+      const theme = document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark-mode' : 'light-mode'
+
+      // Set default styles (initial setup)
+      applyThemeDefaultsConfig(theme)
+
+      // Automatically traverse the config and apply dual-mode color schemes
+      applyThemeConfig(config, theme)
+
+      new Chart(ctx, config)
+    })
+  }
+
+  const loadChartJS = () => {
+    const chartJSEle = document.querySelectorAll('#article-container .chartjs-container')
+    if (chartJSEle.length === 0) return
+
+    window.loadChartJS ? runChartJS(chartJSEle) : btf.getScript('https://cdn.jsdelivr.net/npm/chart.js@4.4.8/dist/chart.umd.min.js').then(() => runChartJS(chartJSEle))
+  }
+
+  // Listen for theme change events
+  btf.addGlobalFn('themeChange', loadChartJS, 'chartjs')
+  btf.addGlobalFn('encrypt', loadChartJS, 'chartjs')
+
+  window.pjax ? loadChartJS() : document.addEventListener('DOMContentLoaded', loadChartJS)
+})()</script></div><script data-pjax src="/self/link-loader.js"></script><script data-pjax src="/self/bubble-animation.js"></script><script data-pjax src="/self/contact-popup.js"></script><script data-pjax src="/self/elegant-code.js"></script><script data-pjax src="/self/footer-jump.js"></script><script data-pjax src="/self/home-rail-love.js"></script><script data-pjax src="/self/post-rail.js"></script><script src="https://cdn.jsdelivr.net/npm/butterfly-extsrc@1.1.4/dist/activate-power-mode.min.js"></script><script>POWERMODE.colorful = false;
+POWERMODE.shake = false;
+POWERMODE.mobile = false;
+document.body.addEventListener('input', POWERMODE);
+</script><script src="https://cdn.jsdelivr.net/npm/pjax@0.2.8/pjax.min.js"></script><script>(() => {
+  const pjaxSelectors = ["head > title","#config-diff","#body-wrap","#rightside-config-hide","#rightside-config-show",".js-pjax"]
+
+  window.pjax = new Pjax({
+    elements: 'a:not([target="_blank"]):not([href="/portfolio/"])',
+    selectors: pjaxSelectors,
+    cacheBust: false,
+    analytics: true,
+    scrollRestoration: false
+  })
+
+  const triggerPjaxFn = (val) => {
+    if (!val) return
+    Object.values(val).forEach(fn => fn())
+  }
+
+  document.addEventListener('pjax:send', () => {
+    // removeEventListener
+    btf.removeGlobalFnEvent('pjaxSendOnce')
+    btf.removeGlobalFnEvent('themeChange')
+
+    // reset readmode
+    const $bodyClassList = document.body.classList
+    if ($bodyClassList.contains('read-mode')) $bodyClassList.remove('read-mode')
+
+    triggerPjaxFn(window.globalFn.pjaxSend)
+  })
+
+  document.addEventListener('pjax:complete', () => {
+    btf.removeGlobalFnEvent('pjaxCompleteOnce')
+    document.querySelectorAll('script[data-pjax]').forEach(item => {
+      const newScript = document.createElement('script')
+      const content = item.text || item.textContent || item.innerHTML || ""
+      Array.from(item.attributes).forEach(attr => newScript.setAttribute(attr.name, attr.value))
+      newScript.appendChild(document.createTextNode(content))
+      item.parentNode.replaceChild(newScript, item)
+    })
+
+    triggerPjaxFn(window.globalFn.pjaxComplete)
+  })
+
+  document.addEventListener('pjax:error', e => {
+    if (e.request.status === 404) {
+      const usePjax = true
+      true 
+        ? (usePjax ? pjax.loadUrl('/404') : window.location.href = '/404')
+        : window.location.href = e.request.responseURL
+    }
+  })
+})()</script><div id="local-search"><div class="search-dialog"><nav class="search-nav"><span class="search-dialog-title">搜索</span><span id="loading-status"></span><button class="search-close-button"><i class="fas fa-times"></i></button></nav><div class="text-center" id="loading-database"><i class="fas fa-spinner fa-pulse"></i><span>  数据加载中</span></div><div class="search-wrap"><div id="local-search-input"><div class="local-search-box"><input class="local-search-box--input" placeholder="搜索文章" type="text"/></div></div><hr/><div id="local-search-results"></div><div id="local-search-stats-wrap"></div></div></div><div id="search-mask"></div><script src="/js/search/local-search.js"></script></div></div></body></html>

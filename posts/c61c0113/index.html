@@ -1,0 +1,779 @@
+<!DOCTYPE html><html lang="zh-CN" data-theme="light"><head><meta charset="UTF-8"><meta http-equiv="X-UA-Compatible" content="IE=edge"><meta name="viewport" content="width=device-width, initial-scale=1.0,viewport-fit=cover"><title>CS61C 13：单周期控制信号、译码与无副作用路径 | HespethornのBlog</title><meta name="author" content="Hespethorn"><meta name="copyright" content="Hespethorn"><meta name="format-detection" content="telephone=no"><meta name="theme-color" content="#F4F7F4"><meta name="description" content="一、控制引入同一套数据通路要服务不同指令，真正区分操作的是控制信号。lw 要打开寄存器写使能和内存读，sw 要打开内存写使能却必须关闭寄存器写，beq 既不写寄存器也不写内存，只可能影响下一条 PC。控制逻辑若漏关某个使能，就会出现「普通加法顺带改了内存」这类架构级错误。 控制信号的本质是给每条组合通路加一道写使能闸门：它不计算数据，却决定哪些状态变化在架构上可见。 因此控制不是数据通路之外的附属">
+<meta property="og:type" content="article">
+<meta property="og:title" content="CS61C 13：单周期控制信号、译码与无副作用路径">
+<meta property="og:url" content="https://hespethorn.github.io/posts/c61c0113/">
+<meta property="og:site_name" content="HespethornのBlog">
+<meta property="og:description" content="一、控制引入同一套数据通路要服务不同指令，真正区分操作的是控制信号。lw 要打开寄存器写使能和内存读，sw 要打开内存写使能却必须关闭寄存器写，beq 既不写寄存器也不写内存，只可能影响下一条 PC。控制逻辑若漏关某个使能，就会出现「普通加法顺带改了内存」这类架构级错误。 控制信号的本质是给每条组合通路加一道写使能闸门：它不计算数据，却决定哪些状态变化在架构上可见。 因此控制不是数据通路之外的附属">
+<meta property="og:locale" content="zh_CN">
+<meta property="og:image" content="https://hespethorn.github.io/img/butterfly-icon.png">
+<meta property="article:published_time" content="2025-05-11T16:00:00.000Z">
+<meta property="article:modified_time" content="2026-12-24T09:33:31.760Z">
+<meta property="article:author" content="Hespethorn">
+<meta property="article:tag" content="架构设计">
+<meta property="article:tag" content="工程实践">
+<meta property="article:tag" content="单元测试">
+<meta property="article:tag" content="RISC-V">
+<meta name="twitter:card" content="summary">
+<meta name="twitter:image" content="https://hespethorn.github.io/img/butterfly-icon.png"><script type="application/ld+json">{
+  "@context": "https://schema.org",
+  "@type": "BlogPosting",
+  "headline": "CS61C 13：单周期控制信号、译码与无副作用路径",
+  "url": "https://hespethorn.github.io/posts/c61c0113/",
+  "image": "https://hespethorn.github.io/img/butterfly-icon.png",
+  "datePublished": "2025-05-11T16:00:00.000Z",
+  "dateModified": "2026-12-24T09:33:31.760Z",
+  "author": [
+    {
+      "@type": "Person",
+      "name": "Hespethorn",
+      "url": "https://Hespethorn.github.io/"
+    }
+  ]
+}</script><link rel="shortcut icon" href="/img/favicon.png"><link rel="canonical" href="https://hespethorn.github.io/posts/c61c0113/"><link rel="preconnect" href="//cdn.jsdelivr.net"/><link rel="preconnect" href="//www.google-analytics.com" crossorigin=""/><meta/><meta/><meta/><!-- 引入 ECharts 库--><script src="https://cdn.jsdelivr.net/npm/echarts@5.4.3/dist/echarts.min.js"></script><link rel="stylesheet" href="/css/index.css?v=5.3.4"><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fortawesome/fontawesome-free@6.7.2/css/all.min.css"><script>
+    (() => {
+      
+    const saveToLocal = {
+      set: (key, value, ttl) => {
+        if (!ttl) return
+        const expiry = Date.now() + ttl * 86400000
+        localStorage.setItem(key, JSON.stringify({ value, expiry }))
+      },
+      get: key => {
+        const itemStr = localStorage.getItem(key)
+        if (!itemStr) return undefined
+        const { value, expiry } = JSON.parse(itemStr)
+        if (Date.now() > expiry) {
+          localStorage.removeItem(key)
+          return undefined
+        }
+        return value
+      }
+    }
+
+    window.btf = {
+      saveToLocal,
+      getScript: (url, attr = {}) => new Promise((resolve, reject) => {
+        const script = document.createElement('script')
+        script.src = url
+        script.async = true
+        Object.entries(attr).forEach(([key, val]) => script.setAttribute(key, val))
+        script.onload = script.onreadystatechange = () => {
+          if (!script.readyState || /loaded|complete/.test(script.readyState)) resolve()
+        }
+        script.onerror = reject
+        document.head.appendChild(script)
+      }),
+      getCSS: (url, id) => new Promise((resolve, reject) => {
+        const link = document.createElement('link')
+        link.rel = 'stylesheet'
+        link.href = url
+        if (id) link.id = id
+        link.onload = link.onreadystatechange = () => {
+          if (!link.readyState || /loaded|complete/.test(link.readyState)) resolve()
+        }
+        link.onerror = reject
+        document.head.appendChild(link)
+      }),
+      addGlobalFn: (key, fn, name = false, parent = window) => {
+        if (!true && key.startsWith('pjax')) return
+        const globalFn = parent.globalFn || {}
+        globalFn[key] = globalFn[key] || {}
+        globalFn[key][name || Object.keys(globalFn[key]).length] = fn
+        parent.globalFn = globalFn
+      }
+    }
+  
+      
+      const activateDarkMode = () => {
+        document.documentElement.setAttribute('data-theme', 'dark')
+        if (document.querySelector('meta[name="theme-color"]') !== null) {
+          document.querySelector('meta[name="theme-color"]').setAttribute('content', '#1E3A33')
+        }
+      }
+      const activateLightMode = () => {
+        document.documentElement.setAttribute('data-theme', 'light')
+        if (document.querySelector('meta[name="theme-color"]') !== null) {
+          document.querySelector('meta[name="theme-color"]').setAttribute('content', '#F4F7F4')
+        }
+      }
+
+      btf.activateDarkMode = activateDarkMode
+      btf.activateLightMode = activateLightMode
+
+      const theme = saveToLocal.get('theme')
+    
+          const mediaQueryDark = window.matchMedia('(prefers-color-scheme: dark)')
+          const mediaQueryLight = window.matchMedia('(prefers-color-scheme: light)')
+
+          if (theme === undefined) {
+            if (mediaQueryLight.matches) activateLightMode()
+            else if (mediaQueryDark.matches) activateDarkMode()
+            else {
+              const hour = new Date().getHours()
+              const isNight = hour <= 8 || hour >= 22
+              isNight ? activateDarkMode() : activateLightMode()
+            }
+            mediaQueryDark.addEventListener('change', () => {
+              if (saveToLocal.get('theme') === undefined) {
+                e.matches ? activateDarkMode() : activateLightMode()
+              }
+            })
+          } else {
+            theme === 'light' ? activateLightMode() : activateDarkMode()
+          }
+        
+      
+      const asideStatus = saveToLocal.get('aside-status')
+      if (asideStatus !== undefined) {
+        document.documentElement.classList.toggle('hide-aside', asideStatus === 'hide')
+      }
+    
+      
+    const detectApple = () => {
+      if (/iPad|iPhone|iPod|Macintosh/.test(navigator.userAgent)) {
+        document.documentElement.classList.add('apple')
+      }
+    }
+    detectApple()
+  
+    })()
+  </script><script async="async" src="https://www.googletagmanager.com/gtag/js?id=G-3GPB0TM8JH"></script><script>window.dataLayer = window.dataLayer || []
+function gtag(){dataLayer.push(arguments)}
+gtag('js', new Date())
+gtag('config', 'G-3GPB0TM8JH')
+btf.addGlobalFn('pjaxComplete', () => {
+  gtag('config', 'G-3GPB0TM8JH', {'page_path': window.location.pathname})
+}, 'google_analytics')
+</script><script>const GLOBAL_CONFIG = {
+  root: '/',
+  algolia: undefined,
+  localSearch: {"path":"/search.xml","preload":false,"top_n_per_article":1,"unescape":false,"languages":{"hits_empty":"未找到符合您查询的内容：${query}","hits_stats":"共找到 ${hits} 篇文章"}},
+  translate: undefined,
+  highlight: {"plugin":"highlight.js","highlightCopy":true,"highlightLang":true,"highlightHeightLimit":null,"highlightFullpage":true,"highlightMacStyle":true},
+  copy: {
+    success: '复制成功',
+    error: '复制失败',
+    noSupport: '浏览器不支持'
+  },
+  relativeDate: {
+    homepage: false,
+    post: false
+  },
+  runtime: '天',
+  dateSuffix: {
+    just: '刚刚',
+    min: '分钟前',
+    hour: '小时前',
+    day: '天前',
+    month: '个月前'
+  },
+  copyright: undefined,
+  lightbox: 'medium_zoom',
+  Snackbar: undefined,
+  infinitegrid: {
+    js: 'https://cdn.jsdelivr.net/npm/@egjs/infinitegrid@4.12.0/dist/infinitegrid.min.js',
+    buttonText: '加载更多'
+  },
+  isPhotoFigcaption: false,
+  islazyloadPlugin: false,
+  isAnchor: false,
+  percent: {
+    toc: true,
+    rightside: true,
+  },
+  autoDarkmode: true
+}</script><script id="config-diff">var GLOBAL_CONFIG_SITE = {
+  title: 'CS61C 13：单周期控制信号、译码与无副作用路径',
+  isHighlightShrink: false,
+  isToc: true,
+  pageType: 'post'
+}</script><link href="/self/btf.css" rel="stylesheet"><link href="/self/base.css" rel="stylesheet"><link href="/self/redesign.css" rel="stylesheet"><link href="/self/contact-popup.css" rel="stylesheet"><link href="/self/elegant-code.css" rel="stylesheet"><link href="/self/line-pages.css" rel="stylesheet"><script src="https://cdn.jsdelivr.net/npm/jquery@3.6.0/dist/jquery.min.js"></script><link rel="alternate" href="/atom.xml" title="HespethornのBlog" type="application/atom+xml">
+</head><body><div id="web_bg" style="background-color: #edf2ec;"></div><div id="sidebar"><div id="menu-mask"></div><div id="sidebar-menus"><div class="avatar-img text-center"><img src="https://hespethorn.github.io/img/butterfly-icon.png" onerror="this.onerror=null;this.src='/img/avatar-chibi.png'" alt="avatar"/ loading='lazy'></div><div class="site-data text-center"><a href="/archives/"><div class="headline">文章</div><div class="length-num">908</div></a><a href="/tags/"><div class="headline">标签</div><div class="length-num">1119</div></a><a href="/categories/"><div class="headline">分类</div><div class="length-num">50</div></a></div><div class="menus_items"><div class="menus_item"><a class="site-page" href="/"><i class="fa-fw fas fa-home"></i><span> 首页</span></a></div><div class="menus_item"><a class="site-page" href="/categories/"><i class="fa-fw fas fa-layer-group"></i><span> 目录</span></a></div><div class="menus_item"><a class="site-page" href="/archives/"><i class="fa-fw fas fa-file-lines"></i><span> 归档</span></a></div><div class="menus_item"><a class="site-page" href="/tags/"><i class="fa-fw fas fa-tags"></i><span> 标签</span></a></div><div class="menus_item"><a class="site-page" href="/about/"><i class="fa-fw fas fa-user"></i><span> 关于</span></a></div><div class="menus_item"><a class="site-page" href="/portfolio/"><i class="fa-fw fas fa-id-card"></i><span> 个人主页</span></a></div><div class="menus_item"><span class="site-page group"><i class="fa-fw fas fa-envelope"></i><span> 家书</span><i class="fas fa-chevron-down"></i></span><ul class="menus_item_child"><li><a class="site-page child" href="/posts/FamilyProse/"><i class="fa-fw fas fa-book"></i><span> 父亲的与子书</span></a></li><li><a class="site-page child" href="/posts/LoveDays/"><i class="fa-fw fas fa-heart"></i><span> 给女友的情书</span></a></li></ul></div></div></div></div><div class="post" id="body-wrap"><header class="post-bg" id="page-header" style="background-image: url(/img/hero-fuhua.jpg);"><nav id="nav"><span id="blog-info"><a class="nav-site-title" href="/"><img class="site-icon" src="/img/chibi-2.png" alt="Logo" loading='lazy'><span class="site-name">HespethornのBlog</span></a><a class="nav-page-title" href="/"><span class="site-name">CS61C 13：单周期控制信号、译码与无副作用路径</span></a></span><div id="menus"><div id="search-button"><span class="site-page social-icon search"><i class="fas fa-search fa-fw"></i><span> 搜索</span></span></div><div class="menus_items"><div class="menus_item"><a class="site-page" href="/"><i class="fa-fw fas fa-home"></i><span> 首页</span></a></div><div class="menus_item"><a class="site-page" href="/categories/"><i class="fa-fw fas fa-layer-group"></i><span> 目录</span></a></div><div class="menus_item"><a class="site-page" href="/archives/"><i class="fa-fw fas fa-file-lines"></i><span> 归档</span></a></div><div class="menus_item"><a class="site-page" href="/tags/"><i class="fa-fw fas fa-tags"></i><span> 标签</span></a></div><div class="menus_item"><a class="site-page" href="/about/"><i class="fa-fw fas fa-user"></i><span> 关于</span></a></div><div class="menus_item"><a class="site-page" href="/portfolio/"><i class="fa-fw fas fa-id-card"></i><span> 个人主页</span></a></div><div class="menus_item"><span class="site-page group"><i class="fa-fw fas fa-envelope"></i><span> 家书</span><i class="fas fa-chevron-down"></i></span><ul class="menus_item_child"><li><a class="site-page child" href="/posts/FamilyProse/"><i class="fa-fw fas fa-book"></i><span> 父亲的与子书</span></a></li><li><a class="site-page child" href="/posts/LoveDays/"><i class="fa-fw fas fa-heart"></i><span> 给女友的情书</span></a></li></ul></div></div><div id="toggle-menu"><span class="site-page"><i class="fas fa-bars fa-fw"></i></span></div></div></nav><div class="hero-corner-mask"></div><div id="post-info"><h1 class="post-title">CS61C 13：单周期控制信号、译码与无副作用路径</h1><div id="post-meta"><div class="meta-firstline"><span class="post-meta-date"><i class="fa-fw post-meta-icon far fa-calendar-alt"></i><span class="post-meta-label">发表于</span><time datetime="2025-05-11T16:00:00.000Z" title="发表于 2025-05-12 00:00:00">2025-05-12</time></span><span class="post-meta-categories"><span class="post-meta-separator">|</span><i class="fas fa-inbox fa-fw post-meta-icon"></i><a class="post-meta-categories" href="/categories/CS-Fundamentals/">CS-Fundamentals</a><i class="fas fa-angle-right post-meta-separator"></i><i class="fas fa-inbox fa-fw post-meta-icon"></i><a class="post-meta-categories" href="/categories/CS-Fundamentals/CS61C/">CS61C</a></span></div><div class="meta-secondline"><span class="post-meta-separator">|</span><span class="post-meta-wordcount"><i class="far fa-file-word fa-fw post-meta-icon"></i><span class="post-meta-label">总字数:</span><span class="word-count">2.9k</span><span class="post-meta-separator">|</span><i class="far fa-clock fa-fw post-meta-icon"></i><span class="post-meta-label">阅读时长:</span><span>10分钟</span></span></div></div></div></header><main class="layout" id="content-inner"><div id="post"><article class="container post-content" id="article-container"><h2 id="一、控制引入"><a href="#一、控制引入" class="headerlink" title="一、控制引入"></a>一、控制引入</h2><p>同一套数据通路要服务不同指令，真正区分操作的是控制信号。<code>lw</code> 要打开寄存器写使能和内存读，<code>sw</code> 要打开内存写使能却必须关闭寄存器写，<code>beq</code> 既不写寄存器也不写内存，只可能影响下一条 PC。控制逻辑若漏关某个使能，就会出现「普通加法顺带改了内存」这类架构级错误。</p>
+<p><strong>控制信号的本质是给每条组合通路加一道写使能闸门：它不计算数据，却决定哪些状态变化在架构上可见。</strong></p>
+<p>因此控制不是数据通路之外的附属细节，而是 ISA 语义在硬件里的另一半实现。数据通路提供「可能发生什么」，控制信号决定「这一次允许发生什么」。</p>
+<h2 id="二、指令字段"><a href="#二、指令字段" class="headerlink" title="二、指令字段"></a>二、指令字段</h2><p>RV32I 指令字固定 32 位，字段位置由指令格式决定。译码器首先按位域切出 opcode、funct3 与 funct7，再据此查表生成控制集合：</p>
+<p><span class="katex-display"><span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.8889em;vertical-align:-0.1944em;"></span><span class="mord"><span class="mord mathrm">opcode</span></span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.8889em;vertical-align:-0.1944em;"></span><span class="mord mathnormal" style="margin-right:0.02691em;">w</span><span class="mspace"> </span><span class="mord">&amp;</span><span class="mspace"> </span><span class="mord">0</span><span class="mord text"><span class="mord">x</span></span><span class="mord">7</span><span class="mord text"><span class="mord">f</span></span><span class="mpunct">,</span><span class="mspace" style="margin-right:1em;"></span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mord"><span class="mord mathrm">funct3</span></span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:1em;vertical-align:-0.25em;"></span><span class="mopen">(</span><span class="mord mathnormal" style="margin-right:0.02691em;">w</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">≫</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:1em;vertical-align:-0.25em;"></span><span class="mord">12</span><span class="mclose">)</span><span class="mspace"> </span><span class="mord">&amp;</span><span class="mspace"> </span><span class="mord">7</span><span class="mpunct">,</span><span class="mspace" style="margin-right:1em;"></span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mord"><span class="mord mathrm">funct7</span></span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:1em;vertical-align:-0.25em;"></span><span class="mopen">(</span><span class="mord mathnormal" style="margin-right:0.02691em;">w</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">≫</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:1em;vertical-align:-0.25em;"></span><span class="mord">25</span><span class="mclose">)</span><span class="mspace"> </span><span class="mord">&amp;</span><span class="mspace"> </span><span class="mord">0</span><span class="mord text"><span class="mord">x</span></span><span class="mord">7</span><span class="mord text"><span class="mord">f</span></span></span></span></span></span></p>
+<p>其中 <span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.4306em;"></span><span class="mord mathnormal" style="margin-right:0.02691em;">w</span></span></span></span> 是 32 位指令字，<span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.6944em;"></span><span class="mord">&amp;</span></span></span></span> 是按位与，<span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.5782em;vertical-align:-0.0391em;"></span><span class="mrel">≫</span></span></span></span> 是逻辑右移。opcode 占低 7 位，给出指令的大类；funct3 占 3 位，在同一大类下区分具体操作；funct7 占高 7 位，进一步区分 R 型运算（例如 <code>add</code> 与 <code>sub</code> 同为 opcode <code>0x33</code>、funct3 <code>0</code>，只靠 funct7 的 <code>0x00</code> 与 <code>0x20</code> 区分）。</p>
+<table>
+<thead>
+<tr>
+<th>字段</th>
+<th>位区间</th>
+<th align="right">位数</th>
+<th>作用</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>opcode</td>
+<td><code>[6:0]</code></td>
+<td align="right">7</td>
+<td>指令大类，主译码的第一级索引</td>
+</tr>
+<tr>
+<td>rd</td>
+<td><code>[11:7]</code></td>
+<td align="right">5</td>
+<td>目的寄存器编号</td>
+</tr>
+<tr>
+<td>funct3</td>
+<td><code>[14:12]</code></td>
+<td align="right">3</td>
+<td>同大类下的操作&#x2F;访存宽度细分</td>
+</tr>
+<tr>
+<td>rs1</td>
+<td><code>[19:15]</code></td>
+<td align="right">5</td>
+<td>第一源寄存器编号</td>
+</tr>
+<tr>
+<td>rs2</td>
+<td><code>[24:20]</code></td>
+<td align="right">5</td>
+<td>第二源寄存器编号或 store 源数据</td>
+</tr>
+<tr>
+<td>funct7</td>
+<td><code>[31:25]</code></td>
+<td align="right">7</td>
+<td>R 型运算的进一步细分</td>
+</tr>
+</tbody></table>
+<p>只看 opcode 远远不够：R 型与 I 型可能共享部分编码空间，而 <code>0x33</code> 下的 <code>add</code>、<code>sub</code>、<code>sll</code>、<code>xor</code> 等全部要靠 funct3 与 funct7 联合判定。主译码器与具体 ALU 译码器常进一步分开，前者产出 <code>ALUOp</code> 这类粗粒度控制，后者结合 funct 字段定出具体操作，避免用一张覆盖全部组合的巨大真值表直接布线。</p>
+<div><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 680 280" width="100%" font-family="system-ui, sans-serif"> <rect width="680" height="280" rx="12" fill="#f7f9fc"/> <text x="340" y="27" text-anchor="middle" font-size="17" font-weight="bold" fill="#1f2933">从指令字到控制信号的译码链路</text> <rect x="30" y="50" width="620" height="44" rx="6" fill="#dbeafe"/> <text x="90" y="77" text-anchor="middle" font-size="13" fill="#1f2933">funct7</text> <text x="230" y="77" text-anchor="middle" font-size="13" fill="#1f2933">rs2</text> <text x="350" y="77" text-anchor="middle" font-size="13" fill="#1f2933">rs1</text> <text x="450" y="77" text-anchor="middle" font-size="13" fill="#1f2933">funct3</text> <text x="560" y="77" text-anchor="middle" font-size="13" fill="#1f2933">rd</text> <text x="630" y="77" text-anchor="middle" font-size="13" fill="#1f2933">op</text> <line x1="565" y1="94" x2="565" y2="122" stroke="#64748b" stroke-width="2"/> <polygon points="565,129 559,119 571,119" fill="#64748b"/> <line x1="450" y1="94" x2="450" y2="122" stroke="#64748b" stroke-width="2"/> <polygon points="450,129 444,119 456,119" fill="#64748b"/> <line x1="90" y1="94" x2="90" y2="122" stroke="#64748b" stroke-width="2"/> <polygon points="90,129 84,119 96,119" fill="#64748b"/> <rect x="40" y="129" width="180" height="50" rx="6" fill="#fef3c7"/> <text x="130" y="159" text-anchor="middle" font-size="14" fill="#1f2933">主译码器</text> <rect x="300" y="129" width="150" height="50" rx="6" fill="#fef3c7"/> <text x="375" y="159" text-anchor="middle" font-size="14" fill="#1f2933">ALU 译码器</text> <rect x="500" y="129" width="150" height="50" rx="6" fill="#d1fae5"/> <text x="575" y="159" text-anchor="middle" font-size="14" fill="#1f2933">控制集合 C</text> <line x1="220" y1="154" x2="295" y2="154" stroke="#64748b" stroke-width="2"/> <polygon points="302,154 292,149 292,159" fill="#64748b"/> <line x1="450" y1="154" x2="495" y2="154" stroke="#64748b" stroke-width="2"/> <polygon points="502,154 492,149 492,159" fill="#64748b"/> <rect x="30" y="212" width="145" height="44" rx="6" fill="#fed7aa"/> <text x="102" y="239" text-anchor="middle" font-size="13" fill="#1f2933">RegWrite / WB</text> <rect x="190" y="212" width="145" height="44" rx="6" fill="#fed7aa"/> <text x="262" y="239" text-anchor="middle" font-size="13" fill="#1f2933">MemRead / Write</text> <rect x="350" y="212" width="145" height="44" rx="6" fill="#fed7aa"/> <text x="422" y="239" text-anchor="middle" font-size="13" fill="#1f2933">ALUSrc / ALUOp</text> <rect x="510" y="212" width="140" height="44" rx="6" fill="#fed7aa"/> <text x="580" y="239" text-anchor="middle" font-size="13" fill="#1f2933">Branch / PCSrc</text> <line x1="575" y1="179" x2="575" y2="212" stroke="#64748b" stroke-width="2"/> <polygon points="575,212 569,202 581,202" fill="#64748b"/> <text x="340" y="273" text-anchor="middle" font-size="12" fill="#64748b">先按 opcode 分类，再用 funct3/funct7 定位具体操作</text> </svg></div>
+
+
+
+<h2 id="三、控制信号"><a href="#三、控制信号" class="headerlink" title="三、控制信号"></a>三、控制信号</h2><p>把译码结果写成一组布尔量与控制选择，就得到控制集合：</p>
+<p><span class="katex-display"><span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.6833em;"></span><span class="mord mathnormal" style="margin-right:0.07153em;">C</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:1em;vertical-align:-0.25em;"></span><span class="mord mathnormal" style="margin-right:0.03785em;">δ</span><span class="mopen">(</span><span class="mord"><span class="mord mathrm">opcode</span></span><span class="mpunct">,</span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mord"><span class="mord mathrm">funct3</span></span><span class="mpunct">,</span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mord"><span class="mord mathrm">funct7</span></span><span class="mclose">)</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:1em;vertical-align:-0.25em;"></span><span class="mopen">(</span><span class="mord"><span class="mord mathrm">RegWrite</span></span><span class="mpunct">,</span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mord"><span class="mord mathrm">MemRead</span></span><span class="mpunct">,</span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mord"><span class="mord mathrm">MemWrite</span></span><span class="mpunct">,</span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mord"><span class="mord mathrm">ALUSrc</span></span><span class="mpunct">,</span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mord"><span class="mord mathrm">WB</span></span><span class="mpunct">,</span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mord"><span class="mord mathrm">Branch</span></span><span class="mclose">)</span></span></span></span></span></p>
+<p>对本文覆盖的五条指令，简化控制表如下：</p>
+<table>
+<thead>
+<tr>
+<th>简化模式</th>
+<th align="right">RegWrite</th>
+<th align="right">MemRead</th>
+<th align="right">MemWrite</th>
+<th>ALUSrc</th>
+<th>Writeback</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>add</td>
+<td align="right">1</td>
+<td align="right">0</td>
+<td align="right">0</td>
+<td>rs2</td>
+<td>ALU</td>
+</tr>
+<tr>
+<td>addi</td>
+<td align="right">1</td>
+<td align="right">0</td>
+<td align="right">0</td>
+<td>imm</td>
+<td>ALU</td>
+</tr>
+<tr>
+<td>lw</td>
+<td align="right">1</td>
+<td align="right">1</td>
+<td align="right">0</td>
+<td>imm</td>
+<td>MEM</td>
+</tr>
+<tr>
+<td>sw</td>
+<td align="right">0</td>
+<td align="right">0</td>
+<td align="right">1</td>
+<td>imm</td>
+<td>无</td>
+</tr>
+<tr>
+<td>beq</td>
+<td align="right">0</td>
+<td align="right">0</td>
+<td align="right">0</td>
+<td>rs2</td>
+<td>无</td>
+</tr>
+</tbody></table>
+<p>逐列理解这些信号的职责：<code>RegWrite</code> 打开寄存器文件的写端口；<code>MemRead</code>&#x2F;<code>MemWrite</code> 控制数据内存的读写；<code>ALUSrc</code> 选择 ALU 第二输入来自 <code>rs2</code> 还是符号扩展立即数；<code>Writeback</code> 选择写回 <code>rd</code> 的值取自 ALU 输出还是内存读出；<code>Branch</code> 决定是否启用分支比较与 PC 目标选择。</p>
+<p>值得注意的是 <code>sw</code> 同时需要 <code>ALUSrc=imm</code>（用基址加偏移算地址）与 <code>MemWrite=1</code>（把 <code>rs2</code> 的值写到该地址），却必须保持 <code>RegWrite=0</code>。这两组信号看似独立，合起来才构成 store 的完整语义。</p>
+<h3 id="控制项化简"><a href="#控制项化简" class="headerlink" title="控制项化简"></a>控制项化简</h3><p>主译码器的每个输出都可以写成 opcode 与 funct 字段的最小项之和。以本文子集为例，寄存器写使能可表示为：</p>
+<p><span class="katex-display"><span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.8778em;vertical-align:-0.1944em;"></span><span class="mord"><span class="mord mathrm">RegWrite</span></span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:1em;vertical-align:-0.25em;"></span><span class="mopen">(</span><span class="mord"><span class="mord mathrm">op</span></span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:1em;vertical-align:-0.25em;"></span><span class="mord">0</span><span class="mord text"><span class="mord">x</span></span><span class="mord">33</span><span class="mclose">)</span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">∨</span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="base"><span class="strut" style="height:1em;vertical-align:-0.25em;"></span><span class="mopen">(</span><span class="mord"><span class="mord mathrm">op</span></span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:1em;vertical-align:-0.25em;"></span><span class="mord">0</span><span class="mord text"><span class="mord">x</span></span><span class="mord">13</span><span class="mclose">)</span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">∨</span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="base"><span class="strut" style="height:1em;vertical-align:-0.25em;"></span><span class="mopen">(</span><span class="mord"><span class="mord mathrm">op</span></span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:1em;vertical-align:-0.25em;"></span><span class="mord">0</span><span class="mord text"><span class="mord">x</span></span><span class="mord">03</span><span class="mclose">)</span></span></span></span></span></p>
+<p>内存写使能则只对应一条：<code>MemWrite=(op=0x23)∧(funct3=2)</code>。对未在表中出现的指令，综合工具可以把无关项用于化简，但化简的前提仍然是「这些编码不会被误当成有效指令写入状态」。一旦把非法编码也当成无关项随意吸收，就可能让未定义指令意外打开某个写使能。</p>
+<table>
+<thead>
+<tr>
+<th>控制输出</th>
+<th>置 1 的条件（本文子集）</th>
+<th>可安全置 don&#39;t-care 的场合</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>RegWrite</code></td>
+<td>R 型 &#x2F; <code>addi</code> &#x2F; <code>lw</code></td>
+<td>已确定无写回的指令，且无后续观察</td>
+</tr>
+<tr>
+<td><code>MemWrite</code></td>
+<td><code>sw</code></td>
+<td>非 store 指令</td>
+</tr>
+<tr>
+<td><code>MemRead</code></td>
+<td><code>lw</code></td>
+<td>非 load 指令</td>
+</tr>
+<tr>
+<td><code>ALUSrc</code></td>
+<td><code>addi</code> &#x2F; <code>lw</code> &#x2F; <code>sw</code></td>
+<td>不使用 ALU 第二输入的指令</td>
+</tr>
+</tbody></table>
+<h2 id="四、无副作用路径"><a href="#四、无副作用路径" class="headerlink" title="四、无副作用路径"></a>四、无副作用路径</h2><p>架构状态只有少数几处：寄存器文件、数据内存与 PC。每条指令在周期末对它们的更新，可以统一写成带使能的条件赋值：</p>
+<p><span class="katex-display"><span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:1.0713em;vertical-align:-0.25em;"></span><span class="mord mathnormal" style="margin-right:0.00773em;">R</span><span class="mopen">[</span><span class="mord"><span class="mord mathrm">rd</span></span><span class="mclose"><span class="mclose">]</span><span class="msupsub"><span class="vlist-t"><span class="vlist-r"><span class="vlist" style="height:0.8213em;"><span style="top:-3.113em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord mtight">+</span></span></span></span></span></span></span></span></span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.8889em;vertical-align:-0.1944em;"></span><span class="mord"><span class="mord mathrm">RegWrite</span></span><span class="mspace"> </span><span class="mclose">?</span><span class="mspace"> </span><span class="mord"><span class="mord mathrm">WB</span></span><span class="mspace"> </span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">:</span><span class="mspace"> </span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:1.0713em;vertical-align:-0.25em;"></span><span class="mord mathnormal" style="margin-right:0.00773em;">R</span><span class="mopen">[</span><span class="mord"><span class="mord mathrm">rd</span></span><span class="mclose">]</span><span class="mpunct">,</span><span class="mspace" style="margin-right:2em;"></span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mord mathnormal" style="margin-right:0.10903em;">M</span><span class="mopen">[</span><span class="mord"><span class="mord mathrm">addr</span></span><span class="mclose"><span class="mclose">]</span><span class="msupsub"><span class="vlist-t"><span class="vlist-r"><span class="vlist" style="height:0.8213em;"><span style="top:-3.113em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord mtight">+</span></span></span></span></span></span></span></span></span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:1em;vertical-align:-0.25em;"></span><span class="mord"><span class="mord mathrm">MemWrite</span></span><span class="mspace"> </span><span class="mclose">?</span><span class="mspace"> </span><span class="mord mathnormal" style="margin-right:0.00773em;">R</span><span class="mopen">[</span><span class="mord"><span class="mord mathrm">rs2</span></span><span class="mclose">]</span><span class="mspace"> </span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">:</span><span class="mspace"> </span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:1em;vertical-align:-0.25em;"></span><span class="mord mathnormal" style="margin-right:0.10903em;">M</span><span class="mopen">[</span><span class="mord"><span class="mord mathrm">addr</span></span><span class="mclose">]</span></span></span></span></span></p>
+<p>上标 <span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.6667em;vertical-align:-0.0833em;"></span><span class="mord">+</span></span></span></span> 表示下一周期的状态。当 <code>RegWrite=0</code> 时，寄存器文件的值原样保留；当 <code>MemWrite=0</code> 时，内存内容不变。这正是「无副作用」在控制层面的精确含义：组合电路里可能算出了某个值，但因为使能闸门关闭，它不会落入任何架构可见的存储。</p>
+<table>
+<thead>
+<tr>
+<th>指令</th>
+<th>寄存器文件</th>
+<th>数据内存</th>
+<th>PC</th>
+<th>关键关闭项</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>add</code> &#x2F; <code>addi</code></td>
+<td>写 <code>rd</code></td>
+<td>不变</td>
+<td><code>PC+4</code></td>
+<td><code>MemWrite=0</code></td>
+</tr>
+<tr>
+<td><code>lw</code></td>
+<td>写 <code>rd</code></td>
+<td>读</td>
+<td><code>PC+4</code></td>
+<td><code>MemWrite=0</code></td>
+</tr>
+<tr>
+<td><code>sw</code></td>
+<td>不变</td>
+<td>写</td>
+<td><code>PC+4</code></td>
+<td><code>RegWrite=0</code></td>
+</tr>
+<tr>
+<td><code>beq</code></td>
+<td>不变</td>
+<td>不变</td>
+<td><code>PC+4</code> 或目标</td>
+<td><code>RegWrite=0</code>、<code>MemWrite=0</code></td>
+</tr>
+</tbody></table>
+<div><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 680 230" width="100%" font-family="system-ui, sans-serif"> <rect width="680" height="230" rx="12" fill="#f7f9fc"/> <text x="340" y="27" text-anchor="middle" font-size="17" font-weight="bold" fill="#1f2933">写使能闸门决定架构状态是否改变</text> <rect x="40" y="52" width="170" height="50" rx="7" fill="#dbeafe"/> <text x="125" y="82" text-anchor="middle" font-size="14" fill="#1f2933">组合计算通路</text> <line x1="210" y1="77" x2="290" y2="77" stroke="#64748b" stroke-width="2"/> <polygon points="297,77 287,72 287,82" fill="#64748b"/> <rect x="297" y="52" width="120" height="50" rx="7" fill="#fef3c7"/> <text x="357" y="82" text-anchor="middle" font-size="14" fill="#1f2933">写使能闸门</text> <line x1="417" y1="77" x2="480" y2="77" stroke="#64748b" stroke-width="2"/> <polygon points="487,77 477,72 477,82" fill="#64748b"/> <rect x="487" y="52" width="155" height="50" rx="7" fill="#d1fae5"/> <text x="564" y="82" text-anchor="middle" font-size="14" fill="#1f2933">架构状态元件</text> <line x1="357" y1="102" x2="357" y2="140" stroke="#dc2626" stroke-width="2"/> <polygon points="357,147 351,137 363,137" fill="#dc2626"/> <rect x="240" y="147" width="235" height="44" rx="6" fill="#fecaca"/> <text x="357" y="174" text-anchor="middle" font-size="13" fill="#1f2933">RegWrite / MemWrite 来自译码器</text> <text x="125" y="140" text-anchor="middle" font-size="13" fill="#475569">值可能已算出</text> <text x="564" y="140" text-anchor="middle" font-size="13" fill="#475569">闸门关闭则不变</text> <text x="340" y="214" text-anchor="middle" font-size="13" fill="#64748b">验证必须同时检查「该变的变了」与「不该变的没变」</text> </svg></div>
+
+
+
+<p>注意「don&#39;t care」不能滥用。某信号只有在没有受它影响的可观察副作用时才可以不关心，比如 <code>sw</code> 时写回选择的值不重要，前提是确实关闭 <code>RegWrite</code>。若指令非法，不能仅仅随机沿用上一条指令的控制状态；真实实现应在适当阶段触发异常或其它架构规定行为，教学模型则可主动拒绝执行。把非法指令的控制线留成任意值，会让未知编码产生不可预期的写入，这正是控制逻辑必须显式覆盖全部编码空间的原因。</p>
+<h2 id="五、分支比较"><a href="#五、分支比较" class="headerlink" title="五、分支比较"></a>五、分支比较</h2><p>BEQ 比较两寄存器相等后选择正常 <code>PC+4</code> 或目标 <code>PC+偏移</code>：</p>
+<p><span class="katex-display"><span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.8446em;"></span><span class="mord"><span class="mord"><span class="mord mathrm">PC</span></span><span class="msupsub"><span class="vlist-t"><span class="vlist-r"><span class="vlist" style="height:0.8446em;"><span style="top:-3.1362em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord mtight">+</span></span></span></span></span></span></span></span></span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:1.2em;vertical-align:-0.35em;"></span><span class="mopen"><span class="delimsizing size1">(</span></span><span class="mord"><span class="mord mathrm">Branch</span></span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">∧</span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="base"><span class="strut" style="height:1.2em;vertical-align:-0.35em;"></span><span class="mord"><span class="mord mathrm">cond</span></span><span class="mclose"><span class="delimsizing size1">)</span></span><span class="mspace"> </span><span class="mclose">?</span><span class="mspace"> </span><span class="mord"><span class="mord mathrm">PC</span></span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">+</span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="base"><span class="strut" style="height:1em;vertical-align:-0.25em;"></span><span class="mord"><span class="mord mathrm">SExt</span></span><span class="mopen">(</span><span class="mord"><span class="mord mathrm">imm</span></span><span class="mclose">)</span><span class="mspace"> </span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">:</span><span class="mspace"> </span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.7667em;vertical-align:-0.0833em;"></span><span class="mord"><span class="mord mathrm">PC</span></span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">+</span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="base"><span class="strut" style="height:0.6444em;"></span><span class="mord">4</span></span></span></span></span></p>
+<p>其中 <span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.6944em;"></span><span class="mord"><span class="mord mathrm">cond</span></span></span></span></span> 是比较器给出的条件，对 <code>beq</code> 就是 <span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:1em;vertical-align:-0.25em;"></span><span class="mord mathnormal" style="margin-right:0.00773em;">R</span><span class="mopen">[</span><span class="mord"><span class="mord mathrm">rs1</span></span><span class="mclose">]</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:1em;vertical-align:-0.25em;"></span><span class="mord mathnormal" style="margin-right:0.00773em;">R</span><span class="mopen">[</span><span class="mord"><span class="mord mathrm">rs2</span></span><span class="mclose">]</span></span></span></span>。一般的 BLT&#x2F;BLTU 还需要控制有符号&#x2F;无符号比较，BGE&#x2F;BGEU 则进一步涉及大于等于的取反条件。</p>
+<table>
+<thead>
+<tr>
+<th>指令</th>
+<th>比较条件</th>
+<th>有符号性</th>
+<th>比较器输出</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>beq</code></td>
+<td><span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:1em;vertical-align:-0.25em;"></span><span class="mord mathnormal" style="margin-right:0.00773em;">R</span><span class="mopen">[</span><span class="mord"><span class="mord mathrm">rs1</span></span><span class="mclose">]</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:1em;vertical-align:-0.25em;"></span><span class="mord mathnormal" style="margin-right:0.00773em;">R</span><span class="mopen">[</span><span class="mord"><span class="mord mathrm">rs2</span></span><span class="mclose">]</span></span></span></span></td>
+<td>无关</td>
+<td>相等信号</td>
+</tr>
+<tr>
+<td><code>bne</code></td>
+<td><span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:1em;vertical-align:-0.25em;"></span><span class="mord mathnormal" style="margin-right:0.00773em;">R</span><span class="mopen">[</span><span class="mord"><span class="mord mathrm">rs1</span></span><span class="mclose">]</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel"><span class="mrel"><span class="mord vbox"><span class="thinbox"><span class="rlap"><span class="strut" style="height:0.8889em;vertical-align:-0.1944em;"></span><span class="inner"><span class="mord"><span class="mrel"></span></span></span><span class="fix"></span></span></span></span></span><span class="mrel">=</span></span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:1em;vertical-align:-0.25em;"></span><span class="mord mathnormal" style="margin-right:0.00773em;">R</span><span class="mopen">[</span><span class="mord"><span class="mord mathrm">rs2</span></span><span class="mclose">]</span></span></span></span></td>
+<td>无关</td>
+<td>相等信号取反</td>
+</tr>
+<tr>
+<td><code>blt</code></td>
+<td><span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:1em;vertical-align:-0.25em;"></span><span class="mord mathnormal" style="margin-right:0.00773em;">R</span><span class="mopen">[</span><span class="mord"><span class="mord mathrm">rs1</span></span><span class="mclose">]</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">&lt;</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:1em;vertical-align:-0.25em;"></span><span class="mord mathnormal" style="margin-right:0.00773em;">R</span><span class="mopen">[</span><span class="mord"><span class="mord mathrm">rs2</span></span><span class="mclose">]</span></span></span></span></td>
+<td>有符号</td>
+<td>小于信号</td>
+</tr>
+<tr>
+<td><code>bltu</code></td>
+<td><span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:1em;vertical-align:-0.25em;"></span><span class="mord mathnormal" style="margin-right:0.00773em;">R</span><span class="mopen">[</span><span class="mord"><span class="mord mathrm">rs1</span></span><span class="mclose">]</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel"><span class="mrel">&lt;</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.1514em;"><span style="top:-2.55em;margin-left:0em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord mathnormal mtight">u</span></span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:1em;vertical-align:-0.25em;"></span><span class="mord mathnormal" style="margin-right:0.00773em;">R</span><span class="mopen">[</span><span class="mord"><span class="mord mathrm">rs2</span></span><span class="mclose">]</span></span></span></span></td>
+<td>无符号</td>
+<td>借位信号</td>
+</tr>
+<tr>
+<td><code>bge</code> &#x2F; <code>bgeu</code></td>
+<td>相应的大于等于</td>
+<td>有符号 &#x2F; 无符号</td>
+<td>小于信号取反</td>
+</tr>
+</tbody></table>
+<p>并不是 ALU 产生任意标志就可统一覆盖所有类型，必须核对指令语义。同一对位模式按有符号与无符号解释可能得出相反的大小关系，因此比较器需要受 <code>Unsigned</code> 一类的控制信号支配，而不能把「小于」当作单一标志来读。</p>
+<h2 id="六、实测核验"><a href="#六、实测核验" class="headerlink" title="六、实测核验"></a>六、实测核验</h2><p>教学解码只覆盖 <code>add</code>&#x2F;<code>addi</code>&#x2F;<code>lw</code>&#x2F;<code>sw</code>&#x2F;<code>beq</code>，把 <code>funct3</code> 或 <code>funct7</code> 非预期值视为不支持，而不是默许为 <code>add</code>。示例使用真实 RV32I 编码字段，故意加入不支持的 SLL 指令和错误 opcode 作为负例，但没有执行机器码。</p>
+<p>保存为 <code>example.py</code> 后运行。以下为本次 Linux x86-64 环境实际输出；示例为本课程博客的独立教学验证，不是课程项目答案。</p>
+<figure class="highlight python"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br><span class="line">18</span><br><span class="line">19</span><br></pre></td><td class="code"><pre><span class="line"><span class="keyword">def</span> <span class="title function_">decode</span>(<span class="params">w</span>):</span><br><span class="line">    opcode=w&amp;<span class="number">0x7f</span>;f3=(w&gt;&gt;<span class="number">12</span>)&amp;<span class="number">7</span>;f7=(w&gt;&gt;<span class="number">25</span>)&amp;<span class="number">0x7f</span></span><br><span class="line">    <span class="keyword">if</span> opcode==<span class="number">0x33</span> <span class="keyword">and</span> f3==<span class="number">0</span> <span class="keyword">and</span> f7==<span class="number">0</span>:<span class="keyword">return</span> <span class="string">&#x27;add&#x27;</span>,(<span class="number">1</span>,<span class="number">0</span>,<span class="number">0</span>,<span class="string">&#x27;reg&#x27;</span>,<span class="string">&#x27;alu&#x27;</span>)</span><br><span class="line">    <span class="keyword">if</span> opcode==<span class="number">0x13</span> <span class="keyword">and</span> f3==<span class="number">0</span>:<span class="keyword">return</span> <span class="string">&#x27;addi&#x27;</span>,(<span class="number">1</span>,<span class="number">0</span>,<span class="number">0</span>,<span class="string">&#x27;imm&#x27;</span>,<span class="string">&#x27;alu&#x27;</span>)</span><br><span class="line">    <span class="keyword">if</span> opcode==<span class="number">0x03</span> <span class="keyword">and</span> f3==<span class="number">2</span>:<span class="keyword">return</span> <span class="string">&#x27;lw&#x27;</span>,(<span class="number">1</span>,<span class="number">1</span>,<span class="number">0</span>,<span class="string">&#x27;imm&#x27;</span>,<span class="string">&#x27;mem&#x27;</span>)</span><br><span class="line">    <span class="keyword">if</span> opcode==<span class="number">0x23</span> <span class="keyword">and</span> f3==<span class="number">2</span>:<span class="keyword">return</span> <span class="string">&#x27;sw&#x27;</span>,(<span class="number">0</span>,<span class="number">0</span>,<span class="number">1</span>,<span class="string">&#x27;imm&#x27;</span>,<span class="string">&#x27;none&#x27;</span>)</span><br><span class="line">    <span class="keyword">if</span> opcode==<span class="number">0x63</span> <span class="keyword">and</span> f3==<span class="number">0</span>:<span class="keyword">return</span> <span class="string">&#x27;beq&#x27;</span>,(<span class="number">0</span>,<span class="number">0</span>,<span class="number">0</span>,<span class="string">&#x27;reg&#x27;</span>,<span class="string">&#x27;none&#x27;</span>)</span><br><span class="line">    <span class="keyword">raise</span> ValueError(<span class="string">&#x27;unsupported instruction&#x27;</span>)</span><br><span class="line">words=[<span class="number">0x002082b3</span>,<span class="number">0x00408293</span>,<span class="number">0x0000a283</span>,<span class="number">0x0050a023</span>,<span class="number">0x00208063</span>]</span><br><span class="line"><span class="keyword">for</span> word <span class="keyword">in</span> words:</span><br><span class="line">    n,c=decode(word)</span><br><span class="line">    rw,mr,mw,src,wb=c</span><br><span class="line">    <span class="built_in">print</span>(n,rw,mr,mw,src,wb)</span><br><span class="line">    <span class="keyword">assert</span> <span class="keyword">not</span> (mw <span class="keyword">and</span> rw)</span><br><span class="line">    <span class="keyword">assert</span> (n==<span class="string">&#x27;lw&#x27;</span>)==<span class="built_in">bool</span>(mr)</span><br><span class="line"><span class="keyword">for</span> word <span class="keyword">in</span> [<span class="number">0x002092b3</span>,<span class="number">0xffffffff</span>]:</span><br><span class="line">    <span class="keyword">try</span>: decode(word)</span><br><span class="line">    <span class="keyword">except</span> ValueError: <span class="built_in">print</span>(<span class="string">f&#x27;<span class="subst">&#123;word:08x&#125;</span> rejected&#x27;</span>)</span><br><span class="line">    <span class="keyword">else</span>: <span class="keyword">raise</span> AssertionError(<span class="string">&#x27;unexpected accept&#x27;</span>)</span><br></pre></td></tr></table></figure>
+
+<figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">python3 example.py</span><br></pre></td></tr></table></figure>
+
+<h3 id="实测输出"><a href="#实测输出" class="headerlink" title="实测输出"></a>实测输出</h3><figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br></pre></td><td class="code"><pre><span class="line">add 1 0 0 reg alu</span><br><span class="line">addi 1 0 0 imm alu</span><br><span class="line">lw 1 1 0 imm mem</span><br><span class="line">sw 0 0 1 imm none</span><br><span class="line">beq 0 0 0 reg none</span><br><span class="line">002092b3 rejected</span><br><span class="line">ffffffff rejected</span><br></pre></td></tr></table></figure>
+
+<p>逐项对照控制真值表核验：</p>
+<table>
+<thead>
+<tr>
+<th>验证项目</th>
+<th>实际结果</th>
+<th>依据</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>add</code> &#x2F; <code>addi</code> 的控制集合</td>
+<td><code>1 0 0 … alu</code></td>
+<td>只写寄存器，不访存，写回取 ALU</td>
+</tr>
+<tr>
+<td><code>lw</code> 的 <code>RegWrite</code> 与 <code>MemRead</code></td>
+<td>1 &#x2F; 1</td>
+<td>读内存后写回 <code>rd</code>，<code>MemWrite=0</code></td>
+</tr>
+<tr>
+<td><code>sw</code> 的 <code>RegWrite</code> 与 <code>MemWrite</code></td>
+<td>0 &#x2F; 1</td>
+<td>独占内存写，<code>Writeback=none</code></td>
+</tr>
+<tr>
+<td><code>beq</code> 的全部写使能</td>
+<td>全 0</td>
+<td>分支不改变寄存器与内存</td>
+</tr>
+<tr>
+<td><code>assert not (mw and rw)</code></td>
+<td>全部通过</td>
+<td>该子集内寄存器写与内存写互斥</td>
+</tr>
+<tr>
+<td><code>002092b3</code> 与 <code>ffffffff</code></td>
+<td><code>rejected</code></td>
+<td>前者是未实现的 SLL，后者 opcode 非法</td>
+</tr>
+</tbody></table>
+<p>控制表结果分别符合算术写回、读取写回、独占内存写以及分支不写回的规定。负例 SLL 是合法 RV32I 指令但不在这个模型支持的子集中；模型的拒绝只表示未实现，不能误称真实硬件应将 SLL 判为非法。</p>
+<h2 id="七、工程边界"><a href="#七、工程边界" class="headerlink" title="七、工程边界"></a>七、工程边界</h2><p>建立控制真值表时，先查每个 opcode，然后检查 funct3&#x2F;funct7 区分；验证应同时包含正例（需要变化的状态确实变化）与反例（不相关状态没有被改变）。把这套方法用到更广的场景，有几处边界需要说清。</p>
+<table>
+<thead>
+<tr>
+<th>易错判断</th>
+<th>更准确的说法</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>只检查功能输出是否正确</td>
+<td>还要检查非目标状态（寄存器、内存、PC）未被修改</td>
+</tr>
+<tr>
+<td>对 funct 字段只看 opcode</td>
+<td>R 型与 I 型同 opcode 下还有许多不同操作，须联合 funct3&#x2F;funct7</td>
+</tr>
+<tr>
+<td>把未实现等同于 ISA 非法</td>
+<td>教学子集可拒绝合法但未覆盖的指令，真实硬件仍须按 ISA 执行或陷入</td>
+</tr>
+<tr>
+<td>任意信号都可当作 don&#39;t care</td>
+<td>仅在没有任何可达的副作用时才能不关心，前提是对应写使能确已关闭</td>
+</tr>
+<tr>
+<td>非法指令沿用上一条控制线即可</td>
+<td>未知编码应触发异常或架构规定行为，不能听任残留控制状态写入</td>
+</tr>
+</tbody></table>
+<p>在真实核里，控制逻辑还必须覆盖压缩指令、CSR 访问、中断与异常优先级等情形，译码往往分布在多个阶段并受流水线暂停与冲刷信号调制。教学子集把这些复杂度剥离，留下的核心判断不变：先由指令字段唯一确定控制集合，再用写使能闸门把「不该发生的副作用」挡在架构状态之外。</p>
+<p><strong>验证控制逻辑的关键是同时证明正例与反例：功能值正确只说明算对了，非目标状态不变才说明没有越权写入。</strong></p>
+<hr>
+<p><strong>相关阅读</strong>：</p>
+<ul>
+<li><a href="/posts/c61c0112/">CS61C 12：RISC-V 单周期数据通路</a></li>
+<li><a href="/posts/c61c0114/">CS61C 14：五级流水线、数据与控制冒险</a></li>
+<li><a href="/posts/c61c0108/">CS61C 08：RISC-V 指令编码与立即数重建</a></li>
+</ul>
+</article><div class="post-copyright"><div class="post-copyright__author"><span class="post-copyright-meta"><i class="fas fa-circle-user fa-fw"></i>文章作者: </span><span class="post-copyright-info"><a href="https://Hespethorn.github.io/">Hespethorn</a></span></div><div class="post-copyright__type"><span class="post-copyright-meta"><i class="fas fa-square-arrow-up-right fa-fw"></i>文章链接: </span><span class="post-copyright-info"><a href="https://hespethorn.github.io/posts/c61c0113/">https://hespethorn.github.io/posts/c61c0113/</a></span></div><div class="post-copyright__notice"><span class="post-copyright-meta"><i class="fas fa-circle-exclamation fa-fw"></i>版权声明: </span><span class="post-copyright-info">本博客所有文章除特别声明外，均采用 <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/" rel="external nofollow noreferrer" target="_blank">CC BY-NC-SA 4.0</a> 许可协议。转载请注明来源 <a href="https://Hespethorn.github.io" target="_blank">HespethornのBlog</a>！</span></div></div><div class="tag_share"><div class="post-meta__tag-list"><a class="post-meta__tags" href="/tags/%E6%9E%B6%E6%9E%84%E8%AE%BE%E8%AE%A1/">架构设计</a><a class="post-meta__tags" href="/tags/%E5%B7%A5%E7%A8%8B%E5%AE%9E%E8%B7%B5/">工程实践</a><a class="post-meta__tags" href="/tags/%E5%8D%95%E5%85%83%E6%B5%8B%E8%AF%95/">单元测试</a><a class="post-meta__tags" href="/tags/RISC-V/">RISC-V</a></div><div class="post-share"><div class="social-share" data-image="https://hespethorn.github.io/img/butterfly-icon.png" data-sites="facebook,twitter,wechat,weibo,qq"></div><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/butterfly-extsrc@1.1.4/sharejs/dist/css/share.min.css" media="print" onload="this.media='all'"><script src="https://cdn.jsdelivr.net/npm/butterfly-extsrc@1.1.4/sharejs/dist/js/social-share.min.js" defer></script></div></div><nav class="pagination-post" id="pagination"><a class="pagination-related is-prev" href="/posts/f77ba2fa/" title="C++/MySQL/Redis 锁机制 - 2"><img class="pagination-art" src="/img/prev-chibi.png" alt="" loading='lazy'><div class="info"><div class="info-1"><div class="info-item-1">上一篇</div><div class="info-item-2">C++/MySQL/Redis 锁机制 - 2</div></div><div class="info-2"><div class="info-item-1">MySQL 锁机制：数据库事务中的数据一致性保障MySQL 作为关系型数据库，其锁机制与事务隔离级别深度绑定，核心解决多事务并发访问时的数据一致性问题（如脏读、不可重复读、幻读）。锁的粒度从 “表级” 到 “行级”，支持乐观锁与悲观锁，适配不同并发场景。 1. 表级锁：粗粒度悲观锁核心定义锁定整个数据表，同一时间...</div></div></div></a><a class="pagination-related is-next" href="/posts/e7a3c1d5/" title="学习风格与时间安排：找到属于你的前端学习节奏"><img class="pagination-art" src="/img/next-chibi.png" alt="" loading='lazy'><div class="info"><div class="info-1"><div class="info-item-1">下一篇</div><div class="info-item-2">学习风格与时间安排：找到属于你的前端学习节奏</div></div><div class="info-2"><div class="info-item-1">一、为什么有人学得快，有人学得累？1.1 同样的教程，不同的效果你可能经历过这种场景：  跟着同一个视频教程，同事一小时就做出了 Demo，你还在回看第 15 分钟 读完一篇技术博客，朋友能复述核心要点，你却只记得&quot;好像讲了 Flexbox&quot; 看了无数 CSS 教程，一写布局还是卡壳  这不是...</div></div></div></a></nav><div class="relatedPosts"><div class="headline"><i class="fas fa-thumbs-up fa-fw"></i><span>相关推荐</span></div><div class="relatedPosts-list"><a class="pagination-related" href="/posts/rn-note-08/" title="软件架构研究中的语义等价与对照公平性"><div class="cover" style="background: var(--default-bg-color)"></div><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2026-12-23</div><div class="info-item-2">软件架构研究中的语义等价与对照公平性</div></div><div class="info-2"><div class="info-item-1">在评价一种新的软件架构时，我们经常会将它与已有实现进行比较。 比较代码规模、运行性能、资源占用以及维护成本，然后尝试判断哪一种方案更加合适。 但在所有比较之前，有一个容易被忽略的问题： 两个被比较的系统，究竟是不是在解决同一个问题？ 如果它们具有不同的功能范围、不同的行为约束，或者提供不同层次的正确性保证，那么直...</div></div></div></a><a class="pagination-related" href="/posts/c61c0112/" title="CS61C 12：RISC-V 单周期数据通路"><div class="cover" style="background: var(--default-bg-color)"></div><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2025-05-08</div><div class="info-item-2">CS61C 12：RISC-V 单周期数据通路</div></div><div class="info-2"><div class="info-item-1">一、单周期引入一条 lw 要做的事很具体：从 32 位指令字里取出 rs1 与立即数，读出基址寄存器的值，算出有效地址，访问数据内存，把读到的字写回 rd。单周期实现让这一整条链在同一个时钟周期里完成，下一条指令在下一个边沿才开始。 这里「单周期」指每条指令从取指到写回都占用恰好一个时钟周期，而不是说处理器里只有...</div></div></div></a><a class="pagination-related" href="/posts/classic-engineering-05/" title="从编译器中间表示谈具身智能的意图表达"><div class="cover" style="background: var(--default-bg-color)"></div><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2026-12-23</div><div class="info-item-2">从编译器中间表示谈具身智能的意图表达</div></div><div class="info-2"><div class="info-item-1">一、意图表达问题语言与执行具身智能（Embodied Intelligence）系统需要把人的目标转换为能够在环境中实施的任务。对于厂区巡检而言，操作人员可能只提出「检查指定工位并生成报告」，而软件必须理解检查对象、所需信息、设备能力以及报告的生成条件。 语言能够省略大量上下文。同一个工位名称可能在不同厂房出现，...</div></div></div></a></div></div></div><div class="aside-content" id="aside-content"><div class="post-rail"><div class="card-widget card-info text-center"><div class="avatar-img"><img src="https://hespethorn.github.io/img/butterfly-icon.png" onerror="this.onerror=null;this.src='/img/avatar-chibi.png'" alt="avatar"/ loading='lazy'></div><div class="author-info-name">Hespethorn</div><div class="site-data"><a href="/archives/"><div class="headline">文章</div><div class="length-num">908</div></a><a href="/tags/"><div class="headline">标签</div><div class="length-num">1119</div></a><a href="/categories/"><div class="headline">分类</div><div class="length-num">50</div></a></div><a id="card-info-btn" target="_blank" rel="noopener external nofollow noreferrer" href="https://github.com/Hespethorn"><i class="fab fa-github"></i><span>GitHub</span></a><div class="card-info-social-icons"><a class="social-icon" href="https://github.com/Hespethorn" rel="external nofollow noreferrer" target="_blank" title="Github"><i class="fa-brands fa-github" style="color: #24292e;"></i></a><a class="social-icon" href="mailto:17362995493@163.com" rel="external nofollow noreferrer" target="_blank" title="Email"><i class="fas fa-envelope" style="color: #007bff;"></i></a><a class="social-icon" href="#wechat" target="_blank" title="微信"><i class="fa-brands fa-weixin" style="color: #07C160;"></i></a><a class="social-icon" href="https://www.zhihu.com/people/96-40-70-62-86" rel="external nofollow noreferrer" target="_blank" title="知乎"><i class="fa-brands fa-zhihu" style="color: #0084FF;"></i></a><a class="social-icon" href="/portfolio/" target="_blank" title="主页"><i class="fas fa-house" style="color: #2f7d6d;"></i></a><a class="social-icon" href="/atom.xml" target="_blank" title="RSS"><i class="fas fa-rss" style="color: #f26522;"></i></a></div></div><div class="card-widget card-announcement"><div class="footer-other" style="display: flex; justify-content: center; align-items: center; gap: 20px;"><a href="/portfolio/" title="周成昕的个人主页"><img class="footer-image" src="/img/fox.jpg" alt="fox" style="border-radius: 50%; transition: transform 0.3s ease; width: 50px; height: 50px;" onmouseover="this.style.transform='scale(1.18)'" onmouseout="this.style.transform='scale(1)'"/ loading='lazy'></a><div class="ecg-icon"><i class="fa-solid fa-heart-pulse"></i></div><script>document.addEventListener('DOMContentLoaded', function() {
+  const heartIcon = document.querySelector('.ecg-icon .fa-heart-pulse');
+  let intervalId;
+
+  // 初始设置为每秒 70 次跳动
+  function setHeartRate(bpm) {
+    const interval = 60000 / bpm;
+    clearInterval(intervalId);
+    heartIcon.style.animation = `pulse ${interval}ms infinite`;
+    intervalId = setInterval(() => {
+      heartIcon.classList.toggle('pulse');
+    }, interval / 2);
+  }
+
+  // 初始心率 80 次/分钟
+  setHeartRate(80);
+
+  // 鼠标移入事件，设置为 100 次/分钟
+  heartIcon.parentElement.addEventListener('mouseover', function() {
+    setHeartRate(100);
+  });
+
+  // 鼠标移出事件，恢复为 70 次/分钟
+  heartIcon.parentElement.addEventListener('mouseout', function() {
+    setHeartRate(80);
+  });
+});
+// 添加关键帧动画
+const style = document.createElement('style');
+style.textContent = `
+  @keyframes pulse {
+    0% { transform: scale(1.5); }
+    50% { transform: scale(1.8); }
+    100% { transform: scale(1.5); }
+  }
+  .fa-heart-pulse {
+    color: red; /* 设置心图标为红色 */
+  }
+  .fa-heart-pulse.pulse {
+    animation: pulse;
+  }
+`;
+document.head.appendChild(style);</script><img class="footer-image" src="/img/ciwei.jpg" alt="ciwei" style="border-radius: 50%; transition: transform 0.3s ease; width: 50px; height: 50px;" onmouseover="this.style.transform='scale(1.18)'" onmouseout="this.style.transform='scale(1)'"/ loading='lazy'></div><!-- 确保显示相爱时间元素--><div class="footer-other" style="display: flex; justify-content: center; align-items: center; gap: 15px;"><div id="love-time" style="text-align: center;" data-love-since="2021-08-08T00:00:00"></div><script>// 起点统一读 _config.butterfly.yml 的 love_since，避免与首页侧栏漂移
+const loveTimeElement = document.getElementById('love-time');
+const startDate = new Date(loveTimeElement.dataset.loveSince || '2021-08-08T00:00:00');
+
+function updateLoveTime() {
+  const now = new Date();
+  const diff = now - startDate;
+
+  const seconds = Math.floor(diff / 1000) % 60;
+  const minutes = Math.floor(diff / (1000 * 60)) % 60;
+  const hours = Math.floor(diff / (1000 * 60 * 60)) % 24;
+  const days = Math.floor(diff / (1000 * 60 * 60 * 24));
+  // 使用 innerHTML 结合 <br> 实现换行
+  loveTimeElement.innerHTML = `情丝初系，相思始长<br>${days} 天 ${hours} 时 ${minutes} 分 ${seconds} 秒`;
+}
+
+// 初始调用
+updateLoveTime();
+// 每秒更新一次
+setInterval(updateLoveTime, 1000);</script></div></div><div class="sticky_layout"><div class="card-widget" id="card-toc"><div class="item-headline"><i class="fas fa-stream"></i><span>目录</span><span class="toc-percentage"></span></div><div class="toc-content is-expand"><ol class="toc"><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%B8%80%E3%80%81%E6%8E%A7%E5%88%B6%E5%BC%95%E5%85%A5"><span class="toc-number">1.</span> <span class="toc-text">一、控制引入</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%BA%8C%E3%80%81%E6%8C%87%E4%BB%A4%E5%AD%97%E6%AE%B5"><span class="toc-number">2.</span> <span class="toc-text">二、指令字段</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%B8%89%E3%80%81%E6%8E%A7%E5%88%B6%E4%BF%A1%E5%8F%B7"><span class="toc-number">3.</span> <span class="toc-text">三、控制信号</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#%E6%8E%A7%E5%88%B6%E9%A1%B9%E5%8C%96%E7%AE%80"><span class="toc-number">3.1.</span> <span class="toc-text">控制项化简</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E5%9B%9B%E3%80%81%E6%97%A0%E5%89%AF%E4%BD%9C%E7%94%A8%E8%B7%AF%E5%BE%84"><span class="toc-number">4.</span> <span class="toc-text">四、无副作用路径</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%BA%94%E3%80%81%E5%88%86%E6%94%AF%E6%AF%94%E8%BE%83"><span class="toc-number">5.</span> <span class="toc-text">五、分支比较</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E5%85%AD%E3%80%81%E5%AE%9E%E6%B5%8B%E6%A0%B8%E9%AA%8C"><span class="toc-number">6.</span> <span class="toc-text">六、实测核验</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#%E5%AE%9E%E6%B5%8B%E8%BE%93%E5%87%BA"><span class="toc-number">6.1.</span> <span class="toc-text">实测输出</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%B8%83%E3%80%81%E5%B7%A5%E7%A8%8B%E8%BE%B9%E7%95%8C"><span class="toc-number">7.</span> <span class="toc-text">七、工程边界</span></a></li></ol></div></div><div class="card-widget card-post-series"><div class="item-headline"><i class="fa-solid fa-layer-group"></i><span>系列文章</span></div><div class="aside-list"><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/c61c0101/" title="CS61C 01：六个大思想与整数的位级表示">CS61C 01：六个大思想与整数的位级表示</a><time datetime="2025-03-30T16:00:00.000Z" title="发表于 2025-03-31 00:00:00">2025-03-31</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/c61c0102/" title="CS61C 02：C 的执行模型、指针、数组与字符串">CS61C 02：C 的执行模型、指针、数组与字符串</a><time datetime="2025-04-02T16:00:00.000Z" title="发表于 2025-04-03 00:00:00">2025-04-03</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/c61c0103/" title="CS61C 03：C 内存管理与对象生命周期">CS61C 03：C 内存管理与对象生命周期</a><time datetime="2025-04-06T16:00:00.000Z" title="发表于 2025-04-07 00:00:00">2025-04-07</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/c61c0104/" title="CS61C 04：泛型与抽象数据类型的 C 实现">CS61C 04：泛型与抽象数据类型的 C 实现</a><time datetime="2025-04-09T16:00:00.000Z" title="发表于 2025-04-10 00:00:00">2025-04-10</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/c61c0105/" title="CS61C 05：IEEE 754 浮点表示、舍入与误差">CS61C 05：IEEE 754 浮点表示、舍入与误差</a><time datetime="2025-04-13T16:00:00.000Z" title="发表于 2025-04-14 00:00:00">2025-04-14</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/c61c0106/" title="CS61C 06：RISC-V 寄存器、指令与内存数据传送">CS61C 06：RISC-V 寄存器、指令与内存数据传送</a><time datetime="2025-04-16T16:00:00.000Z" title="发表于 2025-04-17 00:00:00">2025-04-17</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/c61c0107/" title="CS61C 07：RISC-V 分支、循环与过程调用约定">CS61C 07：RISC-V 分支、循环与过程调用约定</a><time datetime="2025-04-20T16:00:00.000Z" title="发表于 2025-04-21 00:00:00">2025-04-21</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/c61c0108/" title="CS61C 08：RISC-V 指令编码与立即数重建">CS61C 08：RISC-V 指令编码与立即数重建</a><time datetime="2025-04-23T16:00:00.000Z" title="发表于 2025-04-24 00:00:00">2025-04-24</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/c61c0109/" title="CS61C 09：编译、汇编、链接与装载的完整路径">CS61C 09：编译、汇编、链接与装载的完整路径</a><time datetime="2025-04-27T16:00:00.000Z" title="发表于 2025-04-28 00:00:00">2025-04-28</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/c61c0110/" title="CS61C 10：同步数字系统与组合逻辑">CS61C 10：同步数字系统与组合逻辑</a><time datetime="2025-04-30T16:00:00.000Z" title="发表于 2025-05-01 00:00:00">2025-05-01</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/c61c0111/" title="CS61C 11：时序状态、有限状态机与 ALU">CS61C 11：时序状态、有限状态机与 ALU</a><time datetime="2025-05-04T16:00:00.000Z" title="发表于 2025-05-05 00:00:00">2025-05-05</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/c61c0112/" title="CS61C 12：RISC-V 单周期数据通路">CS61C 12：RISC-V 单周期数据通路</a><time datetime="2025-05-07T16:00:00.000Z" title="发表于 2025-05-08 00:00:00">2025-05-08</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/c61c0113/" title="CS61C 13：单周期控制信号、译码与无副作用路径">CS61C 13：单周期控制信号、译码与无副作用路径</a><time datetime="2025-05-11T16:00:00.000Z" title="发表于 2025-05-12 00:00:00">2025-05-12</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/c61c0114/" title="CS61C 14：五级流水线、数据与控制冒险">CS61C 14：五级流水线、数据与控制冒险</a><time datetime="2025-05-14T16:00:00.000Z" title="发表于 2025-05-15 00:00:00">2025-05-15</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/c61c0115/" title="CS61C 15：缓存局部性、平均访问时间与地址拆分">CS61C 15：缓存局部性、平均访问时间与地址拆分</a><time datetime="2025-05-18T16:00:00.000Z" title="发表于 2025-05-19 00:00:00">2025-05-19</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/c61c0116/" title="CS61C 16：组相联、替换策略、写策略与程序局部性">CS61C 16：组相联、替换策略、写策略与程序局部性</a><time datetime="2025-05-21T16:00:00.000Z" title="发表于 2025-05-22 00:00:00">2025-05-22</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/c61c0117/" title="CS61C 17：性能度量、Amdahl 定律与 SIMD">CS61C 17：性能度量、Amdahl 定律与 SIMD</a><time datetime="2025-05-25T16:00:00.000Z" title="发表于 2025-05-26 00:00:00">2025-05-26</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/c61c0118/" title="CS61C 18：线程级并行、共享状态与 MIMD">CS61C 18：线程级并行、共享状态与 MIMD</a><time datetime="2025-05-28T16:00:00.000Z" title="发表于 2025-05-29 00:00:00">2025-05-29</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/c61c0119/" title="CS61C 19：虚拟内存、分页、TLB 与地址转换">CS61C 19：虚拟内存、分页、TLB 与地址转换</a><time datetime="2025-06-01T16:00:00.000Z" title="发表于 2025-06-02 00:00:00">2025-06-02</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/c61c0120/" title="CS61C 20：从指令到系统的综合复盘与后续学习路径">CS61C 20：从指令到系统的综合复盘与后续学习路径</a><time datetime="2025-06-04T16:00:00.000Z" title="发表于 2025-06-05 00:00:00">2025-06-05</time></div></div></div></div><div class="card-widget card-recent-post"><div class="item-headline"><i class="fas fa-history"></i><span>最新文章</span></div><div class="aside-list"><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/classic-engineering-04/" title="从异星工厂谈工业系统的休眠唤醒机制">从异星工厂谈工业系统的休眠唤醒机制</a><time datetime="2026-12-23T16:00:00.000Z" title="发表于 2026-12-24 00:00:00">2026-12-24</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/classic-engineering-05/" title="从编译器中间表示谈具身智能的意图表达">从编译器中间表示谈具身智能的意图表达</a><time datetime="2026-12-22T16:00:00.000Z" title="发表于 2026-12-23 00:00:00">2026-12-23</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/cde-02/" title="不可变数据与状态快照">不可变数据与状态快照</a><time datetime="2026-12-22T16:00:00.000Z" title="发表于 2026-12-23 00:00:00">2026-12-23</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/design-problem-02/" title="经典程序设计与架构 02：缓存与数据库的更新顺序">经典程序设计与架构 02：缓存与数据库的更新顺序</a><time datetime="2026-12-22T16:00:00.000Z" title="发表于 2026-12-23 00:00:00">2026-12-23</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/egar-02/" title="如何利用 GitHub 构建可持久化的科研工作空间">如何利用 GitHub 构建可持久化的科研工作空间</a><time datetime="2026-12-22T16:00:00.000Z" title="发表于 2026-12-23 00:00:00">2026-12-23</time></div></div></div></div></div></div></div></main><footer id="footer"><div id="footer-wrap"><div class="footer-code-wrap"><div class="footer-elegant-code elegant-code" data-elegant-code="data-elegant-code"></div></div></div></footer></div><div id="rightside"><div id="rightside-config-hide"><button id="readmode" type="button" title="阅读模式"><i class="fas fa-book-open"></i></button><button id="darkmode" type="button" title="日间和夜间模式切换"><i class="fas fa-adjust"></i></button><button id="hide-aside-btn" type="button" title="单栏和双栏切换"><i class="fas fa-arrows-alt-h"></i></button></div><div id="rightside-config-show"><button id="rightside-config" type="button" title="设置"><i class="fas fa-cog fa-spin"></i></button><button class="close" id="mobile-toc-button" type="button" title="目录"><i class="fas fa-list-ul"></i></button><a id="to_footer" href="#footer-wrap" title="直达页脚" aria-label="直达页脚"><i class="fas fa-arrow-down"></i></a><button id="go-up" type="button" title="回到顶部"><span class="scroll-percent"></span><i class="fas fa-arrow-up"></i></button></div></div><div><script src="https://cdn.jsdelivr.net/npm/hexo-theme-butterfly@5.3.4/source/js/utils.min.js"></script><script src="https://cdn.jsdelivr.net/npm/hexo-theme-butterfly@5.3.4/source/js/main.min.js"></script><script src="https://cdn.jsdelivr.net/npm/medium-zoom@1.1.0/dist/medium-zoom.min.js"></script><script src="https://cdn.jsdelivr.net/npm/instant.page@5.2.0/instantpage.min.js" type="module"></script><div class="js-pjax"><script>(async () => {
+  const showKatex = () => {
+    document.querySelectorAll('#article-container .katex').forEach(el => el.classList.add('katex-show'))
+  }
+
+  if (!window.katex_js_css) {
+    window.katex_js_css = true
+    await btf.getCSS('https://cdn.jsdelivr.net/npm/katex@0.16.21/dist/katex.min.css')
+    if (false) {
+      await btf.getScript('https://cdn.jsdelivr.net/npm/katex@0.16.21/dist/contrib/copy-tex.min.js')
+    }
+  }
+
+  showKatex()
+})()</script><script>(() => {
+  const runMermaid = ele => {
+    window.loadMermaid = true
+    const theme = document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'default'
+
+    ele.forEach((item, index) => {
+      const mermaidSrc = item.firstElementChild
+      const mermaidThemeConfig = `%%{init:{ 'theme':'${theme}'}}%%\n`
+      const mermaidID = `mermaid-${index}`
+      const mermaidDefinition = mermaidThemeConfig + mermaidSrc.textContent
+
+      const renderFn = mermaid.render(mermaidID, mermaidDefinition)
+      const renderMermaid = svg => {
+        mermaidSrc.insertAdjacentHTML('afterend', svg)
+      }
+
+      // mermaid v9 and v10 compatibility
+      typeof renderFn === 'string' ? renderMermaid(renderFn) : renderFn.then(({ svg }) => renderMermaid(svg))
+    })
+  }
+
+  const codeToMermaid = () => {
+    const codeMermaidEle = document.querySelectorAll('pre > code.mermaid')
+    if (codeMermaidEle.length === 0) return
+
+    codeMermaidEle.forEach(ele => {
+      const preEle = document.createElement('pre')
+      preEle.className = 'mermaid-src'
+      preEle.hidden = true
+      preEle.textContent = ele.textContent
+      const newEle = document.createElement('div')
+      newEle.className = 'mermaid-wrap'
+      newEle.appendChild(preEle)
+      ele.parentNode.replaceWith(newEle)
+    })
+  }
+
+  const loadMermaid = () => {
+    if (true) codeToMermaid()
+    const $mermaid = document.querySelectorAll('#article-container .mermaid-wrap')
+    if ($mermaid.length === 0) return
+
+    const runMermaidFn = () => runMermaid($mermaid)
+    btf.addGlobalFn('themeChange', runMermaidFn, 'mermaid')
+    window.loadMermaid ? runMermaidFn() : btf.getScript('https://cdn.jsdelivr.net/npm/mermaid@11.4.1/dist/mermaid.min.js').then(runMermaidFn)
+  }
+
+  btf.addGlobalFn('encrypt', loadMermaid, 'mermaid')
+  window.pjax ? loadMermaid() : document.addEventListener('DOMContentLoaded', loadMermaid)
+})()</script><script>(() => {
+  const applyThemeDefaultsConfig = theme => {
+    if (theme === 'dark-mode') {
+      Chart.defaults.color = "rgba(255, 255, 255, 0.8)"
+      Chart.defaults.borderColor = "rgba(255, 255, 255, 0.2)"
+      Chart.defaults.scale.ticks.backdropColor = "transparent"
+    } else {
+      Chart.defaults.color = "rgba(0, 0, 0, 0.8)"
+      Chart.defaults.borderColor = "rgba(0, 0, 0, 0.1)"
+      Chart.defaults.scale.ticks.backdropColor = "transparent"
+    }
+  }
+
+  // Recursively traverse the config object and automatically apply theme-specific color schemes
+  const applyThemeConfig = (obj, theme) => {
+    if (typeof obj !== 'object' || obj === null) return
+
+    Object.keys(obj).forEach(key => {
+      const value = obj[key]
+      // If the property is an object and has theme-specific options, apply them
+      if (typeof value === 'object' && value !== null) {
+        if (value[theme]) {
+          obj[key] = value[theme] // Apply the value for the current theme
+        } else {
+          // Recursively process child objects
+          applyThemeConfig(value, theme)
+        }
+      }
+    })
+  }
+
+  const runChartJS = ele => {
+    window.loadChartJS = true
+
+    Array.from(ele).forEach((item, index) => {
+      const chartSrc = item.firstElementChild
+      const chartID = item.getAttribute('data-chartjs-id') || ('chartjs-' + index) // Use custom ID or default ID
+      const width = item.getAttribute('data-width')
+      const existingCanvas = document.getElementById(chartID)
+
+      // If a canvas already exists, remove it to avoid rendering duplicates
+      if (existingCanvas) {
+          existingCanvas.parentNode.remove()
+      }
+
+      const chartDefinition = chartSrc.textContent
+      const canvas = document.createElement('canvas')
+      canvas.id = chartID
+
+      const div = document.createElement('div')
+      div.className = 'chartjs-wrap'
+
+      if (width) {
+        div.style.width = width
+      }
+
+      div.appendChild(canvas)
+      chartSrc.insertAdjacentElement('afterend', div)
+
+      const ctx = document.getElementById(chartID).getContext('2d')
+
+      const config = JSON.parse(chartDefinition)
+
+      const theme = document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark-mode' : 'light-mode'
+
+      // Set default styles (initial setup)
+      applyThemeDefaultsConfig(theme)
+
+      // Automatically traverse the config and apply dual-mode color schemes
+      applyThemeConfig(config, theme)
+
+      new Chart(ctx, config)
+    })
+  }
+
+  const loadChartJS = () => {
+    const chartJSEle = document.querySelectorAll('#article-container .chartjs-container')
+    if (chartJSEle.length === 0) return
+
+    window.loadChartJS ? runChartJS(chartJSEle) : btf.getScript('https://cdn.jsdelivr.net/npm/chart.js@4.4.8/dist/chart.umd.min.js').then(() => runChartJS(chartJSEle))
+  }
+
+  // Listen for theme change events
+  btf.addGlobalFn('themeChange', loadChartJS, 'chartjs')
+  btf.addGlobalFn('encrypt', loadChartJS, 'chartjs')
+
+  window.pjax ? loadChartJS() : document.addEventListener('DOMContentLoaded', loadChartJS)
+})()</script></div><script data-pjax src="/self/link-loader.js"></script><script data-pjax src="/self/bubble-animation.js"></script><script data-pjax src="/self/contact-popup.js"></script><script data-pjax src="/self/elegant-code.js"></script><script data-pjax src="/self/footer-jump.js"></script><script data-pjax src="/self/home-rail-love.js"></script><script data-pjax src="/self/post-rail.js"></script><script src="https://cdn.jsdelivr.net/npm/butterfly-extsrc@1.1.4/dist/activate-power-mode.min.js"></script><script>POWERMODE.colorful = false;
+POWERMODE.shake = false;
+POWERMODE.mobile = false;
+document.body.addEventListener('input', POWERMODE);
+</script><script src="https://cdn.jsdelivr.net/npm/pjax@0.2.8/pjax.min.js"></script><script>(() => {
+  const pjaxSelectors = ["head > title","#config-diff","#body-wrap","#rightside-config-hide","#rightside-config-show",".js-pjax"]
+
+  window.pjax = new Pjax({
+    elements: 'a:not([target="_blank"]):not([href="/portfolio/"])',
+    selectors: pjaxSelectors,
+    cacheBust: false,
+    analytics: true,
+    scrollRestoration: false
+  })
+
+  const triggerPjaxFn = (val) => {
+    if (!val) return
+    Object.values(val).forEach(fn => fn())
+  }
+
+  document.addEventListener('pjax:send', () => {
+    // removeEventListener
+    btf.removeGlobalFnEvent('pjaxSendOnce')
+    btf.removeGlobalFnEvent('themeChange')
+
+    // reset readmode
+    const $bodyClassList = document.body.classList
+    if ($bodyClassList.contains('read-mode')) $bodyClassList.remove('read-mode')
+
+    triggerPjaxFn(window.globalFn.pjaxSend)
+  })
+
+  document.addEventListener('pjax:complete', () => {
+    btf.removeGlobalFnEvent('pjaxCompleteOnce')
+    document.querySelectorAll('script[data-pjax]').forEach(item => {
+      const newScript = document.createElement('script')
+      const content = item.text || item.textContent || item.innerHTML || ""
+      Array.from(item.attributes).forEach(attr => newScript.setAttribute(attr.name, attr.value))
+      newScript.appendChild(document.createTextNode(content))
+      item.parentNode.replaceChild(newScript, item)
+    })
+
+    triggerPjaxFn(window.globalFn.pjaxComplete)
+  })
+
+  document.addEventListener('pjax:error', e => {
+    if (e.request.status === 404) {
+      const usePjax = true
+      true 
+        ? (usePjax ? pjax.loadUrl('/404') : window.location.href = '/404')
+        : window.location.href = e.request.responseURL
+    }
+  })
+})()</script><div id="local-search"><div class="search-dialog"><nav class="search-nav"><span class="search-dialog-title">搜索</span><span id="loading-status"></span><button class="search-close-button"><i class="fas fa-times"></i></button></nav><div class="text-center" id="loading-database"><i class="fas fa-spinner fa-pulse"></i><span>  数据加载中</span></div><div class="search-wrap"><div id="local-search-input"><div class="local-search-box"><input class="local-search-box--input" placeholder="搜索文章" type="text"/></div></div><hr/><div id="local-search-results"></div><div id="local-search-stats-wrap"></div></div></div><div id="search-mask"></div><script src="/js/search/local-search.js"></script></div></div></body></html>

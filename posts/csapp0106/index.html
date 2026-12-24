@@ -1,0 +1,759 @@
+<!DOCTYPE html><html lang="zh-CN" data-theme="light"><head><meta charset="UTF-8"><meta http-equiv="X-UA-Compatible" content="IE=edge"><meta name="viewport" content="width=device-width, initial-scale=1.0,viewport-fit=cover"><title>CSAPP 06：编译、链接与目标文件中的符号 | HespethornのBlog</title><meta name="author" content="Hespethorn"><meta name="copyright" content="Hespethorn"><meta name="format-detection" content="telephone=no"><meta name="theme-color" content="#F4F7F4"><meta name="description" content="一、翻译阶段两个 C 文件各自编译成功，链接时却仍可能报告「未定义的引用」。原因是编译器只检查单个翻译单元的语言规则，而跨文件的符号配对、地址分配与重定位发生在链接阶段。 从源文件到可执行程序，经典流程分为四步：预处理展开宏与 #include，编译生成汇编或内部中间表示，汇编产出可重定位目标文件，链接器解析符号并完成重定位。现代驱动会把若干步骤联动执行，但每一步的输入输出边界依然存在。    阶">
+<meta property="og:type" content="article">
+<meta property="og:title" content="CSAPP 06：编译、链接与目标文件中的符号">
+<meta property="og:url" content="https://hespethorn.github.io/posts/csapp0106/">
+<meta property="og:site_name" content="HespethornのBlog">
+<meta property="og:description" content="一、翻译阶段两个 C 文件各自编译成功，链接时却仍可能报告「未定义的引用」。原因是编译器只检查单个翻译单元的语言规则，而跨文件的符号配对、地址分配与重定位发生在链接阶段。 从源文件到可执行程序，经典流程分为四步：预处理展开宏与 #include，编译生成汇编或内部中间表示，汇编产出可重定位目标文件，链接器解析符号并完成重定位。现代驱动会把若干步骤联动执行，但每一步的输入输出边界依然存在。    阶">
+<meta property="og:locale" content="zh_CN">
+<meta property="og:image" content="https://hespethorn.github.io/img/butterfly-icon.png">
+<meta property="article:published_time" content="2025-06-25T16:00:00.000Z">
+<meta property="article:modified_time" content="2026-12-24T09:33:31.762Z">
+<meta property="article:author" content="Hespethorn">
+<meta property="article:tag" content="系统设计">
+<meta property="article:tag" content="工程实践">
+<meta property="article:tag" content="调试">
+<meta property="article:tag" content="C语言">
+<meta property="article:tag" content="Linux">
+<meta name="twitter:card" content="summary">
+<meta name="twitter:image" content="https://hespethorn.github.io/img/butterfly-icon.png"><script type="application/ld+json">{
+  "@context": "https://schema.org",
+  "@type": "BlogPosting",
+  "headline": "CSAPP 06：编译、链接与目标文件中的符号",
+  "url": "https://hespethorn.github.io/posts/csapp0106/",
+  "image": "https://hespethorn.github.io/img/butterfly-icon.png",
+  "datePublished": "2025-06-25T16:00:00.000Z",
+  "dateModified": "2026-12-24T09:33:31.762Z",
+  "author": [
+    {
+      "@type": "Person",
+      "name": "Hespethorn",
+      "url": "https://Hespethorn.github.io/"
+    }
+  ]
+}</script><link rel="shortcut icon" href="/img/favicon.png"><link rel="canonical" href="https://hespethorn.github.io/posts/csapp0106/"><link rel="preconnect" href="//cdn.jsdelivr.net"/><link rel="preconnect" href="//www.google-analytics.com" crossorigin=""/><meta/><meta/><meta/><!-- 引入 ECharts 库--><script src="https://cdn.jsdelivr.net/npm/echarts@5.4.3/dist/echarts.min.js"></script><link rel="stylesheet" href="/css/index.css?v=5.3.4"><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fortawesome/fontawesome-free@6.7.2/css/all.min.css"><script>
+    (() => {
+      
+    const saveToLocal = {
+      set: (key, value, ttl) => {
+        if (!ttl) return
+        const expiry = Date.now() + ttl * 86400000
+        localStorage.setItem(key, JSON.stringify({ value, expiry }))
+      },
+      get: key => {
+        const itemStr = localStorage.getItem(key)
+        if (!itemStr) return undefined
+        const { value, expiry } = JSON.parse(itemStr)
+        if (Date.now() > expiry) {
+          localStorage.removeItem(key)
+          return undefined
+        }
+        return value
+      }
+    }
+
+    window.btf = {
+      saveToLocal,
+      getScript: (url, attr = {}) => new Promise((resolve, reject) => {
+        const script = document.createElement('script')
+        script.src = url
+        script.async = true
+        Object.entries(attr).forEach(([key, val]) => script.setAttribute(key, val))
+        script.onload = script.onreadystatechange = () => {
+          if (!script.readyState || /loaded|complete/.test(script.readyState)) resolve()
+        }
+        script.onerror = reject
+        document.head.appendChild(script)
+      }),
+      getCSS: (url, id) => new Promise((resolve, reject) => {
+        const link = document.createElement('link')
+        link.rel = 'stylesheet'
+        link.href = url
+        if (id) link.id = id
+        link.onload = link.onreadystatechange = () => {
+          if (!link.readyState || /loaded|complete/.test(link.readyState)) resolve()
+        }
+        link.onerror = reject
+        document.head.appendChild(link)
+      }),
+      addGlobalFn: (key, fn, name = false, parent = window) => {
+        if (!true && key.startsWith('pjax')) return
+        const globalFn = parent.globalFn || {}
+        globalFn[key] = globalFn[key] || {}
+        globalFn[key][name || Object.keys(globalFn[key]).length] = fn
+        parent.globalFn = globalFn
+      }
+    }
+  
+      
+      const activateDarkMode = () => {
+        document.documentElement.setAttribute('data-theme', 'dark')
+        if (document.querySelector('meta[name="theme-color"]') !== null) {
+          document.querySelector('meta[name="theme-color"]').setAttribute('content', '#1E3A33')
+        }
+      }
+      const activateLightMode = () => {
+        document.documentElement.setAttribute('data-theme', 'light')
+        if (document.querySelector('meta[name="theme-color"]') !== null) {
+          document.querySelector('meta[name="theme-color"]').setAttribute('content', '#F4F7F4')
+        }
+      }
+
+      btf.activateDarkMode = activateDarkMode
+      btf.activateLightMode = activateLightMode
+
+      const theme = saveToLocal.get('theme')
+    
+          const mediaQueryDark = window.matchMedia('(prefers-color-scheme: dark)')
+          const mediaQueryLight = window.matchMedia('(prefers-color-scheme: light)')
+
+          if (theme === undefined) {
+            if (mediaQueryLight.matches) activateLightMode()
+            else if (mediaQueryDark.matches) activateDarkMode()
+            else {
+              const hour = new Date().getHours()
+              const isNight = hour <= 8 || hour >= 22
+              isNight ? activateDarkMode() : activateLightMode()
+            }
+            mediaQueryDark.addEventListener('change', () => {
+              if (saveToLocal.get('theme') === undefined) {
+                e.matches ? activateDarkMode() : activateLightMode()
+              }
+            })
+          } else {
+            theme === 'light' ? activateLightMode() : activateDarkMode()
+          }
+        
+      
+      const asideStatus = saveToLocal.get('aside-status')
+      if (asideStatus !== undefined) {
+        document.documentElement.classList.toggle('hide-aside', asideStatus === 'hide')
+      }
+    
+      
+    const detectApple = () => {
+      if (/iPad|iPhone|iPod|Macintosh/.test(navigator.userAgent)) {
+        document.documentElement.classList.add('apple')
+      }
+    }
+    detectApple()
+  
+    })()
+  </script><script async="async" src="https://www.googletagmanager.com/gtag/js?id=G-3GPB0TM8JH"></script><script>window.dataLayer = window.dataLayer || []
+function gtag(){dataLayer.push(arguments)}
+gtag('js', new Date())
+gtag('config', 'G-3GPB0TM8JH')
+btf.addGlobalFn('pjaxComplete', () => {
+  gtag('config', 'G-3GPB0TM8JH', {'page_path': window.location.pathname})
+}, 'google_analytics')
+</script><script>const GLOBAL_CONFIG = {
+  root: '/',
+  algolia: undefined,
+  localSearch: {"path":"/search.xml","preload":false,"top_n_per_article":1,"unescape":false,"languages":{"hits_empty":"未找到符合您查询的内容：${query}","hits_stats":"共找到 ${hits} 篇文章"}},
+  translate: undefined,
+  highlight: {"plugin":"highlight.js","highlightCopy":true,"highlightLang":true,"highlightHeightLimit":null,"highlightFullpage":true,"highlightMacStyle":true},
+  copy: {
+    success: '复制成功',
+    error: '复制失败',
+    noSupport: '浏览器不支持'
+  },
+  relativeDate: {
+    homepage: false,
+    post: false
+  },
+  runtime: '天',
+  dateSuffix: {
+    just: '刚刚',
+    min: '分钟前',
+    hour: '小时前',
+    day: '天前',
+    month: '个月前'
+  },
+  copyright: undefined,
+  lightbox: 'medium_zoom',
+  Snackbar: undefined,
+  infinitegrid: {
+    js: 'https://cdn.jsdelivr.net/npm/@egjs/infinitegrid@4.12.0/dist/infinitegrid.min.js',
+    buttonText: '加载更多'
+  },
+  isPhotoFigcaption: false,
+  islazyloadPlugin: false,
+  isAnchor: false,
+  percent: {
+    toc: true,
+    rightside: true,
+  },
+  autoDarkmode: true
+}</script><script id="config-diff">var GLOBAL_CONFIG_SITE = {
+  title: 'CSAPP 06：编译、链接与目标文件中的符号',
+  isHighlightShrink: false,
+  isToc: true,
+  pageType: 'post'
+}</script><link href="/self/btf.css" rel="stylesheet"><link href="/self/base.css" rel="stylesheet"><link href="/self/redesign.css" rel="stylesheet"><link href="/self/contact-popup.css" rel="stylesheet"><link href="/self/elegant-code.css" rel="stylesheet"><link href="/self/line-pages.css" rel="stylesheet"><script src="https://cdn.jsdelivr.net/npm/jquery@3.6.0/dist/jquery.min.js"></script><link rel="alternate" href="/atom.xml" title="HespethornのBlog" type="application/atom+xml">
+</head><body><div id="web_bg" style="background-color: #edf2ec;"></div><div id="sidebar"><div id="menu-mask"></div><div id="sidebar-menus"><div class="avatar-img text-center"><img src="https://hespethorn.github.io/img/butterfly-icon.png" onerror="this.onerror=null;this.src='/img/avatar-chibi.png'" alt="avatar"/ loading='lazy'></div><div class="site-data text-center"><a href="/archives/"><div class="headline">文章</div><div class="length-num">908</div></a><a href="/tags/"><div class="headline">标签</div><div class="length-num">1119</div></a><a href="/categories/"><div class="headline">分类</div><div class="length-num">50</div></a></div><div class="menus_items"><div class="menus_item"><a class="site-page" href="/"><i class="fa-fw fas fa-home"></i><span> 首页</span></a></div><div class="menus_item"><a class="site-page" href="/categories/"><i class="fa-fw fas fa-layer-group"></i><span> 目录</span></a></div><div class="menus_item"><a class="site-page" href="/archives/"><i class="fa-fw fas fa-file-lines"></i><span> 归档</span></a></div><div class="menus_item"><a class="site-page" href="/tags/"><i class="fa-fw fas fa-tags"></i><span> 标签</span></a></div><div class="menus_item"><a class="site-page" href="/about/"><i class="fa-fw fas fa-user"></i><span> 关于</span></a></div><div class="menus_item"><a class="site-page" href="/portfolio/"><i class="fa-fw fas fa-id-card"></i><span> 个人主页</span></a></div><div class="menus_item"><span class="site-page group"><i class="fa-fw fas fa-envelope"></i><span> 家书</span><i class="fas fa-chevron-down"></i></span><ul class="menus_item_child"><li><a class="site-page child" href="/posts/FamilyProse/"><i class="fa-fw fas fa-book"></i><span> 父亲的与子书</span></a></li><li><a class="site-page child" href="/posts/LoveDays/"><i class="fa-fw fas fa-heart"></i><span> 给女友的情书</span></a></li></ul></div></div></div></div><div class="post" id="body-wrap"><header class="post-bg" id="page-header" style="background-image: url(/img/hero-fuhua.jpg);"><nav id="nav"><span id="blog-info"><a class="nav-site-title" href="/"><img class="site-icon" src="/img/chibi-2.png" alt="Logo" loading='lazy'><span class="site-name">HespethornのBlog</span></a><a class="nav-page-title" href="/"><span class="site-name">CSAPP 06：编译、链接与目标文件中的符号</span></a></span><div id="menus"><div id="search-button"><span class="site-page social-icon search"><i class="fas fa-search fa-fw"></i><span> 搜索</span></span></div><div class="menus_items"><div class="menus_item"><a class="site-page" href="/"><i class="fa-fw fas fa-home"></i><span> 首页</span></a></div><div class="menus_item"><a class="site-page" href="/categories/"><i class="fa-fw fas fa-layer-group"></i><span> 目录</span></a></div><div class="menus_item"><a class="site-page" href="/archives/"><i class="fa-fw fas fa-file-lines"></i><span> 归档</span></a></div><div class="menus_item"><a class="site-page" href="/tags/"><i class="fa-fw fas fa-tags"></i><span> 标签</span></a></div><div class="menus_item"><a class="site-page" href="/about/"><i class="fa-fw fas fa-user"></i><span> 关于</span></a></div><div class="menus_item"><a class="site-page" href="/portfolio/"><i class="fa-fw fas fa-id-card"></i><span> 个人主页</span></a></div><div class="menus_item"><span class="site-page group"><i class="fa-fw fas fa-envelope"></i><span> 家书</span><i class="fas fa-chevron-down"></i></span><ul class="menus_item_child"><li><a class="site-page child" href="/posts/FamilyProse/"><i class="fa-fw fas fa-book"></i><span> 父亲的与子书</span></a></li><li><a class="site-page child" href="/posts/LoveDays/"><i class="fa-fw fas fa-heart"></i><span> 给女友的情书</span></a></li></ul></div></div><div id="toggle-menu"><span class="site-page"><i class="fas fa-bars fa-fw"></i></span></div></div></nav><div class="hero-corner-mask"></div><div id="post-info"><h1 class="post-title">CSAPP 06：编译、链接与目标文件中的符号</h1><div id="post-meta"><div class="meta-firstline"><span class="post-meta-date"><i class="fa-fw post-meta-icon far fa-calendar-alt"></i><span class="post-meta-label">发表于</span><time datetime="2025-06-25T16:00:00.000Z" title="发表于 2025-06-26 00:00:00">2025-06-26</time></span><span class="post-meta-categories"><span class="post-meta-separator">|</span><i class="fas fa-inbox fa-fw post-meta-icon"></i><a class="post-meta-categories" href="/categories/CS-Fundamentals/">CS-Fundamentals</a><i class="fas fa-angle-right post-meta-separator"></i><i class="fas fa-inbox fa-fw post-meta-icon"></i><a class="post-meta-categories" href="/categories/CS-Fundamentals/CSAPP/">CSAPP</a></span></div><div class="meta-secondline"><span class="post-meta-separator">|</span><span class="post-meta-wordcount"><i class="far fa-file-word fa-fw post-meta-icon"></i><span class="post-meta-label">总字数:</span><span class="word-count">3.1k</span><span class="post-meta-separator">|</span><i class="far fa-clock fa-fw post-meta-icon"></i><span class="post-meta-label">阅读时长:</span><span>10分钟</span></span></div></div></div></header><main class="layout" id="content-inner"><div id="post"><article class="container post-content" id="article-container"><h2 id="一、翻译阶段"><a href="#一、翻译阶段" class="headerlink" title="一、翻译阶段"></a>一、翻译阶段</h2><p>两个 C 文件各自编译成功，链接时却仍可能报告「未定义的引用」。原因是编译器只检查单个翻译单元的语言规则，而跨文件的符号配对、地址分配与重定位发生在链接阶段。</p>
+<p>从源文件到可执行程序，经典流程分为四步：预处理展开宏与 <code>#include</code>，编译生成汇编或内部中间表示，汇编产出可重定位目标文件，链接器解析符号并完成重定位。现代驱动会把若干步骤联动执行，但每一步的输入输出边界依然存在。</p>
+<table>
+<thead>
+<tr>
+<th>阶段</th>
+<th>输入</th>
+<th>输出</th>
+<th>主要工作</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>预处理</td>
+<td><code>.c</code>、头文件</td>
+<td>预处理后的翻译单元</td>
+<td>宏展开、条件编译、包含展开</td>
+</tr>
+<tr>
+<td>编译</td>
+<td>翻译单元</td>
+<td><code>.s</code> 汇编或中间表示</td>
+<td>语法语义检查、优化、指令选择</td>
+</tr>
+<tr>
+<td>汇编</td>
+<td><code>.s</code></td>
+<td><code>.o</code> 可重定位目标文件</td>
+<td>生成机器码、节、符号表与重定位记录</td>
+</tr>
+<tr>
+<td>链接</td>
+<td>若干 <code>.o</code>、库</td>
+<td>可执行文件或共享对象</td>
+<td>符号解析、节合并、地址与重定位修正</td>
+</tr>
+</tbody></table>
+<div><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 680 220" width="100%" font-family="system-ui, sans-serif"> <rect width="680" height="220" rx="12" fill="#f7f9fc"/> <text x="340" y="27" text-anchor="middle" font-size="17" font-weight="bold" fill="#1f2933">从源文件到可执行程序的链路</text> <rect x="25" y="52" width="132" height="48" rx="7" fill="#dbeafe"/> <text x="91" y="81" text-anchor="middle" font-size="15" fill="#1f2933">main.c / math.c</text> <line x1="157" y1="76" x2="198" y2="76" stroke="#64748b" stroke-width="2"/> <polygon points="205,76 195,71 195,81" fill="#64748b"/> <rect x="205" y="52" width="102" height="48" rx="7" fill="#dbeafe"/> <text x="256" y="81" text-anchor="middle" font-size="15" fill="#1f2933">.o 目标文件</text> <line x1="307" y1="76" x2="348" y2="76" stroke="#64748b" stroke-width="2"/> <polygon points="355,76 345,71 345,81" fill="#64748b"/> <rect x="355" y="52" width="140" height="48" rx="7" fill="#fef3c7"/> <text x="425" y="81" text-anchor="middle" font-size="15" fill="#1f2933">符号解析 + 重定位</text> <line x1="495" y1="76" x2="536" y2="76" stroke="#64748b" stroke-width="2"/> <polygon points="543,76 533,71 533,81" fill="#64748b"/> <rect x="543" y="52" width="112" height="48" rx="7" fill="#d1fae5"/> <text x="599" y="81" text-anchor="middle" font-size="15" fill="#1f2933">可执行程序</text> <text x="91" y="128" text-anchor="middle" font-size="12" fill="#64748b">gcc -c</text> <text x="256" y="128" text-anchor="middle" font-size="12" fill="#64748b">汇编器</text> <text x="425" y="128" text-anchor="middle" font-size="12" fill="#64748b">链接器</text> <rect x="205" y="150" width="290" height="44" rx="7" fill="#fef3c7"/> <text x="350" y="177" text-anchor="middle" font-size="14" fill="#1f2933">静态归档 libcalc.a / 共享库 libc.so</text> <path d="M350 150 L350 110" stroke="#64748b" stroke-width="2" fill="none"/> <polygon points="350,103 344,113 356,113" fill="#64748b"/> </svg></div>
+
+
+
+<p><strong>链接的本质是把各目标文件对符号的定义与引用配对，并为每一条跨模块引用确定最终地址。</strong></p>
+<h2 id="二、节与符号"><a href="#二、节与符号" class="headerlink" title="二、节与符号"></a>二、节与符号</h2><p>可重定位目标文件（ELF）按节组织内容。不同节在链接时会被合并到输出文件的相应段，并赋予最终地址；符号表则记录名称、所在节、偏移与属性。</p>
+<table>
+<thead>
+<tr>
+<th>ELF 内容</th>
+<th>作用</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>.text</code></td>
+<td>通常保存机器指令</td>
+</tr>
+<tr>
+<td><code>.data</code></td>
+<td>已初始化的可写静态数据</td>
+</tr>
+<tr>
+<td><code>.bss</code></td>
+<td>未显式初始化或零初始化的静态数据，磁盘上不占实际载荷</td>
+</tr>
+<tr>
+<td><code>.rodata</code></td>
+<td>通常保存只读常量数据</td>
+</tr>
+<tr>
+<td>符号表</td>
+<td>描述名称、定义位置、绑定属性与类型</td>
+</tr>
+<tr>
+<td>重定位记录</td>
+<td>记录链接时需要修正的地址关系</td>
+</tr>
+</tbody></table>
+<div><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 680 240" width="100%" font-family="system-ui, sans-serif"> <rect width="680" height="240" rx="12" fill="#f7f9fc"/> <text x="340" y="27" text-anchor="middle" font-size="17" font-weight="bold" fill="#1f2933">目标文件的主要节与符号视图</text> <rect x="40" y="48" width="600" height="34" rx="5" fill="#dbeafe"/> <text x="60" y="70" font-size="14" fill="#1f2933">.text　　机器指令（只读可执行）</text> <rect x="40" y="88" width="600" height="34" rx="5" fill="#fef3c7"/> <text x="60" y="110" font-size="14" fill="#1f2933">.rodata　只读常量数据</text> <rect x="40" y="128" width="600" height="34" rx="5" fill="#d1fae5"/> <text x="60" y="150" font-size="14" fill="#1f2933">.data　　已初始化的可写静态数据</text> <rect x="40" y="168" width="600" height="34" rx="5" fill="#fed7aa"/> <text x="60" y="190" font-size="14" fill="#1f2933">.bss　　 零初始化静态数据（不占文件载荷）</text> <text x="340" y="226" text-anchor="middle" font-size="13" fill="#475569">符号表与重定位记录附于节之上，供链接器配对与修正地址</text> </svg></div>
+
+
+
+<p><code>.data</code> 与 <code>.bss</code> 的区别值得单独留意：显式初始化为非零值的静态变量占用 <code>.data</code> 的文件字节，而零初始化或未显式初始化的静态变量只需在节头中记录大小，加载时由系统 zero-fill。因此一个很大的零初始化数组不会让目标文件体积同步变大，但运行期仍占用同样多的物理内存。</p>
+<p>当链接器为某个符号 <span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.4306em;"></span><span class="mord mathnormal">s</span></span></span></span> 所在的节确定了起始基址 <span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:1em;vertical-align:-0.25em;"></span><span class="mord text"><span class="mord">base</span></span><span class="mopen">(</span><span class="mord text"><span class="mord">sec</span></span><span class="mopen">(</span><span class="mord mathnormal">s</span><span class="mclose">))</span></span></span></span>，符号的最终地址为：</p>
+<p><span class="katex-display"><span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.6833em;"></span><span class="mord mathnormal" style="margin-right:0.05764em;">S</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:1em;vertical-align:-0.25em;"></span><span class="mord text"><span class="mord">base</span></span><span class="mopen">(</span><span class="mord text"><span class="mord">sec</span></span><span class="mopen">(</span><span class="mord mathnormal">s</span><span class="mclose">))</span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">+</span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="base"><span class="strut" style="height:1em;vertical-align:-0.25em;"></span><span class="mord text"><span class="mord">off</span></span><span class="mopen">(</span><span class="mord mathnormal">s</span><span class="mclose">)</span></span></span></span></span></p>
+<p>对最常见的 PC 相对重定位，若 <span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.6833em;"></span><span class="mord mathnormal" style="margin-right:0.13889em;">P</span></span></span></span> 是待修正位置的地址、<span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.6833em;"></span><span class="mord mathnormal">A</span></span></span></span> 是重定位项自带的加数，写入该位置的值满足：</p>
+<p><span class="katex-display"><span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.6944em;"></span><span class="mord text"><span class="mord">value</span></span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:1em;vertical-align:-0.25em;"></span><span class="mopen">(</span><span class="mord mathnormal" style="margin-right:0.05764em;">S</span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">+</span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="base"><span class="strut" style="height:1em;vertical-align:-0.25em;"></span><span class="mord mathnormal">A</span><span class="mclose">)</span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">−</span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="base"><span class="strut" style="height:0.6833em;"></span><span class="mord mathnormal" style="margin-right:0.13889em;">P</span></span></span></span></span></p>
+<p>这条公式解释了为什么同一份 <code>.o</code> 可以被链接到不同地址：指令中的相对偏移由链接器按最终布局填好，而目标文件阶段只需保留「此处需要修正」的记录。</p>
+<p><code>nm</code> 是观察符号表最直接的工具，常见字母含义如下（以实际工具输出为准）：</p>
+<table>
+<thead>
+<tr>
+<th><code>nm</code> 标记</th>
+<th>含义</th>
+<th>典型来源</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>U</code></td>
+<td>未定义的外部引用</td>
+<td>调用了别处定义的函数或变量</td>
+</tr>
+<tr>
+<td><code>T</code></td>
+<td>全局文本段定义</td>
+<td>非 <code>static</code> 函数定义</td>
+</tr>
+<tr>
+<td><code>t</code></td>
+<td>局部文本段定义</td>
+<td><code>static</code> 函数定义</td>
+</tr>
+<tr>
+<td><code>D</code> &#x2F; <code>d</code></td>
+<td>已初始化数据，全局／局部</td>
+<td>全局或 <code>static</code> 变量定义</td>
+</tr>
+<tr>
+<td><code>B</code> &#x2F; <code>b</code></td>
+<td><code>.bss</code> 数据，全局／局部</td>
+<td>零初始化静态变量</td>
+</tr>
+<tr>
+<td><code>R</code> &#x2F; <code>r</code></td>
+<td>只读数据，全局／局部</td>
+<td>只读常量对象</td>
+</tr>
+</tbody></table>
+<h2 id="三、声明与定义"><a href="#三、声明与定义" class="headerlink" title="三、声明与定义"></a>三、声明与定义</h2><p>函数声明只向当前翻译单元提供名称与类型信息，不产生函数实体；函数定义才分配代码并产生全局符号。两者的分工是独立编译的基础。</p>
+<table>
+<thead>
+<tr>
+<th>写法</th>
+<th>链接属性</th>
+<th>允许出现的位置</th>
+<th>误用后果</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>int f(int);</code></td>
+<td>仅声明，无符号定义</td>
+<td>头文件或多个源文件</td>
+<td>缺少定义时链接报未定义引用</td>
+</tr>
+<tr>
+<td><code>int f(int x)&#123;...&#125;</code></td>
+<td>外部链接定义</td>
+<td>仅一个翻译单元</td>
+<td>出现在多个单元会多重定义</td>
+</tr>
+<tr>
+<td><code>static int g(void)&#123;...&#125;</code></td>
+<td>内部链接定义</td>
+<td>定义所在翻译单元</td>
+<td>声明为其他文件的外部 API 会找不到符号</td>
+</tr>
+<tr>
+<td><code>extern int v;</code></td>
+<td>声明外部变量</td>
+<td>头文件或多个源文件</td>
+<td>无定义时链接报未定义引用</td>
+</tr>
+</tbody></table>
+<p>文件作用域的 <code>static</code> 函数具有内部链接，其符号在 <code>nm</code> 中通常显示为小写 <code>t</code>，链接器不会把它拿去满足其他目标文件的外部引用。相反，若在头文件中定义普通外部函数，凡包含该头文件的翻译单元都会产生一份定义，链接时触发多重定义错误。</p>
+<p>头文件适合放声明、<code>static inline</code> 函数与类型定义；需要跨单元共享的外部函数与变量，应当只在一个翻译单元给出定义。</p>
+<h3 id="多重定义与弱符号"><a href="#多重定义与弱符号" class="headerlink" title="多重定义与弱符号"></a>多重定义与弱符号</h3><p>链接器对同名的强符号（普通函数定义或已初始化的全局变量）只允许出现一次，出现两份就会报多重定义错误。弱符号（例如带 <code>__attribute__((weak))</code> 的定义）允许被强符号覆盖，常被库用来提供默认实现。但依赖弱符号会让链接结果取决于参与链接的目标文件集合，增加构建配置的理解成本。</p>
+<p><code>extern inline</code> 与 <code>static inline</code> 在 C99 及后续标准里也有不同语义：前者要求程序中存在一处外部定义，后者在每个翻译单元内部生成独立实例。头文件里的 <code>static inline</code> 之所以安全，正是因为它的内部链接避免了多重定义。</p>
+<h2 id="四、静态归档"><a href="#四、静态归档" class="headerlink" title="四、静态归档"></a>四、静态归档</h2><p>静态库（<code>.a</code>）是多个目标文件的归档集合。链接器扫描归档时，通常只抽取那些能满足当前未解析引用的成员；一旦成员被抽取，它自身引入的新引用又会继续驱动后续抽取。</p>
+<p>经典单遍链接器按命令行顺序处理输入，因此库与引用者的顺序有意义：把提供定义的库放在引用它的目标文件之后，引用在扫描到库时仍是未解析状态，成员才会被抽取；顺序颠倒时，库先被扫描且没有待满足的引用，随后出现的文件引用的符号就无从解析。</p>
+<table>
+<thead>
+<tr>
+<th>库类型</th>
+<th>链接时机</th>
+<th>抽取／解析方式</th>
+<th>部署约束</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>静态归档 <code>.a</code></td>
+<td>链接期</td>
+<td>按未解析引用抽取成员</td>
+<td>代码进入可执行文件，运行时不依赖库文件</td>
+</tr>
+<tr>
+<td>共享对象 <code>.so</code></td>
+<td>链接期登记依赖，运行期解析</td>
+<td>动态链接器按搜索路径加载</td>
+<td>需满足版本、 soname 与依赖路径</td>
+</tr>
+<tr>
+<td>动态加载插件</td>
+<td>运行期显式加载</td>
+<td><code>dlopen</code> 等接口按需装载</td>
+<td>需自行处理符号可见性与生命周期</td>
+</tr>
+</tbody></table>
+<div><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 680 260" width="100%" font-family="system-ui, sans-serif"> <rect width="680" height="260" rx="12" fill="#f7f9fc"/> <text x="340" y="27" text-anchor="middle" font-size="17" font-weight="bold" fill="#1f2933">归档成员抽取与符号配对</text> <rect x="25" y="50" width="200" height="62" rx="7" fill="#dbeafe"/> <text x="125" y="76" text-anchor="middle" font-size="14" fill="#1f2933">main.o</text> <text x="125" y="98" text-anchor="middle" font-size="13" fill="#dc2626">U add_offset</text> <line x1="225" y1="81" x2="275" y2="81" stroke="#64748b" stroke-width="2"/> <polygon points="282,81 272,76 272,86" fill="#64748b"/> <rect x="282" y="50" width="180" height="62" rx="7" fill="#fef3c7"/> <text x="372" y="76" text-anchor="middle" font-size="14" fill="#1f2933">libcalc.a</text> <text x="372" y="98" text-anchor="middle" font-size="12" fill="#475569">math.o 等成员集合</text> <line x1="462" y1="81" x2="512" y2="81" stroke="#64748b" stroke-width="2"/> <polygon points="519,81 509,76 509,86" fill="#64748b"/> <rect x="519" y="50" width="136" height="62" rx="7" fill="#d1fae5"/> <text x="587" y="76" text-anchor="middle" font-size="14" fill="#1f2933">抽取 math.o</text> <text x="587" y="98" text-anchor="middle" font-size="12" fill="#475569">T add_offset</text> <path d="M587 112 L587 154 L125 154 L125 182" stroke="#dc2626" stroke-width="2" fill="none"/> <polygon points="125,189 119,179 131,179" fill="#dc2626"/> <rect x="25" y="189" width="630" height="48" rx="7" fill="#dbeafe"/> <text x="340" y="211" text-anchor="middle" font-size="14" fill="#1f2933">U 与 T 配对，随后对调用点执行重定位</text> <text x="340" y="230" text-anchor="middle" font-size="12" fill="#475569">归档中未被引用的成员不进入最终输出</text> </svg></div>
+
+
+
+<p>共享库还需要动态加载或动态链接器协助：程序在运行时必须能找到所需库、符号版本与搜索路径。不要把「链接成功」与「部署环境必然能运行」当成同一个判据。</p>
+<h2 id="五、链路推演"><a href="#五、链路推演" class="headerlink" title="五、链路推演"></a>五、链路推演</h2><p>构造一个最小模块：算术模块 <code>math.c</code> 对外定义 <code>add_offset</code>，内部定义辅助函数 <code>offset</code>；<code>main.c</code> 只包含 <code>add_offset</code> 的函数声明。分别编译后，<code>main.o</code> 中的 <code>add_offset</code> 应处于未定义引用状态，<code>math.o</code> 持有定义。把 <code>math.o</code> 放入 <code>libcalc.a</code>，再与 <code>main.o</code> 链接，引用得到解析。</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br></pre></td><td class="code"><pre><span class="line">main.o:  U add_offset</span><br><span class="line">archive: T add_offset</span><br><span class="line">符号解析 + 重定位 = 可执行程序</span><br></pre></td></tr></table></figure>
+
+<p>这里使用正常的符号管理过程：头文件声明对外接口，<code>static</code> 保护内部辅助函数，归档按引用抽取，不依赖猜测地址或修改他人程序。</p>
+<h2 id="六、实测核验"><a href="#六、实测核验" class="headerlink" title="六、实测核验"></a>六、实测核验</h2><p>把两个翻译单元与归档步骤完整跑一遍，并用 <code>nm</code> 检查符号状态。</p>
+<p><strong>main.c</strong></p>
+<figure class="highlight c"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br></pre></td><td class="code"><pre><span class="line"><span class="meta">#<span class="keyword">include</span> <span class="string">&lt;stdio.h&gt;</span></span></span><br><span class="line"><span class="type">int</span> <span class="title function_">add_offset</span><span class="params">(<span class="type">int</span>)</span>;</span><br><span class="line"><span class="type">int</span> <span class="title function_">main</span><span class="params">(<span class="type">void</span>)</span> &#123;</span><br><span class="line">    <span class="built_in">printf</span>(<span class="string">&quot;offset(5)=%d\n&quot;</span>,add_offset(<span class="number">5</span>));</span><br><span class="line">    <span class="built_in">printf</span>(<span class="string">&quot;offset(-2)=%d\n&quot;</span>,add_offset(<span class="number">-2</span>));</span><br><span class="line">&#125;</span><br></pre></td></tr></table></figure>
+
+<p><strong>math.c</strong></p>
+<figure class="highlight c"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br></pre></td><td class="code"><pre><span class="line"><span class="type">static</span> <span class="type">int</span> <span class="title function_">offset</span><span class="params">(<span class="type">void</span>)</span> &#123; <span class="keyword">return</span> <span class="number">7</span>; &#125;</span><br><span class="line"><span class="type">int</span> <span class="title function_">add_offset</span><span class="params">(<span class="type">int</span> x)</span> &#123; <span class="keyword">return</span> x+offset(); &#125;</span><br></pre></td></tr></table></figure>
+
+<p><strong>复现命令</strong></p>
+<figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br></pre></td><td class="code"><pre><span class="line">gcc -std=c11 -Wall -Wextra -Werror -O0 -c main.c -o main.o</span><br><span class="line">gcc -std=c11 -Wall -Wextra -Werror -O0 -c math.c -o math.o</span><br><span class="line">ar rcs libcalc.a math.o</span><br><span class="line">nm main.o math.o</span><br><span class="line">gcc main.o libcalc.a -o demo</span><br><span class="line">./demo</span><br></pre></td></tr></table></figure>
+
+<p>在 x86-64 Linux 上按 C11 编译运行，<code>nm</code> 输出如下（这是本次环境的结果，不是跨平台普遍保证）：</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br></pre></td><td class="code"><pre><span class="line">main.o:</span><br><span class="line">                 U add_offset</span><br><span class="line">0000000000000000 T main</span><br><span class="line">                 U printf</span><br><span class="line"></span><br><span class="line">math.o:</span><br><span class="line">000000000000000b T add_offset</span><br><span class="line">0000000000000000 t offset</span><br></pre></td></tr></table></figure>
+
+<p>实际运行输出：</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br></pre></td><td class="code"><pre><span class="line">offset(5)=12</span><br><span class="line">offset(-2)=5</span><br></pre></td></tr></table></figure>
+
+<p>逐项核验：</p>
+<table>
+<thead>
+<tr>
+<th>验证项目</th>
+<th>实际结果</th>
+<th>依据</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>main.o</code> 中 <code>add_offset</code></td>
+<td><code>U</code></td>
+<td>仅有声明，未定义</td>
+</tr>
+<tr>
+<td><code>main.o</code> 中 <code>printf</code></td>
+<td><code>U</code></td>
+<td>由 C 标准库提供</td>
+</tr>
+<tr>
+<td><code>math.o</code> 中 <code>add_offset</code></td>
+<td><code>T</code></td>
+<td>全局文本段定义，供归档抽取</td>
+</tr>
+<tr>
+<td><code>math.o</code> 中 <code>offset</code></td>
+<td><code>t</code></td>
+<td><code>static</code> 内部链接，不对外暴露</td>
+</tr>
+<tr>
+<td><code>add_offset(5)</code></td>
+<td>12</td>
+<td><span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.7278em;vertical-align:-0.0833em;"></span><span class="mord">5</span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">+</span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="base"><span class="strut" style="height:1em;vertical-align:-0.25em;"></span><span class="mord text"><span class="mord">offset()</span></span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.7278em;vertical-align:-0.0833em;"></span><span class="mord">5</span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">+</span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="base"><span class="strut" style="height:0.6444em;"></span><span class="mord">7</span></span></span></span></td>
+</tr>
+<tr>
+<td><code>add_offset(-2)</code></td>
+<td>5</td>
+<td><span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.7278em;vertical-align:-0.0833em;"></span><span class="mord">−</span><span class="mord">2</span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">+</span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="base"><span class="strut" style="height:1em;vertical-align:-0.25em;"></span><span class="mord text"><span class="mord">offset()</span></span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.7278em;vertical-align:-0.0833em;"></span><span class="mord">−</span><span class="mord">2</span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">+</span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="base"><span class="strut" style="height:0.6444em;"></span><span class="mord">7</span></span></span></span></td>
+</tr>
+</tbody></table>
+<p><code>nm</code> 的 <code>U</code> 表明未定义符号引用，它本身并不意味编译失败；只有到链接结束仍有未解析引用时才会报错。<code>T</code> 常表示全局文本段符号，<code>t</code> 常表示局部文本段符号，具体以工具输出为准。</p>
+<p>这里选择 <code>-O0</code> 保留辅助函数的可观察性；在更高优化等级下，<code>offset</code> 可能被内联或消除，因此不能保证不同构建配置的符号表完全相同。同样，仅凭 <code>nm</code> 也不能证明每一次调用都严格遵守 ABI：声明与定义的类型一致仍由模块接口约束维护。</p>
+<h2 id="七、工程边界"><a href="#七、工程边界" class="headerlink" title="七、工程边界"></a>七、工程边界</h2><p>链接错误常常暴露接口与构建系统的问题，而不是目标文件本身的语法问题。以下几类误判在跨模块开发中尤其常见。</p>
+<table>
+<thead>
+<tr>
+<th>易错判断</th>
+<th>更准确的说法</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>把声明和定义都放进头文件更方便</td>
+<td>普通外部函数放头文件会在多个单元产生多重定义</td>
+</tr>
+<tr>
+<td>目标文件出现 <code>U</code> 说明编译失败</td>
+<td><code>U</code> 是正常的跨单元引用，链接阶段才要求解析</td>
+</tr>
+<tr>
+<td><code>static</code> 函数可被其他文件按外部 API 调用</td>
+<td>内部链接符号不参与跨单元符号解析</td>
+</tr>
+<tr>
+<td>静态库参数顺序对所有链接器都无影响</td>
+<td>经典单遍处理下库应放在引用者之后</td>
+</tr>
+<tr>
+<td>链接成功等于部署环境必然可运行</td>
+<td>共享库版本、依赖与搜索路径在运行期仍可能失败</td>
+</tr>
+<tr>
+<td>符号表一致即证明调用符合 ABI</td>
+<td>类型一致性靠头文件与接口约束，链接器不做完整校验</td>
+</tr>
+</tbody></table>
+<p>一个典型的隐性缺陷是：头文件声明 <code>int f(long)</code>，某个翻译单元却按 <code>long f(long)</code> 定义。在 x86-64 上两者都可能只用 <code>%rdi</code> 传参、用 <code>%rax</code> 返回，编译与链接都不会报错，但调用方按 32 位解释返回值时可能截断高位。这类问题只能靠统一头文件与清晰的 ABI 边界来避免。</p>
+<p>启用链接时优化（LTO）后，跨单元内联会改变最终可见的函数符号，原先在 <code>nm</code> 中能看到的局部或全局符号可能消失；因此观察符号表时应同时记录优化选项。</p>
+<p><strong>链接实现的是独立编译模块之间的二进制协作；符号与重定位是构建过程，不是源代码正确性的替代品。</strong></p>
+<hr>
+<p><strong>相关阅读</strong>：</p>
+<ul>
+<li><a href="/posts/csapp0103/">CSAPP 03：函数调用、栈帧与系统 ABI</a></li>
+<li><a href="/posts/csapp0104/">CSAPP 04：数组、结构体与数据的内存布局</a></li>
+<li><a href="/posts/csapp0105/">CSAPP 05：设计、调试与机器级安全边界</a></li>
+</ul>
+</article><div class="post-copyright"><div class="post-copyright__author"><span class="post-copyright-meta"><i class="fas fa-circle-user fa-fw"></i>文章作者: </span><span class="post-copyright-info"><a href="https://Hespethorn.github.io/">Hespethorn</a></span></div><div class="post-copyright__type"><span class="post-copyright-meta"><i class="fas fa-square-arrow-up-right fa-fw"></i>文章链接: </span><span class="post-copyright-info"><a href="https://hespethorn.github.io/posts/csapp0106/">https://hespethorn.github.io/posts/csapp0106/</a></span></div><div class="post-copyright__notice"><span class="post-copyright-meta"><i class="fas fa-circle-exclamation fa-fw"></i>版权声明: </span><span class="post-copyright-info">本博客所有文章除特别声明外，均采用 <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/" rel="external nofollow noreferrer" target="_blank">CC BY-NC-SA 4.0</a> 许可协议。转载请注明来源 <a href="https://Hespethorn.github.io" target="_blank">HespethornのBlog</a>！</span></div></div><div class="tag_share"><div class="post-meta__tag-list"><a class="post-meta__tags" href="/tags/%E7%B3%BB%E7%BB%9F%E8%AE%BE%E8%AE%A1/">系统设计</a><a class="post-meta__tags" href="/tags/%E5%B7%A5%E7%A8%8B%E5%AE%9E%E8%B7%B5/">工程实践</a><a class="post-meta__tags" href="/tags/%E8%B0%83%E8%AF%95/">调试</a><a class="post-meta__tags" href="/tags/C%E8%AF%AD%E8%A8%80/">C语言</a><a class="post-meta__tags" href="/tags/Linux/">Linux</a></div><div class="post-share"><div class="social-share" data-image="https://hespethorn.github.io/img/butterfly-icon.png" data-sites="facebook,twitter,wechat,weibo,qq"></div><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/butterfly-extsrc@1.1.4/sharejs/dist/css/share.min.css" media="print" onload="this.media='all'"><script src="https://cdn.jsdelivr.net/npm/butterfly-extsrc@1.1.4/sharejs/dist/js/social-share.min.js" defer></script></div></div><nav class="pagination-post" id="pagination"><a class="pagination-related is-prev" href="/posts/61d4e7c1/" title="Redis 缓存三大故障 - 缓存雪崩"><img class="pagination-art" src="/img/prev-chibi.png" alt="" loading='lazy'><div class="info"><div class="info-1"><div class="info-item-1">上一篇</div><div class="info-item-2">Redis 缓存三大故障 - 缓存雪崩</div></div><div class="info-2"><div class="info-item-1">导言在分布式系统中，Redis 作为高性能分布式缓存，可有效减轻数据库压力、提升接口响应速度，但高并发场景下，缓存雪崩、缓存击穿、缓存穿透三类异常易引发系统稳定性问题。 一、缓存雪崩 —— 大量缓存 “集体失效” 的连锁反应1. 核心定义缓存雪崩是指某一时间段内，大量缓存数据同时过期失效，或缓存服务（如 Redi...</div></div></div></a><a class="pagination-related is-next" href="/posts/539f60e0/" title="Redis 缓存三大故障 - 缓存击穿"><img class="pagination-art" src="/img/next-chibi.png" alt="" loading='lazy'><div class="info"><div class="info-1"><div class="info-item-1">下一篇</div><div class="info-item-2">Redis 缓存三大故障 - 缓存击穿</div></div><div class="info-2"><div class="info-item-1">导言在分布式系统中，Redis 作为高性能分布式缓存，可有效减轻数据库压力、提升接口响应速度，但高并发场景下，缓存雪崩、缓存击穿、缓存穿透三类异常易引发系统稳定性问题。 一、缓存击穿 —— 热点数据 “过期瞬间” 的单点突破1. 核心定义缓存击穿是指某一 “热点数据”（高并发访问的单一数据）的缓存过期失效瞬间，大...</div></div></div></a></nav><div class="relatedPosts"><div class="headline"><i class="fas fa-thumbs-up fa-fw"></i><span>相关推荐</span></div><div class="relatedPosts-list"><a class="pagination-related" href="/posts/csapp0116/" title="CSAPP 16：网络编程：字节流、套接字与应用协议"><div class="cover" style="background: var(--default-bg-color)"></div><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2025-07-31</div><div class="info-item-2">CSAPP 16：网络编程：字节流、套接字与应用协议</div></div><div class="info-2"><div class="info-item-1">一、端点与分层普通程序用系统级读写访问本地文件，网络通信同样使用文件描述符，但网络资源并不是一份可以随意 lseek 的静态文件。要写出正确的网络程序，必须区分通信端点、连接、可靠字节流与应用协议这几个层次，避免把传输层提供的保证扩大为整个系统的保证。 一次连接通常由主机地址与端口号共同标识通信端点。地址解析负责...</div></div></div></a><a class="pagination-related" href="/posts/csapp0115/" title="CSAPP 15：系统级 IO、文件描述符与文件系统抽象"><div class="cover" style="background: var(--default-bg-color)"></div><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2025-07-28</div><div class="info-item-2">CSAPP 15：系统级 IO、文件描述符与文件系统抽象</div></div><div class="info-2"><div class="info-item-1">一、描述符与资源在 C 中调用 printf 或 fopen 读写数据十分便利，这些标准库接口内部维护用户态缓冲，最终仍要经由操作系统提供的系统调用完成实际读写。当程序涉及文件描述符、网络流或短读写时，只掌握缓冲库接口并不够，必须理解系统级 I&#x2F;O 的返回语义与资源共享关系。 Unix 风格的文件描述符...</div></div></div></a><a class="pagination-related" href="/posts/csapp0114/" title="CSAPP 14：进程、多任务与异常控制流"><div class="cover" style="background: var(--default-bg-color)"></div><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2025-07-24</div><div class="info-item-2">CSAPP 14：进程、多任务与异常控制流</div></div><div class="info-2"><div class="info-item-1">一、事件与进程处理器依据程序计数器顺序取指执行，却必须不断处理打断这一顺序的事件：定时器到期、外部设备请求、系统调用、缺页以及信号送达。普通函数调用的跳转与返回由编译器和栈共同安排，而这类事件需要操作系统介入，先保存现场，再转到受控入口，最后决定是否回到原指令流。 支撑这套机制的是两个抽象。进程为一个运行中的程序...</div></div></div></a></div></div></div><div class="aside-content" id="aside-content"><div class="post-rail"><div class="card-widget card-info text-center"><div class="avatar-img"><img src="https://hespethorn.github.io/img/butterfly-icon.png" onerror="this.onerror=null;this.src='/img/avatar-chibi.png'" alt="avatar"/ loading='lazy'></div><div class="author-info-name">Hespethorn</div><div class="site-data"><a href="/archives/"><div class="headline">文章</div><div class="length-num">908</div></a><a href="/tags/"><div class="headline">标签</div><div class="length-num">1119</div></a><a href="/categories/"><div class="headline">分类</div><div class="length-num">50</div></a></div><a id="card-info-btn" target="_blank" rel="noopener external nofollow noreferrer" href="https://github.com/Hespethorn"><i class="fab fa-github"></i><span>GitHub</span></a><div class="card-info-social-icons"><a class="social-icon" href="https://github.com/Hespethorn" rel="external nofollow noreferrer" target="_blank" title="Github"><i class="fa-brands fa-github" style="color: #24292e;"></i></a><a class="social-icon" href="mailto:17362995493@163.com" rel="external nofollow noreferrer" target="_blank" title="Email"><i class="fas fa-envelope" style="color: #007bff;"></i></a><a class="social-icon" href="#wechat" target="_blank" title="微信"><i class="fa-brands fa-weixin" style="color: #07C160;"></i></a><a class="social-icon" href="https://www.zhihu.com/people/96-40-70-62-86" rel="external nofollow noreferrer" target="_blank" title="知乎"><i class="fa-brands fa-zhihu" style="color: #0084FF;"></i></a><a class="social-icon" href="/portfolio/" target="_blank" title="主页"><i class="fas fa-house" style="color: #2f7d6d;"></i></a><a class="social-icon" href="/atom.xml" target="_blank" title="RSS"><i class="fas fa-rss" style="color: #f26522;"></i></a></div></div><div class="card-widget card-announcement"><div class="footer-other" style="display: flex; justify-content: center; align-items: center; gap: 20px;"><a href="/portfolio/" title="周成昕的个人主页"><img class="footer-image" src="/img/fox.jpg" alt="fox" style="border-radius: 50%; transition: transform 0.3s ease; width: 50px; height: 50px;" onmouseover="this.style.transform='scale(1.18)'" onmouseout="this.style.transform='scale(1)'"/ loading='lazy'></a><div class="ecg-icon"><i class="fa-solid fa-heart-pulse"></i></div><script>document.addEventListener('DOMContentLoaded', function() {
+  const heartIcon = document.querySelector('.ecg-icon .fa-heart-pulse');
+  let intervalId;
+
+  // 初始设置为每秒 70 次跳动
+  function setHeartRate(bpm) {
+    const interval = 60000 / bpm;
+    clearInterval(intervalId);
+    heartIcon.style.animation = `pulse ${interval}ms infinite`;
+    intervalId = setInterval(() => {
+      heartIcon.classList.toggle('pulse');
+    }, interval / 2);
+  }
+
+  // 初始心率 80 次/分钟
+  setHeartRate(80);
+
+  // 鼠标移入事件，设置为 100 次/分钟
+  heartIcon.parentElement.addEventListener('mouseover', function() {
+    setHeartRate(100);
+  });
+
+  // 鼠标移出事件，恢复为 70 次/分钟
+  heartIcon.parentElement.addEventListener('mouseout', function() {
+    setHeartRate(80);
+  });
+});
+// 添加关键帧动画
+const style = document.createElement('style');
+style.textContent = `
+  @keyframes pulse {
+    0% { transform: scale(1.5); }
+    50% { transform: scale(1.8); }
+    100% { transform: scale(1.5); }
+  }
+  .fa-heart-pulse {
+    color: red; /* 设置心图标为红色 */
+  }
+  .fa-heart-pulse.pulse {
+    animation: pulse;
+  }
+`;
+document.head.appendChild(style);</script><img class="footer-image" src="/img/ciwei.jpg" alt="ciwei" style="border-radius: 50%; transition: transform 0.3s ease; width: 50px; height: 50px;" onmouseover="this.style.transform='scale(1.18)'" onmouseout="this.style.transform='scale(1)'"/ loading='lazy'></div><!-- 确保显示相爱时间元素--><div class="footer-other" style="display: flex; justify-content: center; align-items: center; gap: 15px;"><div id="love-time" style="text-align: center;" data-love-since="2021-08-08T00:00:00"></div><script>// 起点统一读 _config.butterfly.yml 的 love_since，避免与首页侧栏漂移
+const loveTimeElement = document.getElementById('love-time');
+const startDate = new Date(loveTimeElement.dataset.loveSince || '2021-08-08T00:00:00');
+
+function updateLoveTime() {
+  const now = new Date();
+  const diff = now - startDate;
+
+  const seconds = Math.floor(diff / 1000) % 60;
+  const minutes = Math.floor(diff / (1000 * 60)) % 60;
+  const hours = Math.floor(diff / (1000 * 60 * 60)) % 24;
+  const days = Math.floor(diff / (1000 * 60 * 60 * 24));
+  // 使用 innerHTML 结合 <br> 实现换行
+  loveTimeElement.innerHTML = `情丝初系，相思始长<br>${days} 天 ${hours} 时 ${minutes} 分 ${seconds} 秒`;
+}
+
+// 初始调用
+updateLoveTime();
+// 每秒更新一次
+setInterval(updateLoveTime, 1000);</script></div></div><div class="sticky_layout"><div class="card-widget" id="card-toc"><div class="item-headline"><i class="fas fa-stream"></i><span>目录</span><span class="toc-percentage"></span></div><div class="toc-content is-expand"><ol class="toc"><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%B8%80%E3%80%81%E7%BF%BB%E8%AF%91%E9%98%B6%E6%AE%B5"><span class="toc-number">1.</span> <span class="toc-text">一、翻译阶段</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%BA%8C%E3%80%81%E8%8A%82%E4%B8%8E%E7%AC%A6%E5%8F%B7"><span class="toc-number">2.</span> <span class="toc-text">二、节与符号</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%B8%89%E3%80%81%E5%A3%B0%E6%98%8E%E4%B8%8E%E5%AE%9A%E4%B9%89"><span class="toc-number">3.</span> <span class="toc-text">三、声明与定义</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#%E5%A4%9A%E9%87%8D%E5%AE%9A%E4%B9%89%E4%B8%8E%E5%BC%B1%E7%AC%A6%E5%8F%B7"><span class="toc-number">3.1.</span> <span class="toc-text">多重定义与弱符号</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E5%9B%9B%E3%80%81%E9%9D%99%E6%80%81%E5%BD%92%E6%A1%A3"><span class="toc-number">4.</span> <span class="toc-text">四、静态归档</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%BA%94%E3%80%81%E9%93%BE%E8%B7%AF%E6%8E%A8%E6%BC%94"><span class="toc-number">5.</span> <span class="toc-text">五、链路推演</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E5%85%AD%E3%80%81%E5%AE%9E%E6%B5%8B%E6%A0%B8%E9%AA%8C"><span class="toc-number">6.</span> <span class="toc-text">六、实测核验</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%B8%83%E3%80%81%E5%B7%A5%E7%A8%8B%E8%BE%B9%E7%95%8C"><span class="toc-number">7.</span> <span class="toc-text">七、工程边界</span></a></li></ol></div></div><div class="card-widget card-post-series"><div class="item-headline"><i class="fa-solid fa-layer-group"></i><span>系列文章</span></div><div class="aside-list"><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/csapp-01/" title="CSAPP 01：位、字节与整数表示">CSAPP 01：位、字节与整数表示</a><time datetime="2025-06-07T16:00:00.000Z" title="发表于 2025-06-08 00:00:00">2025-06-08</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/csapp0102/" title="CSAPP 02：从 C 表达式到 x86-64 指令与控制流">CSAPP 02：从 C 表达式到 x86-64 指令与控制流</a><time datetime="2025-06-11T16:00:00.000Z" title="发表于 2025-06-12 00:00:00">2025-06-12</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/csapp0103/" title="CSAPP 03：函数调用、栈帧与系统 ABI">CSAPP 03：函数调用、栈帧与系统 ABI</a><time datetime="2025-06-15T16:00:00.000Z" title="发表于 2025-06-16 00:00:00">2025-06-16</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/csapp0104/" title="CSAPP 04：数组、结构体与数据的内存布局">CSAPP 04：数组、结构体与数据的内存布局</a><time datetime="2025-06-18T16:00:00.000Z" title="发表于 2025-06-19 00:00:00">2025-06-19</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/csapp0105/" title="CSAPP 05：设计、调试与机器级安全边界">CSAPP 05：设计、调试与机器级安全边界</a><time datetime="2025-06-22T16:00:00.000Z" title="发表于 2025-06-23 00:00:00">2025-06-23</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/csapp0106/" title="CSAPP 06：编译、链接与目标文件中的符号">CSAPP 06：编译、链接与目标文件中的符号</a><time datetime="2025-06-25T16:00:00.000Z" title="发表于 2025-06-26 00:00:00">2025-06-26</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/csapp0107/" title="CSAPP 07：存储层次结构与局部性">CSAPP 07：存储层次结构与局部性</a><time datetime="2025-06-29T16:00:00.000Z" title="发表于 2025-06-30 00:00:00">2025-06-30</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/csapp0108/" title="CSAPP 08：高速缓存映射、组相联与替换">CSAPP 08：高速缓存映射、组相联与替换</a><time datetime="2025-07-02T16:00:00.000Z" title="发表于 2025-07-03 00:00:00">2025-07-03</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/csapp0109/" title="CSAPP 09：虚拟内存的概念、页与地址翻译">CSAPP 09：虚拟内存的概念、页与地址翻译</a><time datetime="2025-07-06T16:00:00.000Z" title="发表于 2025-07-07 00:00:00">2025-07-07</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/csapp0110/" title="CSAPP 10：多级页表、TLB 与转换缓存">CSAPP 10：多级页表、TLB 与转换缓存</a><time datetime="2025-07-09T16:00:00.000Z" title="发表于 2025-07-10 00:00:00">2025-07-10</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/csapp0111/" title="CSAPP 11：程序优化：成本模型、依赖链与测量">CSAPP 11：程序优化：成本模型、依赖链与测量</a><time datetime="2025-07-13T16:00:00.000Z" title="发表于 2025-07-14 00:00:00">2025-07-14</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/csapp0112/" title="CSAPP 12：动态内存分配：对象生命周期与堆块">CSAPP 12：动态内存分配：对象生命周期与堆块</a><time datetime="2025-07-16T16:00:00.000Z" title="发表于 2025-07-17 00:00:00">2025-07-17</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/csapp0113/" title="CSAPP 13：分配器的查找、分裂、合并与碎片">CSAPP 13：分配器的查找、分裂、合并与碎片</a><time datetime="2025-07-20T16:00:00.000Z" title="发表于 2025-07-21 00:00:00">2025-07-21</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/csapp0114/" title="CSAPP 14：进程、多任务与异常控制流">CSAPP 14：进程、多任务与异常控制流</a><time datetime="2025-07-23T16:00:00.000Z" title="发表于 2025-07-24 00:00:00">2025-07-24</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/csapp0115/" title="CSAPP 15：系统级 IO、文件描述符与文件系统抽象">CSAPP 15：系统级 IO、文件描述符与文件系统抽象</a><time datetime="2025-07-27T16:00:00.000Z" title="发表于 2025-07-28 00:00:00">2025-07-28</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/csapp0116/" title="CSAPP 16：网络编程：字节流、套接字与应用协议">CSAPP 16：网络编程：字节流、套接字与应用协议</a><time datetime="2025-07-30T16:00:00.000Z" title="发表于 2025-07-31 00:00:00">2025-07-31</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/csapp0117/" title="CSAPP 17：并发程序、共享状态与基础同步">CSAPP 17：并发程序、共享状态与基础同步</a><time datetime="2025-08-03T16:00:00.000Z" title="发表于 2025-08-04 00:00:00">2025-08-04</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/csapp0118/" title="CSAPP 18：高级同步、条件变量与线程级并行">CSAPP 18：高级同步、条件变量与线程级并行</a><time datetime="2025-08-06T16:00:00.000Z" title="发表于 2025-08-07 00:00:00">2025-08-07</time></div></div></div></div><div class="card-widget card-recent-post"><div class="item-headline"><i class="fas fa-history"></i><span>最新文章</span></div><div class="aside-list"><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/classic-engineering-04/" title="从异星工厂谈工业系统的休眠唤醒机制">从异星工厂谈工业系统的休眠唤醒机制</a><time datetime="2026-12-23T16:00:00.000Z" title="发表于 2026-12-24 00:00:00">2026-12-24</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/classic-engineering-05/" title="从编译器中间表示谈具身智能的意图表达">从编译器中间表示谈具身智能的意图表达</a><time datetime="2026-12-22T16:00:00.000Z" title="发表于 2026-12-23 00:00:00">2026-12-23</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/cde-02/" title="不可变数据与状态快照">不可变数据与状态快照</a><time datetime="2026-12-22T16:00:00.000Z" title="发表于 2026-12-23 00:00:00">2026-12-23</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/design-problem-02/" title="经典程序设计与架构 02：缓存与数据库的更新顺序">经典程序设计与架构 02：缓存与数据库的更新顺序</a><time datetime="2026-12-22T16:00:00.000Z" title="发表于 2026-12-23 00:00:00">2026-12-23</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/egar-02/" title="如何利用 GitHub 构建可持久化的科研工作空间">如何利用 GitHub 构建可持久化的科研工作空间</a><time datetime="2026-12-22T16:00:00.000Z" title="发表于 2026-12-23 00:00:00">2026-12-23</time></div></div></div></div></div></div></div></main><footer id="footer"><div id="footer-wrap"><div class="footer-code-wrap"><div class="footer-elegant-code elegant-code" data-elegant-code="data-elegant-code"></div></div></div></footer></div><div id="rightside"><div id="rightside-config-hide"><button id="readmode" type="button" title="阅读模式"><i class="fas fa-book-open"></i></button><button id="darkmode" type="button" title="日间和夜间模式切换"><i class="fas fa-adjust"></i></button><button id="hide-aside-btn" type="button" title="单栏和双栏切换"><i class="fas fa-arrows-alt-h"></i></button></div><div id="rightside-config-show"><button id="rightside-config" type="button" title="设置"><i class="fas fa-cog fa-spin"></i></button><button class="close" id="mobile-toc-button" type="button" title="目录"><i class="fas fa-list-ul"></i></button><a id="to_footer" href="#footer-wrap" title="直达页脚" aria-label="直达页脚"><i class="fas fa-arrow-down"></i></a><button id="go-up" type="button" title="回到顶部"><span class="scroll-percent"></span><i class="fas fa-arrow-up"></i></button></div></div><div><script src="https://cdn.jsdelivr.net/npm/hexo-theme-butterfly@5.3.4/source/js/utils.min.js"></script><script src="https://cdn.jsdelivr.net/npm/hexo-theme-butterfly@5.3.4/source/js/main.min.js"></script><script src="https://cdn.jsdelivr.net/npm/medium-zoom@1.1.0/dist/medium-zoom.min.js"></script><script src="https://cdn.jsdelivr.net/npm/instant.page@5.2.0/instantpage.min.js" type="module"></script><div class="js-pjax"><script>(async () => {
+  const showKatex = () => {
+    document.querySelectorAll('#article-container .katex').forEach(el => el.classList.add('katex-show'))
+  }
+
+  if (!window.katex_js_css) {
+    window.katex_js_css = true
+    await btf.getCSS('https://cdn.jsdelivr.net/npm/katex@0.16.21/dist/katex.min.css')
+    if (false) {
+      await btf.getScript('https://cdn.jsdelivr.net/npm/katex@0.16.21/dist/contrib/copy-tex.min.js')
+    }
+  }
+
+  showKatex()
+})()</script><script>(() => {
+  const runMermaid = ele => {
+    window.loadMermaid = true
+    const theme = document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'default'
+
+    ele.forEach((item, index) => {
+      const mermaidSrc = item.firstElementChild
+      const mermaidThemeConfig = `%%{init:{ 'theme':'${theme}'}}%%\n`
+      const mermaidID = `mermaid-${index}`
+      const mermaidDefinition = mermaidThemeConfig + mermaidSrc.textContent
+
+      const renderFn = mermaid.render(mermaidID, mermaidDefinition)
+      const renderMermaid = svg => {
+        mermaidSrc.insertAdjacentHTML('afterend', svg)
+      }
+
+      // mermaid v9 and v10 compatibility
+      typeof renderFn === 'string' ? renderMermaid(renderFn) : renderFn.then(({ svg }) => renderMermaid(svg))
+    })
+  }
+
+  const codeToMermaid = () => {
+    const codeMermaidEle = document.querySelectorAll('pre > code.mermaid')
+    if (codeMermaidEle.length === 0) return
+
+    codeMermaidEle.forEach(ele => {
+      const preEle = document.createElement('pre')
+      preEle.className = 'mermaid-src'
+      preEle.hidden = true
+      preEle.textContent = ele.textContent
+      const newEle = document.createElement('div')
+      newEle.className = 'mermaid-wrap'
+      newEle.appendChild(preEle)
+      ele.parentNode.replaceWith(newEle)
+    })
+  }
+
+  const loadMermaid = () => {
+    if (true) codeToMermaid()
+    const $mermaid = document.querySelectorAll('#article-container .mermaid-wrap')
+    if ($mermaid.length === 0) return
+
+    const runMermaidFn = () => runMermaid($mermaid)
+    btf.addGlobalFn('themeChange', runMermaidFn, 'mermaid')
+    window.loadMermaid ? runMermaidFn() : btf.getScript('https://cdn.jsdelivr.net/npm/mermaid@11.4.1/dist/mermaid.min.js').then(runMermaidFn)
+  }
+
+  btf.addGlobalFn('encrypt', loadMermaid, 'mermaid')
+  window.pjax ? loadMermaid() : document.addEventListener('DOMContentLoaded', loadMermaid)
+})()</script><script>(() => {
+  const applyThemeDefaultsConfig = theme => {
+    if (theme === 'dark-mode') {
+      Chart.defaults.color = "rgba(255, 255, 255, 0.8)"
+      Chart.defaults.borderColor = "rgba(255, 255, 255, 0.2)"
+      Chart.defaults.scale.ticks.backdropColor = "transparent"
+    } else {
+      Chart.defaults.color = "rgba(0, 0, 0, 0.8)"
+      Chart.defaults.borderColor = "rgba(0, 0, 0, 0.1)"
+      Chart.defaults.scale.ticks.backdropColor = "transparent"
+    }
+  }
+
+  // Recursively traverse the config object and automatically apply theme-specific color schemes
+  const applyThemeConfig = (obj, theme) => {
+    if (typeof obj !== 'object' || obj === null) return
+
+    Object.keys(obj).forEach(key => {
+      const value = obj[key]
+      // If the property is an object and has theme-specific options, apply them
+      if (typeof value === 'object' && value !== null) {
+        if (value[theme]) {
+          obj[key] = value[theme] // Apply the value for the current theme
+        } else {
+          // Recursively process child objects
+          applyThemeConfig(value, theme)
+        }
+      }
+    })
+  }
+
+  const runChartJS = ele => {
+    window.loadChartJS = true
+
+    Array.from(ele).forEach((item, index) => {
+      const chartSrc = item.firstElementChild
+      const chartID = item.getAttribute('data-chartjs-id') || ('chartjs-' + index) // Use custom ID or default ID
+      const width = item.getAttribute('data-width')
+      const existingCanvas = document.getElementById(chartID)
+
+      // If a canvas already exists, remove it to avoid rendering duplicates
+      if (existingCanvas) {
+          existingCanvas.parentNode.remove()
+      }
+
+      const chartDefinition = chartSrc.textContent
+      const canvas = document.createElement('canvas')
+      canvas.id = chartID
+
+      const div = document.createElement('div')
+      div.className = 'chartjs-wrap'
+
+      if (width) {
+        div.style.width = width
+      }
+
+      div.appendChild(canvas)
+      chartSrc.insertAdjacentElement('afterend', div)
+
+      const ctx = document.getElementById(chartID).getContext('2d')
+
+      const config = JSON.parse(chartDefinition)
+
+      const theme = document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark-mode' : 'light-mode'
+
+      // Set default styles (initial setup)
+      applyThemeDefaultsConfig(theme)
+
+      // Automatically traverse the config and apply dual-mode color schemes
+      applyThemeConfig(config, theme)
+
+      new Chart(ctx, config)
+    })
+  }
+
+  const loadChartJS = () => {
+    const chartJSEle = document.querySelectorAll('#article-container .chartjs-container')
+    if (chartJSEle.length === 0) return
+
+    window.loadChartJS ? runChartJS(chartJSEle) : btf.getScript('https://cdn.jsdelivr.net/npm/chart.js@4.4.8/dist/chart.umd.min.js').then(() => runChartJS(chartJSEle))
+  }
+
+  // Listen for theme change events
+  btf.addGlobalFn('themeChange', loadChartJS, 'chartjs')
+  btf.addGlobalFn('encrypt', loadChartJS, 'chartjs')
+
+  window.pjax ? loadChartJS() : document.addEventListener('DOMContentLoaded', loadChartJS)
+})()</script></div><script data-pjax src="/self/link-loader.js"></script><script data-pjax src="/self/bubble-animation.js"></script><script data-pjax src="/self/contact-popup.js"></script><script data-pjax src="/self/elegant-code.js"></script><script data-pjax src="/self/footer-jump.js"></script><script data-pjax src="/self/home-rail-love.js"></script><script data-pjax src="/self/post-rail.js"></script><script src="https://cdn.jsdelivr.net/npm/butterfly-extsrc@1.1.4/dist/activate-power-mode.min.js"></script><script>POWERMODE.colorful = false;
+POWERMODE.shake = false;
+POWERMODE.mobile = false;
+document.body.addEventListener('input', POWERMODE);
+</script><script src="https://cdn.jsdelivr.net/npm/pjax@0.2.8/pjax.min.js"></script><script>(() => {
+  const pjaxSelectors = ["head > title","#config-diff","#body-wrap","#rightside-config-hide","#rightside-config-show",".js-pjax"]
+
+  window.pjax = new Pjax({
+    elements: 'a:not([target="_blank"]):not([href="/portfolio/"])',
+    selectors: pjaxSelectors,
+    cacheBust: false,
+    analytics: true,
+    scrollRestoration: false
+  })
+
+  const triggerPjaxFn = (val) => {
+    if (!val) return
+    Object.values(val).forEach(fn => fn())
+  }
+
+  document.addEventListener('pjax:send', () => {
+    // removeEventListener
+    btf.removeGlobalFnEvent('pjaxSendOnce')
+    btf.removeGlobalFnEvent('themeChange')
+
+    // reset readmode
+    const $bodyClassList = document.body.classList
+    if ($bodyClassList.contains('read-mode')) $bodyClassList.remove('read-mode')
+
+    triggerPjaxFn(window.globalFn.pjaxSend)
+  })
+
+  document.addEventListener('pjax:complete', () => {
+    btf.removeGlobalFnEvent('pjaxCompleteOnce')
+    document.querySelectorAll('script[data-pjax]').forEach(item => {
+      const newScript = document.createElement('script')
+      const content = item.text || item.textContent || item.innerHTML || ""
+      Array.from(item.attributes).forEach(attr => newScript.setAttribute(attr.name, attr.value))
+      newScript.appendChild(document.createTextNode(content))
+      item.parentNode.replaceChild(newScript, item)
+    })
+
+    triggerPjaxFn(window.globalFn.pjaxComplete)
+  })
+
+  document.addEventListener('pjax:error', e => {
+    if (e.request.status === 404) {
+      const usePjax = true
+      true 
+        ? (usePjax ? pjax.loadUrl('/404') : window.location.href = '/404')
+        : window.location.href = e.request.responseURL
+    }
+  })
+})()</script><div id="local-search"><div class="search-dialog"><nav class="search-nav"><span class="search-dialog-title">搜索</span><span id="loading-status"></span><button class="search-close-button"><i class="fas fa-times"></i></button></nav><div class="text-center" id="loading-database"><i class="fas fa-spinner fa-pulse"></i><span>  数据加载中</span></div><div class="search-wrap"><div id="local-search-input"><div class="local-search-box"><input class="local-search-box--input" placeholder="搜索文章" type="text"/></div></div><hr/><div id="local-search-results"></div><div id="local-search-stats-wrap"></div></div></div><div id="search-mask"></div><script src="/js/search/local-search.js"></script></div></div></body></html>
