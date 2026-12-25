@@ -4,9 +4,8 @@ title: Leetcode 0012. Integer to Roman (python)
 tags:
   - leetcode
   - Python
-  - 贪心算法
+  - 算法
   - 字符串
-  - match-case
 categories: [Algorithms, Leetcode-Python]
 series: [Leetcode-Python]
 abbrlink: 'integer-to-roman'

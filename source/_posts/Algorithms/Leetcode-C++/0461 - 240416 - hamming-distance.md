@@ -3,7 +3,7 @@
 title: Leetcode 0461.hamming-distance
 tags:
   - leetcode
-  - Hash Table
+  - 哈希表
 categories: [Algorithms, Leetcode-C++]
 series: [Leetcode-C++]
 abbrlink: '42330e94'

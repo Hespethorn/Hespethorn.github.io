@@ -1,11 +1,9 @@
 ---
 title: Codex Desktop gpt-5.5调用失败解决方案
 tags:
-  - 文章
-  - Codex
-  - 故障排查
-  - AI工具
-  - 解决方案
+  - AI编程
+  - 调试
+  - 工程实践
 categories: [AI-ML, AI-App]
 abbrlink: 83f26f3b
 date: 2026-06-29

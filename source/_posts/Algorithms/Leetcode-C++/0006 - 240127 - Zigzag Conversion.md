@@ -4,7 +4,7 @@ title: Leetcode 0006. Zigzag Conversion
 tags:
   - leetcode
   - 字符串
-  - 模拟
+  - 算法
 categories: [Algorithms, Leetcode-C++]
 series: [Leetcode-C++]
 abbrlink: d9e0f5b2

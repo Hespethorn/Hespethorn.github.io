@@ -2,11 +2,8 @@
 
 title: Claude Skills 核心概念与组成
 tags:
-  - Claude
-  - AI
-  - Skills
-  - 核心概念
-  - 技术架构
+  - 大语言模型
+  - 智能体
 categories: [AI-ML, AI-App]
 abbrlink: d7010ecc
 date: 2026-02-15

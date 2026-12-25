@@ -3,10 +3,8 @@ title: KISS 与 YAGNI：可逆的复杂度
 date: 2026-11-20
 categories: [Systems, Dev-Practice]
 tags:
-  - KISS
-  - YAGNI
-  - 过度设计
-  - 构建脚本
+  - 软件工程
+  - CMake
   - 工程实践
 series: [Dev-Practice]
 abbrlink: kiss-yagni-prepaid-cost

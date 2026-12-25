@@ -3,10 +3,7 @@
 title: Python格式化字符串：f-string用法详解
 tags:
   - Python
-  - 基础
   - 字符串
-  - f-string
-  - 格式化
 categories: [Languages, Python]
 series: [Python]
 abbrlink: 1276b97d

@@ -4,8 +4,6 @@ title: Python @classmethod 本质上就是C++ 的静态成员？
 tags:
   - Python
   - C++
-  - /@classmethod
-  - 静态成员
 categories: [Languages, Python]
 series: [Python]
 abbrlink: python-classmethod-vs-cpp-static

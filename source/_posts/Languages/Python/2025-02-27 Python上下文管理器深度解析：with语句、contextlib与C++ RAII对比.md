@@ -3,10 +3,7 @@
 title: Python上下文管理器深度解析：with语句、contextlib与C++ RAII对比
 tags:
   - Python
-  - 上下文管理器
-  - with语句
-  - contextlib
-  - RAII
+  - C++
 categories: [Languages, Python]
 series: [Python]
 abbrlink: python-context-manager-deep-dive

@@ -1,5 +1,7 @@
 ---
 title: Python typing 协议与泛型深度解析：用「形状」而不是「血缘」约束类型
+tags:
+  - Python
 categories: [Languages, Python]
 series: [Python]
 abbrlink: 7ed059a9

@@ -5,10 +5,8 @@ tags:
   - leetcode
   - Python
   - 双指针
-  - 中心扩展
-  - Manacher
-  - 动态规划
   - 字符串
+  - 算法
 categories: [Algorithms, Leetcode-Python]
 series: [Leetcode-Python]
 abbrlink: 'b2c6d9f3'

@@ -2,7 +2,9 @@
 title: 最小生成树：Kruskal 与 Prim
 date: 2025-03-06
 categories: [CS-Fundamentals, CS61B]
-tags: [Java, 最小生成树, Kruskal, Prim, 并查集]
+tags:
+  - Java
+  - 数据结构
 series: [CS61B]
 abbrlink: c61b0114
 ---

@@ -2,7 +2,7 @@
 
 title: Leetcode 0349. Intersection of Two Arrays
 tags:
-  - Hash
+  - 哈希表
 categories: [Algorithms, Leetcode-C++]
 series: [Leetcode-C++]
 abbrlink: 21b9229c

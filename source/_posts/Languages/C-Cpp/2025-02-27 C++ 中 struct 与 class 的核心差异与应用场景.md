@@ -2,9 +2,7 @@
 
 title: C++ 中 struct 与 class 的核心差异与应用场景
 tags:
-  - class
-  - struct
-  - Foundational-Syntax-and-Core-Concepts
+  - C++
 categories: [Languages, C-Cpp]
 abbrlink: e7ef88fa
 date: 2025-02-27

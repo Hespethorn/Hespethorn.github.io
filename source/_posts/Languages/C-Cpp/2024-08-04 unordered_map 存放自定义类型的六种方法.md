@@ -2,9 +2,6 @@
 
 tags:
   - C++
-  - unordered_map
-  - 自定义类型
-  - Foundational-Syntax-and-Core-Concepts
 categories: [Languages, C-Cpp]
 abbrlink: 9ead7de4
 title: unordered_map 存放自定义类型的六种方法

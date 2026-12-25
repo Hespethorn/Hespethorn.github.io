@@ -4,8 +4,8 @@ title: Leetcode 0003. Longest Substring Without Repeating Characters (python)
 tags:
   - leetcode
   - Python
-  - 哈希数组
-  - 滑动窗口
+  - 哈希表
+  - 双指针
 categories: [Algorithms, Leetcode-Python]
 series: [Leetcode-Python]
 abbrlink: '3a5f8e01'

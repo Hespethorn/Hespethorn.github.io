@@ -2,9 +2,7 @@
 title: Lua 语言系列：1.2 metatable 深挖——__index、__newindex 与运算符重载
 tags:
   - Lua
-  - metatable
-  - 元方法
-  - 运算符重载
+  - C++
 categories: [Languages, Lua]
 series: [Lua]
 abbrlink: lua0102

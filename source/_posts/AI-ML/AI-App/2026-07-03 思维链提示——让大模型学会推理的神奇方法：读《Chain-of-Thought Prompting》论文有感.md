@@ -1,11 +1,7 @@
 ---
 title: 思维链提示——让大模型学会推理的神奇方法：读《Chain-of-Thought Prompting》论文有感
 tags:
-  - 文章
   - 大语言模型
-  - 提示工程
-  - Chain-of-Thought
-  - 论文解读
 categories: [AI-ML, AI-App]
 abbrlink: cf051ed8
 date: 2026-07-03

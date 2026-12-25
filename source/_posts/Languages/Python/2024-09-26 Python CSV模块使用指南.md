@@ -3,9 +3,7 @@
 title: Python CSV模块使用指南
 tags:
   - Python
-  - CSV
-  - 数据处理
-  - 文件操作
+  - 数据库
 categories: [Languages, Python]
 series: [Python]
 abbrlink: python-csv-module-guide

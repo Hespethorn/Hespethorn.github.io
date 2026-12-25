@@ -5,7 +5,7 @@ tags:
   - leetcode
   - Python
   - 字符串
-  - 模拟
+  - 算法
 categories: [Algorithms, Leetcode-Python]
 series: [Leetcode-Python]
 abbrlink: 'c7d8e4a1'

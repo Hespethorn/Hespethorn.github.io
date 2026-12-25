@@ -2,7 +2,7 @@
 
 title: Leetcode 0023.merge-k-sorted-lists
 tags:
-  - queue
+  - 数据结构
 categories: [Algorithms, Leetcode-C++]
 series: [Leetcode-C++]
 abbrlink: ab971fff

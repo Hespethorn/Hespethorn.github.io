@@ -2,8 +2,7 @@
 
 title: getaddrinfo 查找网络IP
 tags:
-  - getaddrinfo
-  - Foundational-Syntax-and-Core-Concepts
+  - Linux
 categories: [Networking]
 abbrlink: 70d59293
 date: 2025-09-04

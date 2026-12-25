@@ -3,10 +3,6 @@
 title: Python基础：print输出、input输入与注释语法
 tags:
   - Python
-  - 基础
-  - print
-  - input
-  - 注释
 categories: [Languages, Python]
 series: [Python]
 abbrlink: 6f73d8d8

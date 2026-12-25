@@ -4,7 +4,7 @@ title: Leetcode 0022.GenerateParentheses
 tags:
   - C语言
   - 数据结构
-  - 程序
+  - 软件工程
   - 函数
 categories: [Algorithms, Leetcode-C++]
 series: [Leetcode-C++]

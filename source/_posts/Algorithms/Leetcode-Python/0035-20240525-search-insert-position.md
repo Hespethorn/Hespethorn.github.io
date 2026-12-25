@@ -5,7 +5,7 @@ tags:
   - leetcode
   - Python
   - Array
-  - Binary Search
+  - 二分查找
 categories: [Algorithms, Leetcode-Python]
 series: [Leetcode-Python]
 abbrlink: 5cd882be

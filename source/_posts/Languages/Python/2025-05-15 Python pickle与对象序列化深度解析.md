@@ -2,9 +2,6 @@
 title: Python pickle 与对象序列化深度解析：把对象连结构带指令一起冻住再复活
 tags:
   - Python
-  - 序列化
-  - pickle
-  - 对象持久化
 categories: [Languages, Python]
 series: [Python]
 abbrlink: 7a670d8e

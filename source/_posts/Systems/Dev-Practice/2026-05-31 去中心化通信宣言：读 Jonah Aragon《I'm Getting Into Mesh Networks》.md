@@ -2,14 +2,8 @@
 
 title: 去中心化通信宣言：读 Jonah Aragon《I'm Getting Into Mesh Networks》
 tags:
-  - Mesh网络
-  - LoRa
-  - Meshtastic
-  - Reticulum
-  - 自组网
-  - 去中心化
-  - 读后感
-  - Computer-Networking
+  - 网络协议
+  - 架构设计
 categories: [Systems, Dev-Practice]
 abbrlink: mesh-networks-meshtastic-reticulum
 date: 2026-05-31

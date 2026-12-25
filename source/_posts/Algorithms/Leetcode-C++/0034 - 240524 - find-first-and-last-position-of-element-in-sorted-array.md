@@ -4,7 +4,7 @@ title: Leetcode 0034.find-first-and-last-position-of-element-in-sorted-array
 tags:
   - leetcode
   - Array
-  - Binary Search
+  - 二分查找
 categories: [Algorithms, Leetcode-C++]
 series: [Leetcode-C++]
 abbrlink: 9a0b1c2d

@@ -3,13 +3,7 @@
 
 title: 进程间通信：pipe 与 socketpair 对比
 tags:
-  - 进程间通信 (IPC)
-  - Unix 系统编程
-  - pipe
-  - socketpair
-  - 文件描述符
-  - fork
-  - Computer-Networking
+  - Linux
 categories: [Networking]
 abbrlink: d568c8d6
 date: 2023-06-21

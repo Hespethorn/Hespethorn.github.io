@@ -5,8 +5,7 @@ tags:
   - leetcode
   - Python
   - 双指针
-  - 贪心算法
-  - 数组
+  - 算法
 categories: [Algorithms, Leetcode-Python]
 series: [Leetcode-Python]
 abbrlink: 'container-with-most-water'

@@ -2,10 +2,8 @@
 title: Python lru_cache深度解析：用备忘录把递归从指数砍到线性
 tags:
   - Python
-  - lru_cache
   - 缓存
   - 性能优化
-  - 装饰器
 categories: [Languages, Python]
 series: [Python]
 abbrlink: eb898813

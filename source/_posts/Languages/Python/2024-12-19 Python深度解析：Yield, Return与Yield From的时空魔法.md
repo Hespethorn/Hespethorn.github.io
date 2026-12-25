@@ -3,9 +3,7 @@
 title: Python深度解析：Yield, Return与Yield From的时空魔法
 tags:
   - Python
-  - 生成器
-  - yield
-  - 协程
+  - 并发
 categories: [Languages, Python]
 series: [Python]
 abbrlink: python-yield-return-yield-from

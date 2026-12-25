@@ -3,7 +3,6 @@
 title: Linux 系统监控利器：ps、free、top 指令深度解析
 tags:
   - Linux
-  - 监控指令
 categories: [Systems, Linux]
 abbrlink: 7cf36d2
 date: 2022-12-11

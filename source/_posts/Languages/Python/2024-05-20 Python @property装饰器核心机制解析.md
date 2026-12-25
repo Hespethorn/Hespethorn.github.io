@@ -3,9 +3,6 @@
 title: Python @property装饰器核心机制解析
 tags:
   - Python
-  - 装饰器
-  - /@property
-  - 属性
 categories: [Languages, Python]
 series: [Python]
 abbrlink: python-property-decorator-core

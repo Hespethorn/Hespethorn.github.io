@@ -3,10 +3,7 @@
 title: 跨语言多分支控制流深度解析：C++ switch vs Python match vs Scheme cond
 tags:
   - Python
-  - match-case
   - C++
-  - Scheme
-  - 控制流
 categories: [Languages, Python]
 series: [Python]
 abbrlink: python-match-vs-cpp-switch-vs-scheme-cond

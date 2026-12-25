@@ -3,10 +3,8 @@
 title: 从进程调度到分布式系统的并发控制（Operating-Systems）
 tags:
   - 操作系统
-  - 进程调度
+  - Linux
   - 内存管理
-  - 内存映射
-  - Practical-System-Development
 categories: [Systems, Internals]
 abbrlink: e308a55d
 date: 2022-06-02

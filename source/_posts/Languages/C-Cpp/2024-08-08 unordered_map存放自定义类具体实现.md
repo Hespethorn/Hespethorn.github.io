@@ -2,9 +2,6 @@
 
 tags:
   - C++
-  - unordered_map
-  - 自定义类型
-  - Foundational-Syntax-and-Core-Concepts
 categories: [Languages, C-Cpp]
 abbrlink: d8781b37
 title: unordered_map存放自定义类具体实现

@@ -2,10 +2,7 @@
 
 title: JavaScript 表单交互与现代化重构：从原生弹窗到优雅交互
 tags:
-  - Technical-Articles
-  - JavaScript
-  - ES6
-  - 表单
+  - 前端
 categories: [Frontend]
 series: [Frontend]
 abbrlink: a3c5e7f1

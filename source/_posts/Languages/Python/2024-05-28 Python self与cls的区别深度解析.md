@@ -3,10 +3,6 @@
 title: Python self与cls的区别深度解析
 tags:
   - Python
-  - self
-  - cls
-  - 实例方法
-  - 类方法
 categories: [Languages, Python]
 series: [Python]
 abbrlink: python-self-vs-cls

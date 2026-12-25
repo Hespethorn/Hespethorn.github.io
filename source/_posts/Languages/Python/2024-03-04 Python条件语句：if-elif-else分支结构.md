@@ -3,11 +3,6 @@
 title: Python条件语句：if-elif-else分支结构
 tags:
   - Python
-  - 基础
-  - 条件语句
-  - if
-  - elif
-  - else
 categories: [Languages, Python]
 series: [Python]
 abbrlink: 70c320a5

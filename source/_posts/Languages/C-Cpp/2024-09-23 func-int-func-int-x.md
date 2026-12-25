@@ -2,8 +2,7 @@
 
 title: func(int) & func(int x)
 tags:
-  - 形参
-  - Foundational-Syntax-and-Core-Concepts
+  - 函数
 categories: [Languages, C-Cpp]
 abbrlink: f175abb2
 date: 2024-09-23

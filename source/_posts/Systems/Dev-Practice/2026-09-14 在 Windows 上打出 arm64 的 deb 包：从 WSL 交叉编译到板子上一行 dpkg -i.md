@@ -1,10 +1,7 @@
 ---
 title: 在 Windows 上打出 arm64 的 deb 包：从 WSL 交叉编译到板子上一行 dpkg -i
 tags:
-  - deb
-  - 交叉编译
-  - aarch64
-  - WSL
+  - Linux
   - CMake
 categories: [Systems, Dev-Practice]
 abbrlink: b3e4a71c

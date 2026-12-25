@@ -4,11 +4,7 @@
 title: 从线性表到分布式（Data-Structures）
 tags:
   - 数据结构
-  - 系列文章
   - 算法
-  - 伪代码
-  - 算法优化
-  - Data-Structures-and-Algorithms
 categories: [Algorithms, DSA]
 abbrlink: 8ca7f13c
 date: 2022-05-15

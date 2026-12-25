@@ -5,8 +5,7 @@ tags:
   - leetcode
   - Python
   - 字符串
-  - 有限状态机
-  - 整数溢出
+  - 并发
 categories: [Algorithms, Leetcode-Python]
 series: [Leetcode-Python]
 abbrlink: 'f2a3b4d5'

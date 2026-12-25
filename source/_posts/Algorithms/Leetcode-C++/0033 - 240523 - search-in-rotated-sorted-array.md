@@ -4,7 +4,7 @@ title: Leetcode 0033.search-in-rotated-sorted-array
 tags:
   - leetcode
   - Array
-  - Binary Search
+  - 二分查找
 categories: [Algorithms, Leetcode-C++]
 series: [Leetcode-C++]
 abbrlink: 1a2b3c4d

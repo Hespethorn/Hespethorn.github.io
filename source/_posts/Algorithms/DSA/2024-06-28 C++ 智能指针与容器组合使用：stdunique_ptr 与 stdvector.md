@@ -3,9 +3,7 @@
 
 tags:
   - C++
-  - nique_ptr
-  - Vector
-  - Data-Structures-and-Algorithms
+  - 数据结构
 categories: [Algorithms, DSA]
 abbrlink: ebb68aeb
 title: 'C++ 智能指针与容器组合使用：std::unique_ptr 与 std::vector'

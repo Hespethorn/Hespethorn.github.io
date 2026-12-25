@@ -4,10 +4,6 @@
 title: Linux service 与 systemd
 tags:
   - Linux
-  - systemd
-  - Service
-  - OS
-  - Internals
 categories: [Systems, Internals]
 abbrlink: 5ab37a67
 date: 2025-11-23

@@ -2,8 +2,7 @@
 title: Python __slots__深度解析：用固定布局干掉实例字典
 tags:
   - Python
-  - __slots__
-  - 内存优化
+  - 内存管理
   - 面向对象
 categories: [Languages, Python]
 series: [Python]

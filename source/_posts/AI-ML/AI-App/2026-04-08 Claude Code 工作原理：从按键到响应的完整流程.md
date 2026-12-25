@@ -2,11 +2,8 @@
 
 title: Claude Code 工作原理：从按键到响应的完整流程
 tags:
-  - Claude
-  - AI
-  - 代码编辑器
-  - 工作原理
-  - Agent Loop
+  - 大语言模型
+  - 智能体
 categories: [AI-ML, AI-App]
 abbrlink: 79788a1e
 date: 2026-04-08

@@ -3,10 +3,7 @@
 title: CMake 链接时隐藏静态库导出符号：-Bsymbolic 与 --exclude-libs 深度解析
 tags:
   - CMake
-  - 链接器
-  - 符号可见性
-  - 静态库
-  - 动态库
+  - Linux
 categories: [Systems, CMake]
 abbrlink: 4abb37f5
 date: 2026-06-17

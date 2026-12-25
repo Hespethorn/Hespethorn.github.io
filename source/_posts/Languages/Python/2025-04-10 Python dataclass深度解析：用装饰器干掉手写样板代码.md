@@ -2,9 +2,6 @@
 title: Python dataclass深度解析：用装饰器干掉手写样板代码
 tags:
   - Python
-  - dataclass
-  - 装饰器
-  - 结构化数据
 categories: [Languages, Python]
 series: [Python]
 abbrlink: 8a58ce8c

@@ -4,11 +4,8 @@
 title: Protocol Buffers大型结构体设计：分段更新与强制同步策略
 tags:
   - C++
-  - Protocol Buffers
-  - protobuf
   - 分布式系统
-  - 数据同步
-  - Data-Structures-and-Algorithms
+  - 数据库
 categories: [Algorithms, DSA]
 abbrlink: protobuf-large-structure-design
 date: 2026-03-20

@@ -2,9 +2,8 @@
 
 title: 'C++ 中 std::bind 与 std::function'
 tags:
-  - function
-  - bind
-  - Foundational-Syntax-and-Core-Concepts
+  - 函数
+  - C++
 categories: [Languages, C-Cpp]
 abbrlink: a9e5787b
 date: 2024-10-20

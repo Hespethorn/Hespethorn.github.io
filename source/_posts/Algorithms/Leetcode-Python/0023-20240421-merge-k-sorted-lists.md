@@ -5,8 +5,8 @@ tags:
   - leetcode
   - Python
   - 链表
-  - 分治
-  - 堆
+  - 算法
+  - 数据结构
 categories: [Algorithms, Leetcode-Python]
 series: [Leetcode-Python]
 abbrlink: 'merge-k-sorted-lists'

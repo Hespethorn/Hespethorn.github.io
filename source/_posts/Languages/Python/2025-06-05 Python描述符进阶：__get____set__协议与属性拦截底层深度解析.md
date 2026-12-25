@@ -2,9 +2,7 @@
 title: Python描述符进阶：__get__/__set__协议与属性拦截底层深度解析
 tags:
   - Python
-  - 描述符
-  - 元编程
-  - C++对比
+  - C++
 categories:
   - Languages
   - Python

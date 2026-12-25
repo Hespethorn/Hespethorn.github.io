@@ -4,8 +4,7 @@ title: Leetcode 0009. Palindrome Number (python)
 tags:
   - leetcode
   - Python
-  - 数学
-  - 回文数
+  - 字符串
   - 双指针
 categories: [Algorithms, Leetcode-Python]
 series: [Leetcode-Python]

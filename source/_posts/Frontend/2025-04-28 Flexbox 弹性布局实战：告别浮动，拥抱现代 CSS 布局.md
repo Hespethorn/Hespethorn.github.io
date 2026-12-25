@@ -2,10 +2,7 @@
 
 title: Flexbox 弹性布局实战：告别浮动，拥抱现代 CSS 布局
 tags:
-  - Technical-Articles
-  - CSS
-  - Flexbox
-  - 布局
+  - 前端
 categories: [Frontend]
 series: [Frontend]
 abbrlink: c3e5f7a9

@@ -3,8 +3,6 @@
 title: C++中基于mt19937的随机sequenceNumber生成实现
 tags:
   - C++
-  - sequenceNumber
-  - Foundational-Syntax-and-Core-Concepts
 categories: [Languages, C-Cpp]
 abbrlink: 393e9a0a
 date: 2025-12-23

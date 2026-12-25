@@ -3,9 +3,7 @@
 title: Python描述符与property机制深度解析：把"属性访问"做成一等公民
 tags:
   - Python
-  - 描述符
-  - property
-  - 元编程
+  - C++
 categories: [Languages, Python]
 series: [Python]
 abbrlink: c5b1a9e2

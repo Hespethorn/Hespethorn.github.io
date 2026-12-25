@@ -3,10 +3,7 @@
 title: Python函数定义：def关键字与缩进规则
 tags:
   - Python
-  - 基础
   - 函数
-  - def
-  - 缩进
 categories: [Languages, Python]
 series: [Python]
 abbrlink: 3464d813

@@ -3,12 +3,7 @@
 title: Python循环结构：while与for迭代器详解
 tags:
   - Python
-  - 基础
-  - 循环
-  - while
-  - for
-  - range
-  - 迭代器
+  - C++
 categories: [Languages, Python]
 series: [Python]
 abbrlink: python-loops-while-for

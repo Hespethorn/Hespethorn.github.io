@@ -2,9 +2,6 @@
 
 tags:
   - C++
-  - 共享
-  - 写时复制
-  - Foundational-Syntax-and-Core-Concepts
 categories: [Languages, C-Cpp]
 abbrlink: 5c9d9f2f
 title: C++ 写时复制 (Copy-on-Write)

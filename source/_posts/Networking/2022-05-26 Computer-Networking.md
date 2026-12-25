@@ -3,11 +3,8 @@
 
 title: 从Socket编程到QUIC协议（Computer-Networking）
 tags:
-  - 网络协议栈
-  - TCP/IP
+  - 网络协议
   - HTTP
-  - 网络安全
-  - Computer-Networking
 categories: [Networking]
 abbrlink: 1d6b4bdc
 date: 2022-05-26

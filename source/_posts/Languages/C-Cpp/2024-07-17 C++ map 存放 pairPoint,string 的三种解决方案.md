@@ -2,9 +2,6 @@
 
 tags:
   - C++
-  - map
-  - 自定义类
-  - Foundational-Syntax-and-Core-Concepts
 categories: [Languages, C-Cpp]
 abbrlink: 49b110e8
 title: 'map 存放 pair<Point,string> 的三种解决方案'

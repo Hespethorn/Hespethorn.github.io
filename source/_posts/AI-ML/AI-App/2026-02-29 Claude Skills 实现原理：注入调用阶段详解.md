@@ -2,11 +2,8 @@
 
 title: Claude Skills 实现原理：注入调用阶段详解
 tags:
-  - Claude
-  - AI
-  - Skills
-  - 实现原理
-  - 注入调用
+  - 大语言模型
+  - 智能体
 categories: [AI-ML, AI-App]
 abbrlink: 4d5e6f7g
 date: 2026-02-29

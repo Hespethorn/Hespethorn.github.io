@@ -3,7 +3,7 @@
 
 title: C++/MySQL/Redis 锁机制 - 2
 tags:
-  - MySQL
+  - 数据库
 categories: [Database, Mysql]
 abbrlink: f77ba2fa
 date: 2025-05-10

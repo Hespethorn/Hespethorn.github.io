@@ -3,10 +3,6 @@
 title: Scheme quote深度解析：求值与数据的边界
 tags:
   - Python
-  - Scheme
-  - quote
-  - 解释器
-  - 求值规则
 categories: [Languages, Python]
 series: [Python]
 abbrlink: python-scheme-quote-explained

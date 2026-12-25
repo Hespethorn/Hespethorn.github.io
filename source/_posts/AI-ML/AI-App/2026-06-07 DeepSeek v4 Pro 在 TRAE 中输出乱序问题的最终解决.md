@@ -2,14 +2,10 @@
 
 title: DeepSeek v4 Pro 在 TRAE 中输出乱序问题的最终解决
 tags:
-  - DeepSeek
-  - TRAE
-  - AI
-  - 流式输出
-  - SSE
-  - reasoning_content
+  - 大语言模型
+  - AI编程
   - 调试
-  - AI-application
+  - 智能体
 categories: [AI-ML, AI-App]
 abbrlink: deepseek-v4-trae-fix
 date: 2026-06-07

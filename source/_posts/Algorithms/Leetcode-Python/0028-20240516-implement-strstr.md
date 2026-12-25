@@ -4,9 +4,8 @@ title: Leetcode 0028.Implement strStr()(python)
 tags:
   - leetcode
   - Python
-  - 字符串匹配
-  - KMP
-  - 暴力匹配
+  - 字符串
+  - 算法
 categories: [Algorithms, Leetcode-Python]
 series: [Leetcode-Python]
 abbrlink: 'implement-strstr'

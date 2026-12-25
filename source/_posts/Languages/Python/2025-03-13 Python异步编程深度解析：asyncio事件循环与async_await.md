@@ -3,11 +3,8 @@
 title: Python异步编程深度解析：asyncio事件循环与async/await（及与多线程对比）
 tags:
   - Python
-  - 异步编程
-  - asyncio
-  - 协程
   - 并发
-  - C++对比
+  - C++
 categories: [Languages, Python]
 series: [Python]
 abbrlink: python-asyncio-deep-dive

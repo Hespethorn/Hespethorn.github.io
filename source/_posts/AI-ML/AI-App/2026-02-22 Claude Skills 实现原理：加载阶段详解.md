@@ -2,11 +2,8 @@
 
 title: Claude Skills 实现原理：加载阶段详解
 tags:
-  - Claude
-  - AI
-  - Skills
-  - 实现原理
-  - 加载阶段
+  - 大语言模型
+  - 智能体
 categories: [AI-ML, AI-App]
 abbrlink: 3c4d5e6f
 date: 2026-02-22

@@ -3,10 +3,6 @@
 title: 跨越范式的组合艺术：Scheme begin vs Python逗号
 tags:
   - Python
-  - Scheme
-  - begin
-  - 元组
-  - 函数式编程
 categories: [Languages, Python]
 series: [Python]
 abbrlink: python-comma-vs-scheme-begin

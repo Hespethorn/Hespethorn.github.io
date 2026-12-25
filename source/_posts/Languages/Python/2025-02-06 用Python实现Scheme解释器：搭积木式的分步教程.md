@@ -3,10 +3,6 @@
 title: 用Python实现Scheme解释器：搭积木式的分步教程
 tags:
   - Python
-  - Scheme
-  - 解释器
-  - 解析器
-  - 闭包
 categories: [Languages, Python]
 series: [Python]
 abbrlink: python-scheme-interpreter-tutorial

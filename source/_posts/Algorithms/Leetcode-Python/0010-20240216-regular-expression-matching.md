@@ -4,8 +4,7 @@ title: Leetcode 0010. Regular Expression Matching (python)
 tags:
   - leetcode
   - Python
-  - 动态规划
-  - 正则表达式
+  - 算法
   - 递归
 categories: [Algorithms, Leetcode-Python]
 series: [Leetcode-Python]

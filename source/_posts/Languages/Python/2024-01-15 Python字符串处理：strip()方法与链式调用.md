@@ -3,10 +3,7 @@
 title: Python字符串处理：strip()方法与链式调用
 tags:
   - Python
-  - 基础
   - 字符串
-  - strip
-  - 字符串方法
 categories: [Languages, Python]
 series: [Python]
 abbrlink: c9d4403c

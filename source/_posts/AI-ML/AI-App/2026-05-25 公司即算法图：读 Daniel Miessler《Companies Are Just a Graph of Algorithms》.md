@@ -2,13 +2,11 @@
 
 title: 公司即算法图：读 Daniel Miessler《Companies Are Just a Graph of Algorithms》
 tags:
-  - AI
   - 算法
-  - 商业
-  - 自动化
-  - 系统思维
-  - 读后感
-  - AI-application
+  - AI监管
+  - 工程实践
+  - 系统设计
+  - 智能体
 categories: [AI-ML, AI-App]
 abbrlink: companies-graph-of-algorithms
 date: 2026-05-25

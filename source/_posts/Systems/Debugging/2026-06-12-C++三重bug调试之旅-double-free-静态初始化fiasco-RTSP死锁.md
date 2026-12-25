@@ -5,11 +5,8 @@ title: 一次 C++ 程序三重 bug 的调试之旅：double-free、静态初始�
 tags:
   - C++
   - 调试
-  - ELF
-  - RTSP
+  - Linux
   - 多线程
-  - ZLMediaKit
-  - Debugging
 categories: [Systems, Debugging]
 abbrlink: b7e3a912
 date: 2026-06-12

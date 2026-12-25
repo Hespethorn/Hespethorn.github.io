@@ -4,7 +4,7 @@ title: Leetcode 0020.Valid Parentheses(python)
 tags:
   - leetcode
   - Python
-  - 栈
+  - 数据结构
   - 字符串
 categories: [Algorithms, Leetcode-Python]
 series: [Leetcode-Python]

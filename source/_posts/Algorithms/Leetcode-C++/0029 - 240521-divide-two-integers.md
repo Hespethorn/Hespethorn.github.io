@@ -4,8 +4,7 @@ title: Leetcode 0029.Divide Two Integers(C++)
 tags:
   - leetcode
   - C++
-  - 位运算
-  - 数学
+  - 算法
 categories: [Algorithms, Leetcode-C++]
 series: [Leetcode-C++]
 abbrlink: 'divide-two-integers-cpp'

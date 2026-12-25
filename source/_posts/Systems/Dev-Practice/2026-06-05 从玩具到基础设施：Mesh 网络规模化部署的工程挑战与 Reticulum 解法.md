@@ -2,14 +2,7 @@
 
 title: 从玩具到基础设施：Mesh 网络规模化部署的工程挑战与 Reticulum 解法
 tags:
-  - Mesh网络
-  - Reticulum
-  - LoRa
-  - 网络工程
-  - 自组网
-  - 信道拥塞
-  - QoS
-  - Computer-Networking
+  - 网络协议
 categories: [Systems, Dev-Practice]
 abbrlink: 2f551e47
 date: 2026-06-05

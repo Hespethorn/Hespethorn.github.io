@@ -2,10 +2,7 @@
 
 title: 基于图形面积计算项目的 OOA/OOD/OOP 全流程解析与类图设计
 tags:
-  - OOA
-  - OOD
-  - OOP
-  - UML
+  - 面向对象
 categories: [Systems, Design-Patterns]
 abbrlink: f2ee0340
 date: 2024-12-01

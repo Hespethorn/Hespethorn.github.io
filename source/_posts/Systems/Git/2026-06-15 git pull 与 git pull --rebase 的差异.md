@@ -4,10 +4,6 @@
 title: git pull 与 git pull --rebase 的差异
 tags:
   - Git
-  - git pull
-  - git rebase
-  - 版本控制
-  - 工作流
 categories: [Systems, Git]
 abbrlink: e3f5a7b1
 date: 2026-06-15

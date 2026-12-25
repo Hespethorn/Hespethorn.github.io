@@ -3,9 +3,6 @@
 title: C++智能指针：shared_ptr、make_shared与make_shared(new T)的关联与比较
 tags:
   - C++
-  - 智能指针
-  - shared_ptr
-  - Foundational-Syntax-and-Core-Concepts
 categories: [Languages, C-Cpp]
 abbrlink: 4a7b8c9d
 date: 2026-01-10

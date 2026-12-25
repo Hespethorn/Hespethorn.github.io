@@ -3,8 +3,6 @@
 title: Python字符串格式化利器：深入解析format()方法
 tags:
   - Python
-  - format
-  - 字符串格式化
 categories: [Languages, Python]
 series: [Python]
 abbrlink: python-str-format-deep-dive

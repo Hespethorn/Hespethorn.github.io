@@ -4,7 +4,7 @@ title: Leetcode 0035.search-insert-position
 tags:
   - leetcode
   - Array
-  - Binary Search
+  - 二分查找
 categories: [Algorithms, Leetcode-C++]
 series: [Leetcode-C++]
 abbrlink: 7c8d9e0f

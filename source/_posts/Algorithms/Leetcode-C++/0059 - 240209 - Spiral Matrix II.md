@@ -2,7 +2,7 @@
 
 title: Leetcode 0059. Spiral Matrix II
 tags:
-  - 矩阵
+  - 算法
 categories: [Algorithms, Leetcode-C++]
 series: [Leetcode-C++]
 abbrlink: e5de6d3b

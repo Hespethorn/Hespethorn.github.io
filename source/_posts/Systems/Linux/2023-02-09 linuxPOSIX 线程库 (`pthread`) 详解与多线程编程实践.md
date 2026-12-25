@@ -3,9 +3,7 @@
 title: 'linux:POSIX 线程库 (`pthread`) 详解与多线程编程实践'
 tags:
   - Linux
-  - pthread
-  - 互斥锁
-  - 信号
+  - 并发
 categories: [Systems, Linux]
 abbrlink: ae1b13b2
 date: 2023-02-09

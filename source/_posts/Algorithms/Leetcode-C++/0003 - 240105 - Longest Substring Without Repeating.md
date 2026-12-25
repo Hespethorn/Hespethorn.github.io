@@ -3,7 +3,7 @@
 title: Leetcode 0003. Longest Substring Without Repeating Characters
 tags:
   - leetcode
-  - Hash Table
+  - 哈希表
 categories: [Algorithms, Leetcode-C++]
 series: [Leetcode-C++]
 abbrlink: e19faaa2

@@ -6,7 +6,6 @@ tags:
   - Python
   - 链表
   - 递归
-  - 迭代
 categories: [Algorithms, Leetcode-Python]
 series: [Leetcode-Python]
 abbrlink: 'merge-two-sorted-lists'

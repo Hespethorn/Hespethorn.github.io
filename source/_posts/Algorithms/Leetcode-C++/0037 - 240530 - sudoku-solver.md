@@ -4,10 +4,8 @@ title: Leetcode 0037.sudoku-solver
 tags:
   - leetcode
   - Array
-  - Backtracking
-  - Matrix
-  - Bit Manipulation
-  - Heap
+  - 回溯算法
+  - 算法
 categories: [Algorithms, Leetcode-C++]
 series: [Leetcode-C++]
 abbrlink: 2b3c4d5e

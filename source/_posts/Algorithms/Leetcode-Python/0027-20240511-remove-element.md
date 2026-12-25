@@ -5,7 +5,6 @@ tags:
   - leetcode
   - Python
   - 双指针
-  - 数组
 categories: [Algorithms, Leetcode-Python]
 series: [Leetcode-Python]
 abbrlink: 'remove-element'

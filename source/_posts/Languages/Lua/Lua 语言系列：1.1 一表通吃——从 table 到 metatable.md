@@ -2,9 +2,7 @@
 title: Lua 语言系列：1.1 一表通吃——从 table 到 metatable，一门语言如何只靠一种数据结构
 tags:
   - Lua
-  - 脚本语言
-  - table元表
-  - 嵌入式
+  - Linux
 categories: [Languages, Lua]
 series: [Lua]
 abbrlink: lua0101

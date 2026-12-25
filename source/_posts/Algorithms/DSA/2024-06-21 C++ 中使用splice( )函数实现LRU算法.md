@@ -3,9 +3,7 @@
 
 tags:
   - C++
-  - splice
-  - LRU
-  - Data-Structures-and-Algorithms
+  - 缓存
 categories: [Algorithms, DSA]
 abbrlink: ea55cb67
 title: C++ 中使用splice( )函数实现LRU算法

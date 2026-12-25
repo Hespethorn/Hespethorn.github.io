@@ -3,9 +3,6 @@
 title: CONST AUTO 的应用
 tags:
   - C++
-  - auto
-  - 迭代
-  - Foundational-Syntax-and-Core-Concepts
 categories: [Languages, C-Cpp]
 abbrlink: 9b0faa2d
 date: 2023-12-06

@@ -2,13 +2,8 @@
 
 title: string_view——现代C++的零拷贝字符串视图
 tags:
-  - 文章
   - C++
-  - 现代C++
-  - string_view
   - 性能优化
-  - Data-Structures-and-Algorithms
-  - 'Data-Structures-and-Algorithms]'
 categories: [Algorithms, DSA]
 abbrlink: 9e945f53
 date: 2026-07-30

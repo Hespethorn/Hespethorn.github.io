@@ -4,9 +4,9 @@ title: Leetcode 0032.longest-valid-parentheses(python)
 tags:
   - leetcode
   - Python
-  - String
-  - Stack
-  - Dynamic Programming
+  - 字符串
+  - 数据结构
+  - 算法
 categories: [Algorithms, Leetcode-Python]
 series: [Leetcode-Python]
 abbrlink: 2c4d6e8f

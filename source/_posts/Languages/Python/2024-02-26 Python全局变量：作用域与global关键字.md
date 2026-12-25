@@ -3,10 +3,6 @@
 title: Python全局变量：作用域与global关键字
 tags:
   - Python
-  - 基础
-  - 全局变量
-  - global
-  - 作用域
 categories: [Languages, Python]
 series: [Python]
 abbrlink: d17a61c7

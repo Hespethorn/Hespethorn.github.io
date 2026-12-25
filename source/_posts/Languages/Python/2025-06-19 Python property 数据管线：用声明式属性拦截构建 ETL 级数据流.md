@@ -2,10 +2,6 @@
 title: Python property 数据管线：用声明式属性拦截构建 ETL 级数据流
 tags:
   - Python
-  - property
-  - 描述符
-  - 数据管线
-  - 高级特性
 categories: [Languages, Python]
 series: [Python]
 abbrlink: py-property-pipeline

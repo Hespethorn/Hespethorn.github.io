@@ -3,9 +3,6 @@
 
 tags:
   - C++
-  - partition
-  - remove_if
-  - Data-Structures-and-Algorithms
 categories: [Algorithms, DSA]
 abbrlink: a0783a16
 title: 'C++ 算法：remove_if 与 partition '

@@ -3,9 +3,7 @@
 
 title: 《Linux C 语言 TCP Socket 编程详解》学习笔记
 tags:
-  - URL
-  - Computer-Networking
-  - 网址
+  - HTTP
 categories: [Networking]
 abbrlink: 29e62ba
 date: 2023-03-24

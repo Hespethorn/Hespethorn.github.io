@@ -2,11 +2,9 @@
 
 title: 从逻辑门到多核CPU的硬件（Computer-Organization）
 tags:
-  - 冯·诺依曼架构
+  - Linux
   - 数据结构
-  - 硬件描述语言
-  - Cache映射策略(LRU/FIFO)
-  - Practical-System-Development
+  - 性能优化
 categories: [Systems, Internals]
 abbrlink: ed889906
 date: 2022-05-21

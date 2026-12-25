@@ -37,6 +37,8 @@ function escapeHtml(text) {
     .replace(/>/g, '&gt;');
 }
 
+// 优先级必须小于 Hexo 内置 backtickCodeBlock 的 10，否则代码块已被替换成
+// <hexoPostRenderCodeBlock> 高亮 HTML，FENCE_RE 找不到围栏，块内的 $ 会被当成公式抽走。
 hexo.extend.filter.register('before_post_render', function (data) {
   // `katex: true` 同时被主题用于注入 KaTeX 样式，这里复用同一个开关
   if (data.math !== true && data.katex !== true) return data;
@@ -63,7 +65,7 @@ hexo.extend.filter.register('before_post_render', function (data) {
   data.content = out;
   data._katexSlots = slots;
   return data;
-});
+}, 9);
 
 hexo.extend.filter.register('after_post_render', function (data) {
   const slots = data._katexSlots;

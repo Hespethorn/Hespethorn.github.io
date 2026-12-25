@@ -2,7 +2,10 @@
 title: ConfigGraph：从配置管理到软件架构研究
 date: 2026-12-19
 categories: [Research-Notes]
-tags: [配置管理, 架构设计, 软件工程, 研究方法]
+tags:
+  - CMake
+  - 架构设计
+  - 软件工程
 series: [Research-Notes]
 abbrlink: rn-note-06
 katex: true

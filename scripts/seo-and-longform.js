@@ -37,7 +37,7 @@ function canonicalPath(html) {
 
 /** 允许抓取、允许传递权重，但不值得进索引 */
 function isLowValuePage(pathname) {
-  if (/^\/tags\//.test(pathname)) return true // 标签页 / 标签云，1129 个标签里 770 个只挂 1 篇
+  if (/^\/tags\//.test(pathname)) return true // 标签页 / 标签云属于聚合页，不进索引
   if (/\/page\/\d+\//.test(pathname)) return true // 分类、归档等列表的第 2 页起
   return false
 }

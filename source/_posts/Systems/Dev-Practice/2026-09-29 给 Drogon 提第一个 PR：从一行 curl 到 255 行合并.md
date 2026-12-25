@@ -2,7 +2,9 @@
 title: 给 Drogon 提第一个 PR：从一行 curl 到 255 行合并
 date: 2026-09-29
 categories: [Systems, Dev-Practice]
-tags: [开源, Drogon, 上游贡献, 取证, IPv6]
+tags:
+  - Drogon
+  - 网络协议
 series: [Dev-Practice]
 abbrlink: dev-drogon-pr2598
 ---

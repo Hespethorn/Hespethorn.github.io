@@ -4,8 +4,6 @@ title: Python sorted函数key参数深度解析
 tags:
   - Python
   - 函数
-  - sorted
-  - key参数
 categories: [Languages, Python]
 series: [Python]
 abbrlink: python-sorted-key-parameter

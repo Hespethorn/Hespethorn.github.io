@@ -3,7 +3,6 @@
 title: Linux：类似ls -al的目录列表程序
 tags:
   - Linux
-  - ls -al
 categories: [Systems, Linux]
 abbrlink: 15bdd4f8
 date: 2022-08-25

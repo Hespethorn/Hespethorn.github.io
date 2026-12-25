@@ -3,10 +3,8 @@
 
 title: select 与 epoll 的核心区别整理
 tags:
-  - 多人聊天
-  - Computer-Networking
-  - select
-  - epoll
+  - 服务器
+  - Linux
 categories: [Networking]
 abbrlink: c4667e6
 date: 2023-05-11

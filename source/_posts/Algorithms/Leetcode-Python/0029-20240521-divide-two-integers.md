@@ -4,8 +4,7 @@ title: Leetcode 0029.Divide Two Integers(python)
 tags:
   - leetcode
   - Python
-  - 位运算
-  - 数学
+  - 算法
 categories: [Algorithms, Leetcode-Python]
 series: [Leetcode-Python]
 abbrlink: 'divide-two-integers'

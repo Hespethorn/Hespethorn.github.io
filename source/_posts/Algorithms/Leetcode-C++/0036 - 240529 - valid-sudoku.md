@@ -4,8 +4,7 @@ title: Leetcode 0036.valid-sudoku
 tags:
   - leetcode
   - Array
-  - Hash Table
-  - Matrix
+  - 哈希表
 categories: [Algorithms, Leetcode-C++]
 series: [Leetcode-C++]
 abbrlink: 4a5b6c7d

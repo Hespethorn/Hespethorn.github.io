@@ -3,9 +3,7 @@
 title: Python进阶必修课：掌握Zip, Map, Filter, Reversed的优雅之道
 tags:
   - Python
-  - 函数式编程
-  - 迭代器
-  - 惰性求值
+  - C++
 categories: [Languages, Python]
 series: [Python]
 abbrlink: python-zip-map-filter-reversed

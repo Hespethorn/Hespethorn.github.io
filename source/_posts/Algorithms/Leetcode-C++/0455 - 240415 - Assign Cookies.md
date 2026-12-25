@@ -2,7 +2,7 @@
 
 title: Leetcode 0455. Assign Cookies
 tags:
-  - 贪心算法
+  - 算法
 categories: [Algorithms, Leetcode-C++]
 series: [Leetcode-C++]
 abbrlink: 3e66e07f

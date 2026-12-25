@@ -2,10 +2,7 @@
 
 title: Final/Override/Default/Delete 关键字整理
 tags:
-  - Final
-  - Override
-  - Default
-  - Foundational-Syntax-and-Core-Concepts
+  - C++
 categories: [Languages, C-Cpp]
 abbrlink: 6a5bb7d1
 date: 2025-03-08

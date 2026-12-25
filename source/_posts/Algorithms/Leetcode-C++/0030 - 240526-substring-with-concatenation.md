@@ -4,7 +4,7 @@ title: Leetcode 0030.Substring with Concatenation of All Words(C++)
 tags:
   - leetcode
   - C++
-  - 滑动窗口
+  - 双指针
   - 哈希表
   - 字符串
 categories: [Algorithms, Leetcode-C++]

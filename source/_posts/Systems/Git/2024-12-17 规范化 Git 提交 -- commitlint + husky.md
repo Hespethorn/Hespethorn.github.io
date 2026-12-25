@@ -4,8 +4,6 @@
 title: 规范化 Git 提交 -- commitlint + husky
 tags:
   - Git
-  - commitlint
-  - husky
 categories: [Systems, Git]
 abbrlink: 1f0b0ac5
 date: 2024-12-17

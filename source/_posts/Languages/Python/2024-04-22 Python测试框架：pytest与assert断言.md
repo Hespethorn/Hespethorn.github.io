@@ -3,10 +3,6 @@
 title: Python测试框架：pytest与assert断言
 tags:
   - Python
-  - 基础
-  - 测试
-  - pytest
-  - assert
   - 单元测试
 categories: [Languages, Python]
 series: [Python]

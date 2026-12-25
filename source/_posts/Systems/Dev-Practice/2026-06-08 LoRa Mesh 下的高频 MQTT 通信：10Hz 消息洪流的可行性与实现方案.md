@@ -2,13 +2,9 @@
 
 title: LoRa Mesh 下的高频 MQTT 通信：10Hz 消息洪流的可行性与实现方案
 tags:
-  - Mesh网络
-  - LoRa
+  - 网络协议
   - MQTT
-  - MQTT-SN
-  - 高频通信
-  - 序列化
-  - 物联网
+  - Python
 categories: [Systems, Dev-Practice]
 series: [MQTT]
 abbrlink: lora-mesh-high-frequency-mqtt

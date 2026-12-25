@@ -2,9 +2,7 @@
 
 title: C++ 使用 bind / mem_fn 了解函数对象与可调用实体
 tags:
-  - bind
-  - mem_fn
-  - Practical-System-Development
+  - C++
 categories: [Languages, C-Cpp]
 abbrlink: 6411a620
 date: 2024-11-07

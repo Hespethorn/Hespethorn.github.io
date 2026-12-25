@@ -3,9 +3,9 @@
 title: Leetcode 0032.longest-valid-parentheses
 tags:
   - leetcode
-  - String
-  - Stack
-  - Dynamic Programming
+  - 字符串
+  - 数据结构
+  - 算法
 categories: [Algorithms, Leetcode-C++]
 series: [Leetcode-C++]
 abbrlink: 8d7e1f2c

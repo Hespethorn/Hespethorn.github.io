@@ -2,11 +2,8 @@
 
 title: LLM 发展与 Claude Skills 的诞生
 tags:
-  - Claude
-  - AI
-  - Skills
-  - LLM 发展
-  - 技术演进
+  - 大语言模型
+  - 智能体
 categories: [AI-ML, AI-App]
 abbrlink: 36bc6c44
 date: 2026-02-01

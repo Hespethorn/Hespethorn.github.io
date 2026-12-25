@@ -1,11 +1,8 @@
 ---
 title: RoPE旋转位置编码——让大模型"记住"字词顺序的旋转魔法：读《RoFormer》论文有感
 tags:
-  - 文章
-  - RoPE
+  - 深度学习
   - 大语言模型
-  - 位置编码
-  - 论文解读
 categories: [AI-ML, AI-App]
 abbrlink: 98a84fa8
 date: 2026-08-09 

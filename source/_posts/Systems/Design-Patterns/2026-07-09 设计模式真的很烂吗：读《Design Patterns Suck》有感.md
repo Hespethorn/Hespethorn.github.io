@@ -1,7 +1,6 @@
 ---
 title: 设计模式真的很烂吗：读《Design Patterns Suck》有感
 tags:
-  - 文章
   - 设计模式
   - 架构设计
   - C++

@@ -3,9 +3,7 @@
 
 title: 基于协议分析与抓包验证的 HTTP/HTTPS 通信机制研究
 tags:
-  - URL
-  - Computer-Networking
-  - 网址
+  - HTTP
 categories: [Networking]
 abbrlink: a30c1e5
 date: 2023-03-19

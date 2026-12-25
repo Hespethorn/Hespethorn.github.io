@@ -3,9 +3,6 @@
 
 tags:
   - C++
-  - splice
-  - sort
-  - Data-Structures-and-Algorithms
 categories: [Algorithms, DSA]
 abbrlink: 59ddcdb1
 title: C++ 容器中的 sort () 与 splice ()

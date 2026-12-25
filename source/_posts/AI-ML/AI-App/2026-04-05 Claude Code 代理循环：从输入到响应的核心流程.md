@@ -2,11 +2,8 @@
 
 title: Claude Code 代理循环：从输入到响应的核心流程
 tags:
-  - Claude
-  - AI
-  - 代码编辑器
-  - 工作原理
-  - Agent Loop
+  - 大语言模型
+  - 智能体
 categories: [AI-ML, AI-App]
 abbrlink: 8f9e7d0c
 date: 2026-04-05

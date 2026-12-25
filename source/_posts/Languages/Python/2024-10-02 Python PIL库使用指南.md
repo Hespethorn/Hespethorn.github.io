@@ -3,9 +3,6 @@
 title: Python PIL库使用指南
 tags:
   - Python
-  - PIL
-  - Pillow
-  - 图像处理
 categories: [Languages, Python]
 series: [Python]
 abbrlink: python-pil-library-guide

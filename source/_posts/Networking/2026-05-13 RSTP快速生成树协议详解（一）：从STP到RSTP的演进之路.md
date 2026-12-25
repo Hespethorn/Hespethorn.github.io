@@ -3,11 +3,6 @@
 title: RSTP快速生成树协议详解（一）：从STP到RSTP的演进之路
 tags:
   - 网络协议
-  - RSTP
-  - STP
-  - 生成树
-  - 网络冗余
-  - Foundational-Syntax-and-Core-Concepts
 categories: [Networking]
 abbrlink: rstp-evolution-from-stp
 date: 2026-05-13

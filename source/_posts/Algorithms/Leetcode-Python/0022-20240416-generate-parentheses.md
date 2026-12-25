@@ -4,8 +4,8 @@ title: Leetcode 0022.Generate Parentheses(python)
 tags:
   - leetcode
   - Python
-  - 回溯
-  - dfs
+  - 回溯算法
+  - 数据结构
   - 字符串
 categories: [Algorithms, Leetcode-Python]
 series: [Leetcode-Python]

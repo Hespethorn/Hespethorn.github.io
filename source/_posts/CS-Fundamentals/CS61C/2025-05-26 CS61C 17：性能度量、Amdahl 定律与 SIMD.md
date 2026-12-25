@@ -2,7 +2,11 @@
 title: CS61C 17：性能度量、Amdahl 定律与 SIMD
 date: 2025-05-26
 categories: [CS-Fundamentals, CS61C]
-tags: [性能优化, 系统设计, 工程实践, SIMD]
+tags:
+  - 性能优化
+  - 系统设计
+  - 工程实践
+  - Linux
 series: [CS61C]
 katex: true
 abbrlink: c61c0117

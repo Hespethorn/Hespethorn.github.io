@@ -4,8 +4,6 @@ title: Leetcode 0007. Reverse Integer (python)
 tags:
   - leetcode
   - Python
-  - 数学
-  - 整数溢出
 categories: [Algorithms, Leetcode-Python]
 series: [Leetcode-Python]
 abbrlink: 'e1f2a3c4'

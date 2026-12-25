@@ -3,8 +3,7 @@
 
 title: 'std::allocator 及 std::vector 原理实现'
 tags:
-  - STL
-  - Data-Structures-and-Algorithms
+  - C++
 categories: [Algorithms, DSA]
 series: [STL]
 abbrlink: 7334dfaa

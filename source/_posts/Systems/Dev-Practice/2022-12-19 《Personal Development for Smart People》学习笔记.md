@@ -2,8 +2,7 @@
 
 title: 《Personal Development for Smart People》学习笔记
 tags:
-  - 读书笔记
-  - 个人文章
+  - 工程实践
 categories: [Systems, Dev-Practice]
 abbrlink: fcebd492
 date: 2022-12-19

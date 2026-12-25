@@ -3,8 +3,7 @@
 title: 探秘 Linux 目录流：从概念到实践的深度解析
 tags:
   - Linux
-  - 目录流
-  - 二进制
+  - 算法
 categories: [Systems, Linux]
 abbrlink: 26dd11b4
 date: 2022-09-20

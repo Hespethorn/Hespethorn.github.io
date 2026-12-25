@@ -3,10 +3,6 @@
 title: Python匹配语句：match-case与switch对比
 tags:
   - Python
-  - 基础
-  - match
-  - switch
-  - 模式匹配
 categories: [Languages, Python]
 series: [Python]
 abbrlink: a51cdce

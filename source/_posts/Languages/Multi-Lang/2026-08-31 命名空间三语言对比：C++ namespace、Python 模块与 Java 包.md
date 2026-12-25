@@ -4,8 +4,6 @@ tags:
   - C++
   - Python
   - Java
-  - 命名空间
-  - 模块系统
 categories: [Languages, Multi-Lang]
 series: [Multi-Lang]
 abbrlink: multi-lang-namespace

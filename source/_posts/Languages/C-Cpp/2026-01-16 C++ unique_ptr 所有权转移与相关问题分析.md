@@ -3,10 +3,7 @@
 title: C++ unique_ptr 所有权转移与相关问题分析
 tags:
   - C++
-  - 智能指针
-  - unique_ptr
   - 内存管理
-  - Foundational-Syntax-and-Core-Concepts
 categories: [Languages, C-Cpp]
 abbrlink: 5c6d7e8f
 date: 2026-01-16

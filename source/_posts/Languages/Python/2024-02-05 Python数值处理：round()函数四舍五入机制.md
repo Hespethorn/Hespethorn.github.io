@@ -3,10 +3,6 @@
 title: Python数值处理：round()函数四舍五入机制
 tags:
   - Python
-  - 基础
-  - round
-  - 四舍五入
-  - 数值处理
 categories: [Languages, Python]
 series: [Python]
 abbrlink: 8e1546a3

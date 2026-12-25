@@ -3,9 +3,6 @@
 title: Python字符串双雄：repr()的精确与f-string的优雅
 tags:
   - Python
-  - repr
-  - f-string
-  - 字符串格式化
 categories: [Languages, Python]
 series: [Python]
 abbrlink: python-repr-vs-fstring

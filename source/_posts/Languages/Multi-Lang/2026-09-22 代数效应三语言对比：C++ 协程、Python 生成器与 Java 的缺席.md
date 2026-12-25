@@ -4,8 +4,6 @@ tags:
   - C++
   - Python
   - Java
-  - 代数效应
-  - 续延
 categories: [Languages, Multi-Lang]
 series: [Multi-Lang]
 abbrlink: multi-lang-algebraic-effects

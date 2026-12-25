@@ -3,7 +3,6 @@
 title: C/C++ 中两种结构体 typedef 定义的差异与实践
 tags:
   - C++
-  - Foundational-Syntax-and-Core-Concepts
 categories: [Languages, C-Cpp]
 abbrlink: e34d474
 date: 2025-07-21

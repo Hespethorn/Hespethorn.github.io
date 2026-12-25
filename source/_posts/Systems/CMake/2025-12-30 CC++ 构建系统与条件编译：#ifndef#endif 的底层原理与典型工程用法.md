@@ -3,8 +3,7 @@
 
 title: C/C++ 构建系统与条件编译：#ifndef/#endif 的底层原理与典型工程用法
 tags:
-  - ifndef
-  - endif
+  - Linux
   - CMake
 categories: [Systems, CMake]
 abbrlink: a795a26a

@@ -5,7 +5,7 @@ tags:
   - leetcode
   - Python
   - Array
-  - Two Pointers
+  - 双指针
 categories: [Algorithms, Leetcode-Python]
 series: [Leetcode-Python]
 abbrlink: 9a5b3c2d

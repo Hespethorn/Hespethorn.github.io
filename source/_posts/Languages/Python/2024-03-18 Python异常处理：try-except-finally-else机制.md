@@ -3,11 +3,6 @@
 title: Python异常处理：try-except-finally-else机制
 tags:
   - Python
-  - 基础
-  - 异常处理
-  - try
-  - except
-  - finally
 categories: [Languages, Python]
 series: [Python]
 abbrlink: 16a1976e

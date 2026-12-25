@@ -2,7 +2,9 @@
 title: CS50 10：Web 基础：HTML、CSS、JavaScript 与浏览器
 date: 2024-08-22
 categories: [CS-Fundamentals, CS50]
-tags: [HTML, CSS, JavaScript, HTTP]
+tags:
+  - 前端
+  - HTTP
 series: [CS50]
 katex: true
 abbrlink: cs500110

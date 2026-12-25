@@ -3,9 +3,6 @@
 title: Python @property高级应用技巧
 tags:
   - Python
-  - 装饰器
-  - /@property
-  - 数据校验
 categories: [Languages, Python]
 series: [Python]
 abbrlink: python-property-advanced-usage

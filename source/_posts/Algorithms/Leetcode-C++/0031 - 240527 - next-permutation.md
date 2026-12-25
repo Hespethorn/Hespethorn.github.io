@@ -4,7 +4,7 @@ title: Leetcode 0031.next-permutation
 tags:
   - leetcode
   - Array
-  - Two Pointers
+  - 双指针
 categories: [Algorithms, Leetcode-C++]
 series: [Leetcode-C++]
 abbrlink: 7c8d2e1f

@@ -2,9 +2,6 @@
 title: Python元类编程：type与__new__如何拦截类的诞生
 tags:
   - Python
-  - 元类
-  - metaclass
-  - 高级特性
 categories: [Languages, Python]
 series: [Python]
 abbrlink: py-metaclass
