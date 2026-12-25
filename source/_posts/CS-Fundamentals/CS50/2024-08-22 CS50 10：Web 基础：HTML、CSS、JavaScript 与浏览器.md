@@ -159,7 +159,7 @@ capped: 120
 reset: 0 invalid events rejected
 ```
 
-逐项核验：
+**逐项核验：**
 
 | 验证项目 | 实际结果 | 依据 |
 | --- | --- | --- |
