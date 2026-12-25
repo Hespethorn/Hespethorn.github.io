@@ -148,7 +148,7 @@ node --check ui.js
 node test.js
 ```
 
-**实际输出**（2026-12-24 Linux 开发环境，非跨平台承诺）
+**实际输出**
 
 ```text
 $ node --check ui.js
