@@ -23,7 +23,7 @@ const feature=([i,t,p,k])=>`<article class="card ai-detail"><h3>${icon(i)}${t}</
 put('ai-features',ai.map(feature).join(''));put('ai-other',other.map(feature).join(''));put('principles',principles.map(([i,t,p])=>`<article class="card principle">${icon(i)}<h3>${t}</h3><p>${p}</p></article>`).join(''));
 put('stack-grid',stack.map(([i,t,l,ts,p])=>`<article class="card stack-card"><div class="stack-head"><h3><span class="emoji">${i}</span>${t}</h3><span class="level ${l==='熟练'?'green-level':l.includes('/')?'amber-level':''}">${l}</span></div>${tags(ts)}<p>${p}</p></article>`).join(''));
 put('deep-grid',deep.map(([i,t,bs])=>`<article class="card deep-card"><h3><span class="emoji">${i}</span>${t}</h3>${bullets(bs)}</article>`).join(''));
-const renderProjects=(items)=>items.map((p,i)=>`<article class="card project-card ${i===0?'featured':''}"><div><div class="project-title"><div class="iconbox" data-icon="${p.icon}"></div><div><h3>${p.url?`<a href="${p.url}" target="_blank" rel="noopener">${p.title} ${icon('external')}</a>`:p.title}</h3><div class="subtitle">${p.subtitle}</div></div></div>${tags(p.tags)}<p class="project-context">${p.context}</p>${bullets(p.points)}${p.designNotes?`<div class="oa-design"><h4>经典方案与架构取舍（设计讨论）</h4><p>以下为对应问题的通用技术分析，不作为已部署事实。</p>${bullets(p.designNotes)}</div>`:""}<div class="scope-note"><b>证据与边界：</b>${p.boundary}${p.evidence?` <a href="${p.evidence}" target="_blank" rel="noopener">阅读公开记录 ↗</a>`:""}</div></div><div class="metrics">${p.metrics.map(([v,l])=>`<div class="metric"><strong>${v}</strong><span>${l}</span></div>`).join('')}</div></article>`).join('');
+const renderProjects=(items)=>items.map((p,i)=>`<article class="card project-card"><div><div class="project-title"><div class="iconbox" data-icon="${p.icon}"></div><div><h3>${p.url?`<a href="${p.url}" target="_blank" rel="noopener">${p.title} ${icon('external')}</a>`:p.title}</h3><div class="subtitle">${p.subtitle}</div></div></div>${tags(p.tags)}<p class="project-context">${p.context}</p>${bullets(p.points)}${p.designNotes?`<div class="oa-design"><h4>经典方案与架构取舍（设计讨论）</h4><p>以下为对应问题的通用技术分析，不作为已部署事实。</p>${bullets(p.designNotes)}</div>`:""}<div class="scope-note"><b>证据与边界：</b>${p.boundary}${p.evidence?` <a href="${p.evidence}" target="_blank" rel="noopener">阅读公开记录 ↗</a>`:""}</div></div><div class="metrics">${p.metrics.map(([v,l])=>`<div class="metric"><strong>${v}</strong><span>${l}</span></div>`).join('')}</div></article>`).join('');
 put('enterprise-grid',renderProjects(enterprise));put('project-grid',renderProjects(projects));
 const esc=value=>String(value).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
 function renderWriting(stats){
@@ -93,3 +93,23 @@ document.querySelectorAll('#ai-features .ai-detail').forEach(card=>{
 const extraAI=[...document.querySelectorAll('#ai .pipeline,#principles,#ai-other,#ai .background-note')];foldContent(document.querySelector('#ai'),extraAI,'更多：工程流程、原则与职责边界');
 document.querySelectorAll('.project-card').forEach(card=>{const list=card.querySelector('.bullets'),design=card.querySelector('.oa-design'),note=card.querySelector('.scope-note');/* 企业工程实践两张卡默认展开：要点、经典方案与边界是简历主证据，不该藏在折叠里 */foldContent(card,[list,design,note].filter(Boolean),'展开技术工作与证据',card.closest('#enterprise-grid')!==null);});
 document.querySelectorAll('.detail-fold').forEach(d=>d.addEventListener('toggle',()=>{requestAnimationFrame(updateNav)}));
+
+;(() => {
+  const projects = document.getElementById('projects');
+  let active;
+  function mark(node) {
+    const next = node?.closest?.('.project-card');
+    if (next === active) return;
+    active?.classList.remove('featured');
+    active = next;
+    active?.classList.add('featured');
+  }
+  function pointer(e) {
+    if (e.pointerType !== 'touch') mark(e.target);
+  }
+  projects.addEventListener('pointerover', pointer);
+  projects.addEventListener('pointermove', pointer);
+  projects.addEventListener('pointerleave', () => mark(projects.contains(document.activeElement) ? document.activeElement : null));
+  projects.addEventListener('focusin', e => mark(e.target));
+  projects.addEventListener('focusout', e => mark(projects.contains(e.relatedTarget) ? e.relatedTarget : projects.querySelector('.project-card:hover')));
+})();
