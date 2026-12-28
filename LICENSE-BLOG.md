@@ -1,12 +1,8 @@
----
-title: Hespethorn 非商业共享许可协议 1.0
-layout: page
-comments: false
-copyright: false
----
+# Hespethorn 非商业共享许可协议 1.0
+
 **HNC-SA 1.0 · 自定义许可**
 
-作者：周成昕（Hespethorn）
+作者：Hespethorn
 
 本许可仅适用于明确链接到本页的文章中，我有权授权的原创内容。它不是 Creative Commons 标准协议。新旧文章自本站展示本许可之日起，均按本许可提供新的授权。
 
@@ -34,6 +30,6 @@ copyright: false
 
 ## 转载署名示例
 
-> 《文章标题》，周成昕（Hespethorn），原文链接：[请填写原文网址]，依据 [HNC-SA 1.0](/license/hnc-sa-1-0/) 分享。改动说明：[如有，请填写]。
+> 《文章标题》，Hespethorn，原文链接：[请填写原文网址]，依据 [HNC-SA 1.0](https://github.com/Hespethorn/Hespethorn.github.io/blob/source/LICENSE-BLOG.md) 分享。改动说明：[如有，请填写]。
 
-商业使用或其他授权请通过[个人主页的联系方式](/portfolio/#contact)联系我。
+商业使用或其他授权请通过[个人主页的联系方式](https://hespethorn.github.io/portfolio/#contact)联系我。
