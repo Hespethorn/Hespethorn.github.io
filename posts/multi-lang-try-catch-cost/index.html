@@ -1,0 +1,584 @@
+<!DOCTYPE html><html lang="zh-CN" data-theme="light"><head><meta charset="UTF-8"><meta http-equiv="X-UA-Compatible" content="IE=edge"><meta name="viewport" content="width=device-width, initial-scale=1.0,viewport-fit=cover"><title>我们常说 try-catch 重，到底在说什么 | HespethornのBlog</title><meta name="author" content="Hespethorn"><meta name="copyright" content="Hespethorn"><meta name="format-detection" content="telephone=no"><meta name="theme-color" content="#F4F7F4"><meta name="description" content="一、三种成本「try-catch 重」是工程讨论里出现频率很高的一句话。它常被用来劝人不要在循环里写 try、不要用异常做控制流、不要把业务分支交给 catch——这些建议大多成立，但支撑它们的是一句混装了三件事的话。 把这句「重」拆开，至少对应三个不同的动作：    动作 发生时机 是否每次都付    进入与离开 try 块 每次执行到该块 正常路径也付   抛出异常并寻找处理器 仅在异常发生时">
+<meta property="og:type" content="article">
+<meta property="og:title" content="我们常说 try-catch 重，到底在说什么">
+<meta property="og:url" content="https://hespethorn.github.io/posts/multi-lang-try-catch-cost/">
+<meta property="og:site_name" content="HespethornのBlog">
+<meta property="og:description" content="一、三种成本「try-catch 重」是工程讨论里出现频率很高的一句话。它常被用来劝人不要在循环里写 try、不要用异常做控制流、不要把业务分支交给 catch——这些建议大多成立，但支撑它们的是一句混装了三件事的话。 把这句「重」拆开，至少对应三个不同的动作：    动作 发生时机 是否每次都付    进入与离开 try 块 每次执行到该块 正常路径也付   抛出异常并寻找处理器 仅在异常发生时">
+<meta property="og:locale" content="zh_CN">
+<meta property="og:image" content="https://hespethorn.github.io/img/butterfly-icon.png">
+<meta property="article:published_time" content="2026-12-29T16:00:00.000Z">
+<meta property="article:modified_time" content="2026-12-30T05:45:11.591Z">
+<meta property="article:author" content="Hespethorn">
+<meta property="article:tag" content="工程实践">
+<meta property="article:tag" content="性能优化">
+<meta property="article:tag" content="软件工程">
+<meta property="article:tag" content="C++">
+<meta property="article:tag" content="Python">
+<meta name="twitter:card" content="summary">
+<meta name="twitter:image" content="https://hespethorn.github.io/img/butterfly-icon.png"><script type="application/ld+json">{
+  "@context": "https://schema.org",
+  "@type": "BlogPosting",
+  "headline": "我们常说 try-catch 重，到底在说什么",
+  "url": "https://hespethorn.github.io/posts/multi-lang-try-catch-cost/",
+  "image": "https://hespethorn.github.io/img/butterfly-icon.png",
+  "datePublished": "2026-12-29T16:00:00.000Z",
+  "dateModified": "2026-12-30T05:45:11.591Z",
+  "author": [
+    {
+      "@type": "Person",
+      "name": "Hespethorn",
+      "url": "https://Hespethorn.github.io/"
+    }
+  ]
+}</script><link rel="shortcut icon" href="/img/favicon.png"><link rel="canonical" href="https://hespethorn.github.io/posts/multi-lang-try-catch-cost/"><link rel="preconnect" href="//cdn.jsdelivr.net"/><link rel="preconnect" href="//www.google-analytics.com" crossorigin=""/><meta/><meta/><meta/><!-- 引入 ECharts 库--><script src="https://cdn.jsdelivr.net/npm/echarts@5.4.3/dist/echarts.min.js"></script><link rel="stylesheet" href="/css/index.css?v=5.3.4"><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fortawesome/fontawesome-free@6.7.2/css/all.min.css"><script>
+    (() => {
+      
+    const saveToLocal = {
+      set: (key, value, ttl) => {
+        if (!ttl) return
+        const expiry = Date.now() + ttl * 86400000
+        localStorage.setItem(key, JSON.stringify({ value, expiry }))
+      },
+      get: key => {
+        const itemStr = localStorage.getItem(key)
+        if (!itemStr) return undefined
+        const { value, expiry } = JSON.parse(itemStr)
+        if (Date.now() > expiry) {
+          localStorage.removeItem(key)
+          return undefined
+        }
+        return value
+      }
+    }
+
+    window.btf = {
+      saveToLocal,
+      getScript: (url, attr = {}) => new Promise((resolve, reject) => {
+        const script = document.createElement('script')
+        script.src = url
+        script.async = true
+        Object.entries(attr).forEach(([key, val]) => script.setAttribute(key, val))
+        script.onload = script.onreadystatechange = () => {
+          if (!script.readyState || /loaded|complete/.test(script.readyState)) resolve()
+        }
+        script.onerror = reject
+        document.head.appendChild(script)
+      }),
+      getCSS: (url, id) => new Promise((resolve, reject) => {
+        const link = document.createElement('link')
+        link.rel = 'stylesheet'
+        link.href = url
+        if (id) link.id = id
+        link.onload = link.onreadystatechange = () => {
+          if (!link.readyState || /loaded|complete/.test(link.readyState)) resolve()
+        }
+        link.onerror = reject
+        document.head.appendChild(link)
+      }),
+      addGlobalFn: (key, fn, name = false, parent = window) => {
+        if (!true && key.startsWith('pjax')) return
+        const globalFn = parent.globalFn || {}
+        globalFn[key] = globalFn[key] || {}
+        globalFn[key][name || Object.keys(globalFn[key]).length] = fn
+        parent.globalFn = globalFn
+      }
+    }
+  
+      
+      const activateDarkMode = () => {
+        document.documentElement.setAttribute('data-theme', 'dark')
+        if (document.querySelector('meta[name="theme-color"]') !== null) {
+          document.querySelector('meta[name="theme-color"]').setAttribute('content', '#1E3A33')
+        }
+      }
+      const activateLightMode = () => {
+        document.documentElement.setAttribute('data-theme', 'light')
+        if (document.querySelector('meta[name="theme-color"]') !== null) {
+          document.querySelector('meta[name="theme-color"]').setAttribute('content', '#F4F7F4')
+        }
+      }
+
+      btf.activateDarkMode = activateDarkMode
+      btf.activateLightMode = activateLightMode
+
+      const theme = saveToLocal.get('theme')
+    
+          const mediaQueryDark = window.matchMedia('(prefers-color-scheme: dark)')
+          const mediaQueryLight = window.matchMedia('(prefers-color-scheme: light)')
+
+          if (theme === undefined) {
+            if (mediaQueryLight.matches) activateLightMode()
+            else if (mediaQueryDark.matches) activateDarkMode()
+            else {
+              const hour = new Date().getHours()
+              const isNight = hour <= 8 || hour >= 22
+              isNight ? activateDarkMode() : activateLightMode()
+            }
+            mediaQueryDark.addEventListener('change', () => {
+              if (saveToLocal.get('theme') === undefined) {
+                e.matches ? activateDarkMode() : activateLightMode()
+              }
+            })
+          } else {
+            theme === 'light' ? activateLightMode() : activateDarkMode()
+          }
+        
+      
+      const asideStatus = saveToLocal.get('aside-status')
+      if (asideStatus !== undefined) {
+        document.documentElement.classList.toggle('hide-aside', asideStatus === 'hide')
+      }
+    
+      
+    const detectApple = () => {
+      if (/iPad|iPhone|iPod|Macintosh/.test(navigator.userAgent)) {
+        document.documentElement.classList.add('apple')
+      }
+    }
+    detectApple()
+  
+    })()
+  </script><script async="async" src="https://www.googletagmanager.com/gtag/js?id=G-3GPB0TM8JH"></script><script>window.dataLayer = window.dataLayer || []
+function gtag(){dataLayer.push(arguments)}
+gtag('js', new Date())
+gtag('config', 'G-3GPB0TM8JH')
+btf.addGlobalFn('pjaxComplete', () => {
+  gtag('config', 'G-3GPB0TM8JH', {'page_path': window.location.pathname})
+}, 'google_analytics')
+</script><script>const GLOBAL_CONFIG = {
+  root: '/',
+  algolia: undefined,
+  localSearch: {"path":"/search.xml","preload":false,"top_n_per_article":1,"unescape":false,"languages":{"hits_empty":"未找到符合您查询的内容：${query}","hits_stats":"共找到 ${hits} 篇文章"}},
+  translate: undefined,
+  highlight: {"plugin":"highlight.js","highlightCopy":true,"highlightLang":true,"highlightHeightLimit":null,"highlightFullpage":true,"highlightMacStyle":true},
+  copy: {
+    success: '复制成功',
+    error: '复制失败',
+    noSupport: '浏览器不支持'
+  },
+  relativeDate: {
+    homepage: false,
+    post: false
+  },
+  runtime: '天',
+  dateSuffix: {
+    just: '刚刚',
+    min: '分钟前',
+    hour: '小时前',
+    day: '天前',
+    month: '个月前'
+  },
+  copyright: undefined,
+  lightbox: 'medium_zoom',
+  Snackbar: undefined,
+  infinitegrid: {
+    js: 'https://cdn.jsdelivr.net/npm/@egjs/infinitegrid@4.12.0/dist/infinitegrid.min.js',
+    buttonText: '加载更多'
+  },
+  isPhotoFigcaption: false,
+  islazyloadPlugin: false,
+  isAnchor: false,
+  percent: {
+    toc: true,
+    rightside: true,
+  },
+  autoDarkmode: true
+}</script><script id="config-diff">var GLOBAL_CONFIG_SITE = {
+  title: '我们常说 try-catch 重，到底在说什么',
+  isHighlightShrink: false,
+  isToc: true,
+  pageType: 'post'
+}</script><link href="/self/btf.css" rel="stylesheet"><link href="/self/base.css" rel="stylesheet"><link href="/self/redesign.css" rel="stylesheet"><link href="/self/contact-popup.css" rel="stylesheet"><link href="/self/elegant-code.css" rel="stylesheet"><link href="/self/line-pages.css" rel="stylesheet"><script src="https://cdn.jsdelivr.net/npm/jquery@3.6.0/dist/jquery.min.js"></script><link rel="alternate" href="/atom.xml" title="HespethornのBlog" type="application/atom+xml">
+</head><body><div id="web_bg" style="background-color: #edf2ec;"></div><div id="sidebar"><div id="menu-mask"></div><div id="sidebar-menus"><div class="avatar-img text-center"><img src="https://hespethorn.github.io/img/butterfly-icon.png" onerror="this.onerror=null;this.src='/img/avatar-chibi.png'" alt="avatar"/ loading='lazy'></div><div class="site-data text-center"><a href="/archives/"><div class="headline">文章</div><div class="length-num">920</div></a><a href="/tags/"><div class="headline">标签</div><div class="length-num">70</div></a><a href="/categories/"><div class="headline">分类</div><div class="length-num">50</div></a></div><div class="menus_items"><div class="menus_item"><a class="site-page" href="/"><i class="fa-fw fas fa-home"></i><span> 首页</span></a></div><div class="menus_item"><a class="site-page" href="/categories/"><i class="fa-fw fas fa-layer-group"></i><span> 目录</span></a></div><div class="menus_item"><a class="site-page" href="/archives/"><i class="fa-fw fas fa-file-lines"></i><span> 归档</span></a></div><div class="menus_item"><a class="site-page" href="/tags/"><i class="fa-fw fas fa-tags"></i><span> 标签</span></a></div><div class="menus_item"><a class="site-page" href="/about/"><i class="fa-fw fas fa-user"></i><span> 关于</span></a></div><div class="menus_item"><a class="site-page" href="/portfolio/"><i class="fa-fw fas fa-id-card"></i><span> 个人主页</span></a></div><div class="menus_item"><span class="site-page group"><i class="fa-fw fas fa-envelope"></i><span> 家书</span><i class="fas fa-chevron-down"></i></span><ul class="menus_item_child"><li><a class="site-page child" href="/posts/FamilyProse/"><i class="fa-fw fas fa-book"></i><span> 父亲的与子书</span></a></li><li><a class="site-page child" href="/posts/LoveDays/"><i class="fa-fw fas fa-heart"></i><span> 给女友的情书</span></a></li></ul></div></div></div></div><div class="post" id="body-wrap"><header class="post-bg" id="page-header" style="background-image: url(/img/hero-fuhua.jpg);"><nav id="nav"><span id="blog-info"><a class="nav-site-title" href="/"><img class="site-icon" src="/img/chibi-2.png" alt="Logo" loading='lazy'><span class="site-name">HespethornのBlog</span></a><a class="nav-page-title" href="/"><span class="site-name">我们常说 try-catch 重，到底在说什么</span></a></span><div id="menus"><div id="search-button"><span class="site-page social-icon search"><i class="fas fa-search fa-fw"></i><span> 搜索</span></span></div><div class="menus_items"><div class="menus_item"><a class="site-page" href="/"><i class="fa-fw fas fa-home"></i><span> 首页</span></a></div><div class="menus_item"><a class="site-page" href="/categories/"><i class="fa-fw fas fa-layer-group"></i><span> 目录</span></a></div><div class="menus_item"><a class="site-page" href="/archives/"><i class="fa-fw fas fa-file-lines"></i><span> 归档</span></a></div><div class="menus_item"><a class="site-page" href="/tags/"><i class="fa-fw fas fa-tags"></i><span> 标签</span></a></div><div class="menus_item"><a class="site-page" href="/about/"><i class="fa-fw fas fa-user"></i><span> 关于</span></a></div><div class="menus_item"><a class="site-page" href="/portfolio/"><i class="fa-fw fas fa-id-card"></i><span> 个人主页</span></a></div><div class="menus_item"><span class="site-page group"><i class="fa-fw fas fa-envelope"></i><span> 家书</span><i class="fas fa-chevron-down"></i></span><ul class="menus_item_child"><li><a class="site-page child" href="/posts/FamilyProse/"><i class="fa-fw fas fa-book"></i><span> 父亲的与子书</span></a></li><li><a class="site-page child" href="/posts/LoveDays/"><i class="fa-fw fas fa-heart"></i><span> 给女友的情书</span></a></li></ul></div></div><div id="toggle-menu"><span class="site-page"><i class="fas fa-bars fa-fw"></i></span></div></div></nav><div class="hero-corner-mask"></div><div id="post-info"><h1 class="post-title">我们常说 try-catch 重，到底在说什么</h1><div id="post-meta"><div class="meta-firstline"><span class="post-meta-date"><i class="fa-fw post-meta-icon far fa-calendar-alt"></i><span class="post-meta-label">发表于</span><time datetime="2026-12-29T16:00:00.000Z" title="发表于 2026-12-30 00:00:00">2026-12-30</time></span><span class="post-meta-categories"><span class="post-meta-separator">|</span><i class="fas fa-inbox fa-fw post-meta-icon"></i><a class="post-meta-categories" href="/categories/Languages/">Languages</a><i class="fas fa-angle-right post-meta-separator"></i><i class="fas fa-inbox fa-fw post-meta-icon"></i><a class="post-meta-categories" href="/categories/Languages/Multi-Lang/">Multi-Lang</a></span></div><div class="meta-secondline"><span class="post-meta-separator">|</span><span class="post-meta-wordcount"><i class="far fa-file-word fa-fw post-meta-icon"></i><span class="post-meta-label">总字数:</span><span class="word-count">3.3k</span><span class="post-meta-separator">|</span><i class="far fa-clock fa-fw post-meta-icon"></i><span class="post-meta-label">阅读时长:</span><span>11分钟</span></span></div></div></div></header><main class="layout" id="content-inner"><div id="post"><article class="container post-content" id="article-container"><h2 id="一、三种成本"><a href="#一、三种成本" class="headerlink" title="一、三种成本"></a>一、三种成本</h2><p>「try-catch 重」是工程讨论里出现频率很高的一句话。它常被用来劝人不要在循环里写 try、不要用异常做控制流、不要把业务分支交给 catch——这些建议大多成立，但支撑它们的是一句混装了三件事的话。</p>
+<p>把这句「重」拆开，至少对应三个不同的动作：</p>
+<table>
+<thead>
+<tr>
+<th>动作</th>
+<th>发生时机</th>
+<th>是否每次都付</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>进入与离开 try 块</td>
+<td>每次执行到该块</td>
+<td>正常路径也付</td>
+</tr>
+<tr>
+<td>抛出异常并寻找处理器</td>
+<td>仅在异常发生时</td>
+<td>仅异常路径付</td>
+</tr>
+<tr>
+<td>栈展开、类型匹配、析构清理</td>
+<td>仅在异常发生时</td>
+<td>仅异常路径付</td>
+</tr>
+</tbody></table>
+<p>这三笔账在不同的语言实现、不同的异常频率下，权重完全不一样。把它们混成一个「重」，会导致两种相反的误判：一种是把整个异常机制当成洪水猛兽，连正常路径上近乎免费的 try 块也一并回避；另一种是听说「零成本异常」，就以为抛出也不花钱，把异常当成高频分支用。</p>
+<div><svg viewBox="0 0 680 240" width="100%" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="异常机制的两条路径与成本分布"> <rect x="0" y="0" width="680" height="240" fill="#f7f9fc"/> <text x="340" y="26" text-anchor="middle" font-family="system-ui, sans-serif" font-size="14" font-weight="bold" fill="#1f2933">同一段 try 代码，两条路径的成本并不相同</text> <rect x="30" y="52" width="140" height="44" rx="5" fill="#e8f0fe" stroke="#3367d6" stroke-width="1"/> <text x="100" y="79" text-anchor="middle" font-family="system-ui, sans-serif" font-size="12" font-weight="bold" fill="#1f2933">进入 try 块</text> <line x1="170" y1="74" x2="220" y2="74" stroke="#8a94a2" stroke-width="1.4"/> <polygon points="220,74 213,70 213,78" fill="#8a94a2"/> <rect x="225" y="46" width="190" height="56" rx="5" fill="#e6f4ea" stroke="#137333" stroke-width="1"/> <text x="320" y="68" text-anchor="middle" font-family="system-ui, sans-serif" font-size="12" font-weight="bold" fill="#1f2933">正常路径：不抛异常</text> <text x="320" y="88" text-anchor="middle" font-family="system-ui, sans-serif" font-size="11" fill="#137333">表驱动实现下接近零成本</text> <line x1="100" y1="96" x2="100" y2="150" stroke="#8a94a2" stroke-width="1.4"/> <polygon points="100,150 96,143 104,143" fill="#8a94a2"/> <rect x="30" y="154" width="140" height="44" rx="5" fill="#fdecea" stroke="#c5221f" stroke-width="1"/> <text x="100" y="181" text-anchor="middle" font-family="system-ui, sans-serif" font-size="12" font-weight="bold" fill="#1f2933">抛出异常</text> <line x1="170" y1="176" x2="220" y2="176" stroke="#8a94a2" stroke-width="1.4"/> <polygon points="220,176 213,172 213,180" fill="#8a94a2"/> <rect x="225" y="150" width="425" height="56" rx="5" fill="#fef7e0" stroke="#b06000" stroke-width="1"/> <text x="437" y="172" text-anchor="middle" font-family="system-ui, sans-serif" font-size="12" font-weight="bold" fill="#1f2933">异常路径：对象分配 → 栈展开 → 类型匹配 → 析构清理</text> <text x="437" y="192" text-anchor="middle" font-family="system-ui, sans-serif" font-size="11" fill="#b06000">真正的开销集中在这里，且随栈深度增长</text> </svg></div>
+
+
+
+<p>下面用本机实测把这三笔账分别量出来。测试环境为 WSL Ubuntu 22.04 上的 g++ 11.4（<code>x86-64</code>，<code>-O2 -std=c++17</code>）与 Windows 上的 CPython 3.13.14。所有耗时均为实际运行输出，循环体内加入对 <code>volatile</code> 变量的读取，避免编译器把循环折叠成常量。</p>
+<p><strong>「重」不是一个数字，而是三条路径的加权和；不抛异常时付的是第一条，真抛了才轮到后两条。</strong></p>
+<h2 id="二、进入-try-块"><a href="#二、进入-try-块" class="headerlink" title="二、进入 try 块"></a>二、进入 try 块</h2><p>先看第一条账。现代主流实现采用的是表驱动异常处理（Table-driven Exception Handling），以 Itanium C++ ABI 为代表。编译器把「哪段代码范围对应哪个 catch」写成只读的异常表，放在 <code>.eh_frame</code> 与 <code>.gcc_except_table</code> 段里，正常执行路径上不插入任何检查或寄存器保存指令。只有在异常真的抛出时，运行时才按表回溯。</p>
+<p>编译上面的测试程序后，段表里能看到这两张表：</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br></pre></td><td class="code"><pre><span class="line">[20] .eh_frame         PROGBITS         0000000000002158  00002158</span><br><span class="line">[21] .gcc_except_table PROGBITS         00000000000022c8  000022c8</span><br></pre></td></tr></table></figure>
+
+<p>更直接的证据是反汇编——把不含 try 的 <code>plain</code> 与含 try 却不抛异常的 <code>try_no_throw</code> 放在一起，两者的循环体指令逐条一致，只有地址与跳转偏移不同：</p>
+<p><code>plain</code> 的循环体：</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br></pre></td><td class="code"><pre><span class="line">00000000000014b0 &lt;_Z5plainl&gt;:</span><br><span class="line">    14b0:	f3 0f 1e fa          	endbr64 </span><br><span class="line">    14b4:	48 85 ff             	test   rdi,rdi</span><br><span class="line">    14b7:	7e 27                	jle    14e0 &lt;_Z5plainl+0x30&gt;</span><br><span class="line">    14b9:	31 c0                	xor    eax,eax</span><br><span class="line">    14bb:	45 31 c0             	xor    r8d,r8d</span><br><span class="line">    14be:	66 90                	xchg   ax,ax</span><br><span class="line">    14c0:	48 8b 15 49 2b 00 00 	mov    rdx,QWORD PTR [rip+0x2b49]        # 4010 &lt;_ZL5guard&gt;</span><br><span class="line">    14c7:	48 31 c2             	xor    rdx,rax</span><br><span class="line">    14ca:	48 83 c0 01          	add    rax,0x1</span><br><span class="line">    14ce:	49 01 d0             	add    r8,rdx</span><br><span class="line">    14d1:	48 39 c7             	cmp    rdi,rax</span><br><span class="line">    14d4:	75 ea                	jne    14c0 &lt;_Z5plainl+0x10&gt;</span><br></pre></td></tr></table></figure>
+
+<p><code>try_no_throw</code> 的循环体：</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br></pre></td><td class="code"><pre><span class="line">00000000000014f0 &lt;_Z12try_no_throwl&gt;:</span><br><span class="line">    14f0:	f3 0f 1e fa          	endbr64 </span><br><span class="line">    14f4:	48 85 ff             	test   rdi,rdi</span><br><span class="line">    14f7:	7e 27                	jle    1520 &lt;_Z12try_no_throwl+0x30&gt;</span><br><span class="line">    14f9:	31 c0                	xor    eax,eax</span><br><span class="line">    14fb:	45 31 c0             	xor    r8d,r8d</span><br><span class="line">    14fe:	66 90                	xchg   ax,ax</span><br><span class="line">    1500:	48 8b 15 09 2b 00 00 	mov    rdx,QWORD PTR [rip+0x2b09]        # 4010 &lt;_ZL5guard&gt;</span><br><span class="line">    1507:	48 31 c2             	xor    rdx,rax</span><br><span class="line">    150a:	48 83 c0 01          	add    rax,0x1</span><br><span class="line">    150e:	49 01 d0             	add    r8,rdx</span><br><span class="line">    1511:	48 39 c7             	cmp    rdi,rax</span><br><span class="line">    1514:	75 ea                	jne    1500 &lt;_Z12try_no_throwl+0x10&gt;</span><br></pre></td></tr></table></figure>
+
+<p>实测耗时也印证这一点，两次各 200 万次迭代的差额落在测量波动里：</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br></pre></td><td class="code"><pre><span class="line">plain(2e6)        = 0.463 ms</span><br><span class="line">try_no_throw(2e6) = 0.486 ms</span><br><span class="line">try_throw(2e5)    = 100.702 ms</span><br><span class="line">error_code(2e6)   = 0.876 ms</span><br><span class="line">per plain iter    = 0.23 ns</span><br><span class="line">per try iter      = 0.24 ns</span><br><span class="line">per throw+catch   = 503.5 ns</span><br><span class="line">acc = 5997998192000</span><br></pre></td></tr></table></figure>
+
+<p>Python 侧情况相同。CPython 从 3.11 起用异常表（exception table）取代了旧版进入 try 时压入处理器的 <code>SETUP_FINALLY</code> 指令，官方变更记录将其称为「零消耗异常」：未引发异常时消除 try 语句的开销。</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br></pre></td><td class="code"><pre><span class="line">plain(2e6)          =   66.016 ms   per=    33.0 ns   ret=1999999000000</span><br><span class="line">try_no_raise(2e6)   =   65.914 ms   per=    33.0 ns   ret=1999999000000</span><br><span class="line">try_raise(2e5)      =   16.080 ms   per=    80.4 ns   ret=200000</span><br></pre></td></tr></table></figure>
+
+<p><code>plain</code> 与 <code>try_no_raise</code> 都是 33.0 ns&#x2F;次，差额为负，属于噪声。这里要注意「零成本」的准确含义：它说的是<strong>未抛出异常时</strong>不向主流程加指令，不是二进制里完全不付代价，异常表与着陆点（landing pad）代码会增加可执行文件体积。</p>
+<p><strong>表驱动实现把「进 try」的开销挪到了「抛异常」那一刻；只要异常不发生，try 块本身近乎免费。</strong></p>
+<h2 id="三、抛出异常"><a href="#三、抛出异常" class="headerlink" title="三、抛出异常"></a>三、抛出异常</h2><p>真正贵的是第二条账。<code>throw</code> 在 Itanium ABI 下大致走这样一条链：调用 <code>__cxa_allocate_exception</code> 为异常对象分配线程局部或堆空间，构造异常对象，调用 <code>__cxa_throw</code> 进入 <code>_Unwind_RaiseException</code>；展开器分两阶段扫描栈帧，第一阶段只查表寻找匹配的处理器（不改变寄存器与内存），第二阶段回到各帧执行清理、调用析构函数，最后在着陆点由 <code>__gxx_personality_v0</code> 做 RTTI 类型匹配，选中对应的 catch；离开 catch 时再由 <code>__cxa_end_catch</code> 销毁异常对象。</p>
+<p>上面那次实测里，同一程序同时量出了两条路径：普通迭代约 0.23 ns，而 20 万次抛出的单次抛出加捕获约 503.5 ns，差距是数量级的。</p>
+<p>单次抛出加捕获约 503 ns，相当于约 2200 次普通循环迭代。一次普通的 <code>return</code> 只需设置返回值寄存器并跳转，而异常路径要分配对象、两次穿栈、逐帧查表、匹配类型、调用清理——指令数与内存访问都不在一个量级。</p>
+<p>Python 的次数没这么悬殊，但方向一致：</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br></pre></td><td class="code"><pre><span class="line">base(2e6)         =   66.408 ms   per=   33.2 ns   return=1999999000000</span><br><span class="line">raise_all(2e5)    =   15.655 ms   per=   78.3 ns   return=200000</span><br></pre></td></tr></table></figure>
+
+<p>一次 <code>raise</code> 加 <code>except</code> 约 78 ns，是普通迭代 33 ns 的约 2.4 倍。绝对值比 C++ 小，是因为 Python 单次迭代本来就慢，比值才显得温和；异常路径里它还要构造异常实例并采集回溯栈（traceback），这部分成本不随语言快慢等比例缩放。</p>
+<div><svg viewBox="0 0 680 210" width="100%" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="C++ 与 Python 正常迭代与单次抛出的耗时量级对比"> <rect x="0" y="0" width="680" height="210" fill="#f7f9fc"/> <text x="340" y="26" text-anchor="middle" font-family="system-ui, sans-serif" font-size="14" font-weight="bold" fill="#1f2933">单次抛出相对正常迭代的倍数（越宽越贵）</text> <text x="20" y="66" font-family="system-ui, sans-serif" font-size="12" fill="#1f2933">C++ 正常迭代</text> <rect x="150" y="50" width="3" height="24" fill="#137333"/> <text x="160" y="67" font-family="system-ui, sans-serif" font-size="11" fill="#1f2933">0.23 ns</text> <text x="20" y="106" font-family="system-ui, sans-serif" font-size="12" fill="#1f2933">C++ 抛出捕获</text> <rect x="150" y="90" width="470" height="24" rx="2" fill="#c5221f"/> <text x="385" y="107" text-anchor="middle" font-family="system-ui, sans-serif" font-size="11" font-weight="bold" fill="#ffffff">约 503 ns · 约 2200 倍</text> <text x="20" y="146" font-family="system-ui, sans-serif" font-size="12" fill="#1f2933">Python 正常迭代</text> <rect x="150" y="130" width="30" height="24" fill="#137333"/> <text x="186" y="147" font-family="system-ui, sans-serif" font-size="11" fill="#1f2933">33.2 ns</text> <text x="20" y="186" font-family="system-ui, sans-serif" font-size="12" fill="#1f2933">Python 抛出捕获</text> <rect x="150" y="170" width="71" height="24" fill="#b06000"/> <text x="228" y="187" font-family="system-ui, sans-serif" font-size="11" fill="#1f2933">约 78 ns · 约 2.4 倍</text> </svg></div>
+
+
+
+<p><strong>「零成本」只豁免了进入 try 的动作；异常一旦被抛出，分配、展开、匹配、清理这四步一步都省不掉。</strong></p>
+<h2 id="四、栈深的影响"><a href="#四、栈深的影响" class="headerlink" title="四、栈深的影响"></a>四、栈深的影响</h2><p>异常开销还有第三个变量：从抛出点到捕获点之间跨过多少层栈帧。构造一段固定深度的递归，在最深层抛出、最外层捕获，与同样深度的正常返回对照：</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br></pre></td><td class="code"><pre><span class="line">depth=  0  return=    1.6 ns  throw+catch=    610.7 ns</span><br><span class="line">depth=  5  return=    8.7 ns  throw+catch=    637.8 ns</span><br><span class="line">depth= 20  return=   34.8 ns  throw+catch=    696.6 ns</span><br><span class="line">depth= 50  return=   90.2 ns  throw+catch=    698.8 ns</span><br><span class="line">depth=100  return=  160.3 ns  throw+catch=    766.8 ns</span><br></pre></td></tr></table></figure>
+
+<p>栈深从 0 增到 100 层，抛出捕获从约 611 ns 涨到约 767 ns，多出约 156 ns；同一深度下正常返回只增加约 159 ns。两者增量接近，说明每多一层栈帧，展开器确实要多查一次表、多走一次调用帧，但每层的边际开销与一次函数调用同量级：156 ns 摊到 100 层约 1.6 ns&#x2F;层，与一次带 volatile 访问的递归调用代价相当。真正的大头是固定的启动成本——异常对象分配与两阶段展开的进入开销，在 depth&#x3D;0 时就已经有约 611 ns，占了最浅情形下全部耗时的大部分。</p>
+<p>这也解释了为什么在深调用栈里滥用异常比在浅函数里更划算不了多少：层数带来的增量是线性的、相对温和的，代价主要是一次性付掉的「启动展开」钱。换句话说，把异常从浅函数挪到深函数，并不会让单次抛出发生质变；真正决定开销是否可接受的，仍是这条异常路径会不会被频繁走到的频率问题。</p>
+<p><strong>栈越深，异常确实越贵，但主导项是固定的展开启动成本，而非逐帧线性累积。</strong></p>
+<h2 id="五、异常频率"><a href="#五、异常频率" class="headerlink" title="五、异常频率"></a>五、异常频率</h2><p>把前三条账合起来，决定「该不该用异常」的就只剩一个量——异常发生的频率。设正常迭代成本为 <span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.5806em;vertical-align:-0.15em;"></span><span class="mord"><span class="mord mathnormal">c</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.1514em;"><span style="top:-2.55em;margin-left:0em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight">n</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span></span></span></span>，单次抛出成本为 <span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.5806em;vertical-align:-0.15em;"></span><span class="mord"><span class="mord mathnormal">c</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.1514em;"><span style="top:-2.55em;margin-left:0em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight">e</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span></span></span></span>，异常频率为 <span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.625em;vertical-align:-0.1944em;"></span><span class="mord mathnormal">p</span></span></span></span>，那么一次迭代的平均成本近似为 <span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.7333em;vertical-align:-0.15em;"></span><span class="mord"><span class="mord mathnormal">c</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.1514em;"><span style="top:-2.55em;margin-left:0em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight">n</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">+</span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="base"><span class="strut" style="height:0.6389em;vertical-align:-0.1944em;"></span><span class="mord mathnormal">p</span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">⋅</span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="base"><span class="strut" style="height:0.5806em;vertical-align:-0.15em;"></span><span class="mord"><span class="mord mathnormal">c</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.1514em;"><span style="top:-2.55em;margin-left:0em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight">e</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span></span></span></span>。异常路径是否划算，取决于这多出来的 <span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.6389em;vertical-align:-0.1944em;"></span><span class="mord mathnormal">p</span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">⋅</span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="base"><span class="strut" style="height:0.5806em;vertical-align:-0.15em;"></span><span class="mord"><span class="mord mathnormal">c</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.1514em;"><span style="top:-2.55em;margin-left:0em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight">e</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span></span></span></span> 能不能被代码简化带来的收益抵消。</p>
+<p>用同口径的稀疏异常对照来验证。循环体完全一致，每 1000 次迭代抛出一次（<code>p = 0.001</code>）：</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br></pre></td><td class="code"><pre><span class="line">error_code(2e6, 1/1000) = 0.891 ms  per=0.45 ns</span><br><span class="line">try_sparse(2e6, 1/1000) = 1.718 ms  per=0.86 ns</span><br><span class="line">acc = 3999997996000</span><br></pre></td></tr></table></figure>
+
+<p>按模型估算，C++ 里 <span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.6389em;vertical-align:-0.1944em;"></span><span class="mord mathnormal">p</span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">⋅</span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="base"><span class="strut" style="height:0.6331em;vertical-align:-0.15em;"></span><span class="mord"><span class="mord mathnormal">c</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.1514em;"><span style="top:-2.55em;margin-left:0em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight">e</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">≈</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.7278em;vertical-align:-0.0833em;"></span><span class="mord">0.001</span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">×</span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="base"><span class="strut" style="height:0.6444em;"></span><span class="mord">503</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">≈</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.6444em;"></span><span class="mord">0.50</span></span></span></span> ns，叠在正常迭代 0.23 ns 上约 0.73 ns，与实测 0.86 ns 同一量级（差额含稀疏抛出对指令缓存与分支预测的影响）。此时异常版比错误码版慢约一倍。频率再低一个数量级，这点摊薄成本就会缩进噪声里。</p>
+<p>Python 侧同口径对照给出相反的观感：</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br></pre></td><td class="code"><pre><span class="line">errcode(2e6)        =   93.429 ms   per=  46.71 ns   return=1999998998000</span><br><span class="line">try_sparse(2e6)     =   97.947 ms   per=  48.97 ns   return=1999998998000</span><br></pre></td></tr></table></figure>
+
+<p><span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.6389em;vertical-align:-0.1944em;"></span><span class="mord mathnormal">p</span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">⋅</span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="base"><span class="strut" style="height:0.6331em;vertical-align:-0.15em;"></span><span class="mord"><span class="mord mathnormal">c</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.1514em;"><span style="top:-2.55em;margin-left:0em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight">e</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">≈</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.7278em;vertical-align:-0.0833em;"></span><span class="mord">0.001</span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">×</span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="base"><span class="strut" style="height:0.6444em;"></span><span class="mord">78</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">≈</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.6444em;"></span><span class="mord">0.078</span></span></span></span> ns，相对 46.71 ns 的迭代成本不到 0.2%，几乎看不出来；实测两版相差约 5%，剩余部分含展开对缓存的扰动与测量波动，不该解读为 try 块本身在收费。</p>
+<p>两条语言给出同一条判据，只是分界点不同：C++ 正常路径极快，一次抛出相当于两千多次迭代，所以异常频率哪怕到千分之一仍明显可见；Python 正常路径本就慢，一次抛出只相当于两三次迭代，千分之一的异常几乎被淹没。<strong>「try-catch 重不重」不是语言属性，是频率属性。</strong></p>
+<h2 id="六、说法的来历"><a href="#六、说法的来历" class="headerlink" title="六、说法的来历"></a>六、说法的来历</h2><p>「进 try 就重」这个直觉并非凭空而来，它有具体的历史来源。早期的异常处理实现采用 setjmp&#x2F;longjmp（SJLJ）方案：每个含 try 或清理逻辑的函数都要在运行时注册自己，进入 try 时调用 <code>setjmp</code> 保存寄存器上下文。这部分开销按<strong>每次进入</strong>支付，与是否抛异常无关。LLVM 的异常处理文档对两种模型有明确对比：SJLJ 在运行时建立和拆除展开帧上下文，异常路径较快，但「在没有抛出异常时执行速度较慢」；而 Itanium ABI 的表驱动方案把数据编码进外部表，代价转到异常路径，正常执行接近零成本。</p>
+<p>Python 也走过同样的路——3.10 及以前，进入 try 要执行 <code>SETUP_FINALLY</code> 把处理器压进运行时栈，每条路径都付钱；3.11 才换成异常表。</p>
+<p>口诀形成于前者占主流的年代，实现却早已换成后者。今天照搬「try 块本身很重」去回避正常路径上的 try，是在为十年前的成本模型付费；反过来，拿「零成本异常」当理由把异常塞进高频循环，则是把豁免条款读成了全免。</p>
+<p><strong>老说法对应的是 SJLJ 与 SETUP_FINALLY 的成本模型，在现代表驱动实现里，那份账已经换了支付方式。</strong></p>
+<h2 id="七、选用判据"><a href="#七、选用判据" class="headerlink" title="七、选用判据"></a>七、选用判据</h2><table>
+<thead>
+<tr>
+<th>场景</th>
+<th>建议</th>
+<th>依据</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>正常路径包围一段可能失败的代码</td>
+<td>可以放心用 try</td>
+<td>表驱动下正常路径近乎零成本</td>
+</tr>
+<tr>
+<td>可预期的业务分支、高频输入校验</td>
+<td>用返回值或错误码</td>
+<td>每次抛出需付展开启动成本</td>
+</tr>
+<tr>
+<td>异常频率低于千分之一量级</td>
+<td>异常可用，性能差异有限</td>
+<td><span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.6389em;vertical-align:-0.1944em;"></span><span class="mord mathnormal">p</span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">⋅</span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="base"><span class="strut" style="height:0.5806em;vertical-align:-0.15em;"></span><span class="mord"><span class="mord mathnormal">c</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.1514em;"><span style="top:-2.55em;margin-left:0em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight">e</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span></span></span></span> 被摊薄到噪声附近</td>
+</tr>
+<tr>
+<td>深层调用链上的高频失败</td>
+<td>优先就地返回，勿层层上抛</td>
+<td>展开随栈深线性增加查表开销</td>
+</tr>
+<tr>
+<td>跨语言边界、C 回调</td>
+<td>在边界处捕获并转错误码</td>
+<td>需保证展开信息完整，避免跨越无表帧</td>
+</tr>
+</tbody></table>
+<p>一句话判据：<strong>try 块是非异常路径上的免费保险，异常是异常路径上的昂贵通道——按频率选机制，而不是按关键字下结论。</strong></p>
+<p>具体到这两门语言：C++ 里把异常留给真正罕见的错误，正常流程用错误码或 <code>std::expected</code> 一类显式结果类型；Python 里异常的绝对成本更低，<code>EAFP</code> 风格在命中率高时本就常见，但仍不宜把必然发生的分支交给 <code>raise</code>。判断的分界始终是那个频率 <span class="katex katex-show"><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.625em;vertical-align:-0.1944em;"></span><span class="mord mathnormal">p</span></span></span></span>，不是「try-catch」这四个字。🐾</p>
+<hr>
+<p><strong>相关阅读</strong>：</p>
+<ul>
+<li><a href="/posts/python-exception-handling-deep-dive/">Python 异常处理深度解析</a></li>
+<li><a href="/posts/multi-lang-algebraic-effects/">代数效应三语言对比：C++ 协程、Python 生成器与 Java 的缺席</a></li>
+<li><a href="/posts/rn-note-09/">运行时系统的性能权衡：为什么不存在绝对最优方案</a></li>
+<li><a href="/posts/princ-chapter-05/">计算机原则五讲（五）：规模一上来，系数说了算</a></li>
+</ul>
+</article><div class="post-copyright"><div class="post-copyright__author"><span class="post-copyright-meta"><i class="fas fa-circle-user fa-fw"></i>文章作者: </span><span class="post-copyright-info"><a href="https://Hespethorn.github.io/">Hespethorn</a></span></div><div class="post-copyright__type"><span class="post-copyright-meta"><i class="fas fa-square-arrow-up-right fa-fw"></i>文章链接: </span><span class="post-copyright-info"><a href="https://hespethorn.github.io/posts/multi-lang-try-catch-cost/">https://hespethorn.github.io/posts/multi-lang-try-catch-cost/</a></span></div><div class="post-copyright__notice"><span class="post-copyright-meta"><i class="fas fa-circle-exclamation fa-fw"></i>版权声明: </span><span class="post-copyright-info">本文原创内容采用<a target="_blank" href="https://github.com/Hespethorn/Hespethorn.github.io/blob/source/LICENSE-BLOG.md" rel="license noopener external nofollow noreferrer"> HNC-SA 1.0 自定义许可</a>。非商业分享与改编须署名，改编后分享须沿用本许可。排除 Anthropic 及其 Claude 系统。</span></div></div><div class="tag_share"><div class="post-meta__tag-list"><a class="post-meta__tags" href="/tags/%E5%B7%A5%E7%A8%8B%E5%AE%9E%E8%B7%B5/">工程实践</a><a class="post-meta__tags" href="/tags/%E6%80%A7%E8%83%BD%E4%BC%98%E5%8C%96/">性能优化</a><a class="post-meta__tags" href="/tags/%E8%BD%AF%E4%BB%B6%E5%B7%A5%E7%A8%8B/">软件工程</a><a class="post-meta__tags" href="/tags/C/">C++</a><a class="post-meta__tags" href="/tags/Python/">Python</a></div><div class="post-share"><div class="social-share" data-image="https://hespethorn.github.io/img/butterfly-icon.png" data-sites="facebook,twitter,wechat,weibo,qq"></div><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/butterfly-extsrc@1.1.4/sharejs/dist/css/share.min.css" media="print" onload="this.media='all'"><script src="https://cdn.jsdelivr.net/npm/butterfly-extsrc@1.1.4/sharejs/dist/js/social-share.min.js" defer></script></div></div><nav class="pagination-post" id="pagination"><a class="pagination-related is-prev" href="/posts/rn-note-11/" title="ConfigGraph 科研笔记（十一）：为什么局部正确不等于系统正确"><img class="pagination-art" src="/img/prev-chibi.png" alt="" loading='lazy'><div class="info"><div class="info-1"><div class="info-item-1">上一篇</div><div class="info-item-2">ConfigGraph 科研笔记（十一）：为什么局部正确不等于系统正确</div></div><div class="info-2"><div class="info-item-1">在软件开发中，最容易令人产生安全感的一件事，是看到各个模块都通过了自己的测试。配置模块能够正常读取数据，消息模块能够正常传递事件，业务模块能够正常执行逻辑，持久化模块也能够正确保存状态。将这些模块组合起来，是否就能得到一个正确的系统？ 答案并不必然如此。系统正确性不仅取决于每个组件执行了什么，还取决于组件之间如何...</div></div></div></a><a class="pagination-related is-next" href="/posts/pathscope-04/" title="PathScope 04：为什么相同程序重复运行，CPU 测量结果仍然不同"><img class="pagination-art" src="/img/next-chibi.png" alt="" loading='lazy'><div class="info"><div class="info-1"><div class="info-item-1">下一篇</div><div class="info-item-2">PathScope 04：为什么相同程序重复运行，CPU 测量结果仍然不同</div></div><div class="info-2"><div class="info-item-1">一、从代码正确转向测量可靠在进行软件功能测试时，如果同样的输入总是产生相同的输出，通常说明程序在相应场景下具有可重复的行为。但性能测试关注的是另一个变量：程序完成这些操作所付出的时间和资源成本。 一个确定性的计算循环，工作量固定，结果固定，却仍可能在不同的运行中得到不同的 CPU 时间。 这对 PathScope...</div></div></div></a></nav><div class="relatedPosts"><div class="headline"><i class="fas fa-thumbs-up fa-fw"></i><span>相关推荐</span></div><div class="relatedPosts-list"><a class="pagination-related" href="/posts/pathscope-04/" title="PathScope 04：为什么相同程序重复运行，CPU 测量结果仍然不同"><div class="cover" style="background: var(--default-bg-color)"></div><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2026-12-30</div><div class="info-item-2">PathScope 04：为什么相同程序重复运行，CPU 测量结果仍然不同</div></div><div class="info-2"><div class="info-item-1">一、从代码正确转向测量可靠在进行软件功能测试时，如果同样的输入总是产生相同的输出，通常说明程序在相应场景下具有可重复的行为。但性能测试关注的是另一个变量：程序完成这些操作所付出的时间和资源成本。 一个确定性的计算循环，工作量固定，结果固定，却仍可能在不同的运行中得到不同的 CPU 时间。 这对 PathScope...</div></div></div></a><a class="pagination-related" href="/posts/pathscope-03/" title="PathScope 03：为什么火焰图的占比不等于实际资源消耗"><div class="cover" style="background: var(--default-bg-color)"></div><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2026-12-28</div><div class="info-item-2">PathScope 03：为什么火焰图的占比不等于实际资源消耗</div></div><div class="info-2"><div class="info-item-1">一、一张更宽的火焰图对两个软件版本分别采集 CPU 火焰图后，很容易形成一个直觉：某个函数在新版本的图中更宽，说明它消耗了更多 CPU。 这个直觉只有在若干条件成立时才可以使用。火焰图是对采样调用栈的聚合可视化，图中的宽度通常反映的是样本数量或权重，不直接等于以毫秒表示的绝对 CPU 时间。 尤其是当两张图分别缩...</div></div></div></a><a class="pagination-related" href="/posts/pathscope-02/" title="PathScope 02：为什么整体性能达标，局部调用路径仍可能退化"><div class="cover" style="background: var(--default-bg-color)"></div><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2026-12-26</div><div class="info-item-2">PathScope 02：为什么整体性能达标，局部调用路径仍可能退化</div></div><div class="info-2"><div class="info-item-1">一、当性能测试给出“通过”在软件性能验收中，常见的做法是检查 CPU 占用率、内存、响应延迟以及业务吞吐量。如果这些指标都处于预先规定的范围之内，测试人员就可以确认软件在本次测量条件下满足相应要求。 但这个结论还有一层容易被忽略的限制：它描述的是被测指标，并不直接描述软件内部每一项工作的成本。 假设一个服务包含数...</div></div></div></a></div></div></div><div class="aside-content" id="aside-content"><div class="post-rail"><div class="card-widget card-info text-center"><div class="avatar-img"><img src="https://hespethorn.github.io/img/butterfly-icon.png" onerror="this.onerror=null;this.src='/img/avatar-chibi.png'" alt="avatar"/ loading='lazy'></div><div class="author-info-name">Hespethorn</div><div class="site-data"><a href="/archives/"><div class="headline">文章</div><div class="length-num">920</div></a><a href="/tags/"><div class="headline">标签</div><div class="length-num">70</div></a><a href="/categories/"><div class="headline">分类</div><div class="length-num">50</div></a></div><a id="card-info-btn" target="_blank" rel="noopener external nofollow noreferrer" href="https://github.com/Hespethorn"><i class="fab fa-github"></i><span>GitHub</span></a><div class="card-info-social-icons"><a class="social-icon" href="https://github.com/Hespethorn" rel="external nofollow noreferrer" target="_blank" title="Github"><i class="fa-brands fa-github" style="color: #24292e;"></i></a><a class="social-icon" href="mailto:17362995493@163.com" rel="external nofollow noreferrer" target="_blank" title="Email"><i class="fas fa-envelope" style="color: #007bff;"></i></a><a class="social-icon" href="#wechat" target="_blank" title="微信"><i class="fa-brands fa-weixin" style="color: #07C160;"></i></a><a class="social-icon" href="https://www.zhihu.com/people/96-40-70-62-86" rel="external nofollow noreferrer" target="_blank" title="知乎"><i class="fa-brands fa-zhihu" style="color: #0084FF;"></i></a><a class="social-icon" href="/portfolio/" target="_blank" title="主页"><i class="fas fa-house" style="color: #2f7d6d;"></i></a><a class="social-icon" href="/atom.xml" target="_blank" title="RSS"><i class="fas fa-rss" style="color: #f26522;"></i></a></div></div><div class="card-widget card-announcement"><div class="footer-other" style="display: flex; justify-content: center; align-items: center; gap: 20px;"><a href="/portfolio/" title="Hespethorn的个人主页"><img class="footer-image" src="/img/fox.jpg" alt="fox" style="border-radius: 50%; transition: transform 0.3s ease; width: 50px; height: 50px;" onmouseover="this.style.transform='scale(1.18)'" onmouseout="this.style.transform='scale(1)'"/ loading='lazy'></a><div class="ecg-icon"><i class="fa-solid fa-heart-pulse"></i></div><script>document.addEventListener('DOMContentLoaded', function() {
+  const heartIcon = document.querySelector('.ecg-icon .fa-heart-pulse');
+  let intervalId;
+
+  // 初始设置为每秒 70 次跳动
+  function setHeartRate(bpm) {
+    const interval = 60000 / bpm;
+    clearInterval(intervalId);
+    heartIcon.style.animation = `pulse ${interval}ms infinite`;
+    intervalId = setInterval(() => {
+      heartIcon.classList.toggle('pulse');
+    }, interval / 2);
+  }
+
+  // 初始心率 80 次/分钟
+  setHeartRate(80);
+
+  // 鼠标移入事件，设置为 100 次/分钟
+  heartIcon.parentElement.addEventListener('mouseover', function() {
+    setHeartRate(100);
+  });
+
+  // 鼠标移出事件，恢复为 70 次/分钟
+  heartIcon.parentElement.addEventListener('mouseout', function() {
+    setHeartRate(80);
+  });
+});
+// 添加关键帧动画
+const style = document.createElement('style');
+style.textContent = `
+  @keyframes pulse {
+    0% { transform: scale(1.5); }
+    50% { transform: scale(1.8); }
+    100% { transform: scale(1.5); }
+  }
+  .fa-heart-pulse {
+    color: red; /* 设置心图标为红色 */
+  }
+  .fa-heart-pulse.pulse {
+    animation: pulse;
+  }
+`;
+document.head.appendChild(style);</script><img class="footer-image" src="/img/ciwei.jpg" alt="ciwei" style="border-radius: 50%; transition: transform 0.3s ease; width: 50px; height: 50px;" onmouseover="this.style.transform='scale(1.18)'" onmouseout="this.style.transform='scale(1)'"/ loading='lazy'></div><!-- 确保显示相爱时间元素--><div class="footer-other" style="display: flex; justify-content: center; align-items: center; gap: 15px;"><div id="love-time" style="text-align: center;" data-love-since="2021-08-08T00:00:00"></div><script>// 起点统一读 _config.butterfly.yml 的 love_since，避免与首页侧栏漂移
+const loveTimeElement = document.getElementById('love-time');
+const startDate = new Date(loveTimeElement.dataset.loveSince || '2021-08-08T00:00:00');
+
+function updateLoveTime() {
+  const now = new Date();
+  const diff = now - startDate;
+
+  const seconds = Math.floor(diff / 1000) % 60;
+  const minutes = Math.floor(diff / (1000 * 60)) % 60;
+  const hours = Math.floor(diff / (1000 * 60 * 60)) % 24;
+  const days = Math.floor(diff / (1000 * 60 * 60 * 24));
+  // 使用 innerHTML 结合 <br> 实现换行
+  loveTimeElement.innerHTML = `情丝初系，相思始长<br>${days} 天 ${hours} 时 ${minutes} 分 ${seconds} 秒`;
+}
+
+// 初始调用
+updateLoveTime();
+// 每秒更新一次
+setInterval(updateLoveTime, 1000);</script></div></div><div class="sticky_layout"><div class="card-widget" id="card-toc"><div class="item-headline"><i class="fas fa-stream"></i><span>目录</span><span class="toc-percentage"></span></div><div class="toc-content is-expand"><ol class="toc"><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%B8%80%E3%80%81%E4%B8%89%E7%A7%8D%E6%88%90%E6%9C%AC"><span class="toc-number">1.</span> <span class="toc-text">一、三种成本</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%BA%8C%E3%80%81%E8%BF%9B%E5%85%A5-try-%E5%9D%97"><span class="toc-number">2.</span> <span class="toc-text">二、进入 try 块</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%B8%89%E3%80%81%E6%8A%9B%E5%87%BA%E5%BC%82%E5%B8%B8"><span class="toc-number">3.</span> <span class="toc-text">三、抛出异常</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E5%9B%9B%E3%80%81%E6%A0%88%E6%B7%B1%E7%9A%84%E5%BD%B1%E5%93%8D"><span class="toc-number">4.</span> <span class="toc-text">四、栈深的影响</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%BA%94%E3%80%81%E5%BC%82%E5%B8%B8%E9%A2%91%E7%8E%87"><span class="toc-number">5.</span> <span class="toc-text">五、异常频率</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E5%85%AD%E3%80%81%E8%AF%B4%E6%B3%95%E7%9A%84%E6%9D%A5%E5%8E%86"><span class="toc-number">6.</span> <span class="toc-text">六、说法的来历</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%B8%83%E3%80%81%E9%80%89%E7%94%A8%E5%88%A4%E6%8D%AE"><span class="toc-number">7.</span> <span class="toc-text">七、选用判据</span></a></li></ol></div></div><div class="card-widget card-post-series"><div class="item-headline"><i class="fa-solid fa-layer-group"></i><span>系列文章</span></div><div class="aside-list"><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/multi-lang-algebraic-effects/" title="代数效应三语言对比：C++ 协程、Python 生成器与 Java 的缺席">代数效应三语言对比：C++ 协程、Python 生成器与 Java 的缺席</a><time datetime="2026-09-21T16:00:00.000Z" title="发表于 2026-09-22 00:00:00">2026-09-22</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/multi-lang-namespace/" title="命名空间三语言对比：C++ namespace、Python 模块与 Java 包">命名空间三语言对比：C++ namespace、Python 模块与 Java 包</a><time datetime="2026-08-30T16:00:00.000Z" title="发表于 2026-08-31 00:00:00">2026-08-31</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/multi-lang-try-catch-cost/" title="我们常说 try-catch 重，到底在说什么">我们常说 try-catch 重，到底在说什么</a><time datetime="2026-12-29T16:00:00.000Z" title="发表于 2026-12-30 00:00:00">2026-12-30</time></div></div></div></div><div class="card-widget card-recent-post"><div class="item-headline"><i class="fas fa-history"></i><span>最新文章</span></div><div class="aside-list"><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/multi-lang-try-catch-cost/" title="我们常说 try-catch 重，到底在说什么">我们常说 try-catch 重，到底在说什么</a><time datetime="2026-12-29T16:00:00.000Z" title="发表于 2026-12-30 00:00:00">2026-12-30</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/pathscope-04/" title="PathScope 04：为什么相同程序重复运行，CPU 测量结果仍然不同">PathScope 04：为什么相同程序重复运行，CPU 测量结果仍然不同</a><time datetime="2026-12-29T16:00:00.000Z" title="发表于 2026-12-30 00:00:00">2026-12-30</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/egar-05/" title="如何构建云端 AI 与本地 WSL 的混合科研工作流">如何构建云端 AI 与本地 WSL 的混合科研工作流</a><time datetime="2026-12-28T16:00:00.000Z" title="发表于 2026-12-29 00:00:00">2026-12-29</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/rn-note-11/" title="ConfigGraph 科研笔记（十一）：为什么局部正确不等于系统正确">ConfigGraph 科研笔记（十一）：为什么局部正确不等于系统正确</a><time datetime="2026-12-28T16:00:00.000Z" title="发表于 2026-12-29 00:00:00">2026-12-29</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/posts/pathscope-03/" title="PathScope 03：为什么火焰图的占比不等于实际资源消耗">PathScope 03：为什么火焰图的占比不等于实际资源消耗</a><time datetime="2026-12-27T16:00:00.000Z" title="发表于 2026-12-28 00:00:00">2026-12-28</time></div></div></div></div></div></div></div></main><footer id="footer"><div id="footer-wrap"><div class="footer-code-wrap"><div class="footer-elegant-code elegant-code" data-elegant-code="data-elegant-code"></div></div></div></footer></div><div id="rightside"><div id="rightside-config-hide"><button id="readmode" type="button" title="阅读模式"><i class="fas fa-book-open"></i></button><button id="darkmode" type="button" title="日间和夜间模式切换"><i class="fas fa-adjust"></i></button><button id="hide-aside-btn" type="button" title="单栏和双栏切换"><i class="fas fa-arrows-alt-h"></i></button></div><div id="rightside-config-show"><button id="rightside-config" type="button" title="设置"><i class="fas fa-cog fa-spin"></i></button><button class="close" id="mobile-toc-button" type="button" title="目录"><i class="fas fa-list-ul"></i></button><a id="to_footer" href="#footer-wrap" title="直达页脚" aria-label="直达页脚"><i class="fas fa-arrow-down"></i></a><button id="go-up" type="button" title="回到顶部"><span class="scroll-percent"></span><i class="fas fa-arrow-up"></i></button></div></div><div><script src="https://cdn.jsdelivr.net/npm/hexo-theme-butterfly@5.3.4/source/js/utils.min.js"></script><script src="https://cdn.jsdelivr.net/npm/hexo-theme-butterfly@5.3.4/source/js/main.min.js"></script><script src="https://cdn.jsdelivr.net/npm/medium-zoom@1.1.0/dist/medium-zoom.min.js"></script><script src="https://cdn.jsdelivr.net/npm/instant.page@5.2.0/instantpage.min.js" type="module"></script><div class="js-pjax"><script>(async () => {
+  const showKatex = () => {
+    document.querySelectorAll('#article-container .katex').forEach(el => el.classList.add('katex-show'))
+  }
+
+  if (!window.katex_js_css) {
+    window.katex_js_css = true
+    await btf.getCSS('https://cdn.jsdelivr.net/npm/katex@0.16.21/dist/katex.min.css')
+    if (false) {
+      await btf.getScript('https://cdn.jsdelivr.net/npm/katex@0.16.21/dist/contrib/copy-tex.min.js')
+    }
+  }
+
+  showKatex()
+})()</script><script>(() => {
+  const runMermaid = ele => {
+    window.loadMermaid = true
+    const theme = document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'default'
+
+    ele.forEach((item, index) => {
+      const mermaidSrc = item.firstElementChild
+      const mermaidThemeConfig = `%%{init:{ 'theme':'${theme}'}}%%\n`
+      const mermaidID = `mermaid-${index}`
+      const mermaidDefinition = mermaidThemeConfig + mermaidSrc.textContent
+
+      const renderFn = mermaid.render(mermaidID, mermaidDefinition)
+      const renderMermaid = svg => {
+        mermaidSrc.insertAdjacentHTML('afterend', svg)
+      }
+
+      // mermaid v9 and v10 compatibility
+      typeof renderFn === 'string' ? renderMermaid(renderFn) : renderFn.then(({ svg }) => renderMermaid(svg))
+    })
+  }
+
+  const codeToMermaid = () => {
+    const codeMermaidEle = document.querySelectorAll('pre > code.mermaid')
+    if (codeMermaidEle.length === 0) return
+
+    codeMermaidEle.forEach(ele => {
+      const preEle = document.createElement('pre')
+      preEle.className = 'mermaid-src'
+      preEle.hidden = true
+      preEle.textContent = ele.textContent
+      const newEle = document.createElement('div')
+      newEle.className = 'mermaid-wrap'
+      newEle.appendChild(preEle)
+      ele.parentNode.replaceWith(newEle)
+    })
+  }
+
+  const loadMermaid = () => {
+    if (true) codeToMermaid()
+    const $mermaid = document.querySelectorAll('#article-container .mermaid-wrap')
+    if ($mermaid.length === 0) return
+
+    const runMermaidFn = () => runMermaid($mermaid)
+    btf.addGlobalFn('themeChange', runMermaidFn, 'mermaid')
+    window.loadMermaid ? runMermaidFn() : btf.getScript('https://cdn.jsdelivr.net/npm/mermaid@11.4.1/dist/mermaid.min.js').then(runMermaidFn)
+  }
+
+  btf.addGlobalFn('encrypt', loadMermaid, 'mermaid')
+  window.pjax ? loadMermaid() : document.addEventListener('DOMContentLoaded', loadMermaid)
+})()</script><script>(() => {
+  const applyThemeDefaultsConfig = theme => {
+    if (theme === 'dark-mode') {
+      Chart.defaults.color = "rgba(255, 255, 255, 0.8)"
+      Chart.defaults.borderColor = "rgba(255, 255, 255, 0.2)"
+      Chart.defaults.scale.ticks.backdropColor = "transparent"
+    } else {
+      Chart.defaults.color = "rgba(0, 0, 0, 0.8)"
+      Chart.defaults.borderColor = "rgba(0, 0, 0, 0.1)"
+      Chart.defaults.scale.ticks.backdropColor = "transparent"
+    }
+  }
+
+  // Recursively traverse the config object and automatically apply theme-specific color schemes
+  const applyThemeConfig = (obj, theme) => {
+    if (typeof obj !== 'object' || obj === null) return
+
+    Object.keys(obj).forEach(key => {
+      const value = obj[key]
+      // If the property is an object and has theme-specific options, apply them
+      if (typeof value === 'object' && value !== null) {
+        if (value[theme]) {
+          obj[key] = value[theme] // Apply the value for the current theme
+        } else {
+          // Recursively process child objects
+          applyThemeConfig(value, theme)
+        }
+      }
+    })
+  }
+
+  const runChartJS = ele => {
+    window.loadChartJS = true
+
+    Array.from(ele).forEach((item, index) => {
+      const chartSrc = item.firstElementChild
+      const chartID = item.getAttribute('data-chartjs-id') || ('chartjs-' + index) // Use custom ID or default ID
+      const width = item.getAttribute('data-width')
+      const existingCanvas = document.getElementById(chartID)
+
+      // If a canvas already exists, remove it to avoid rendering duplicates
+      if (existingCanvas) {
+          existingCanvas.parentNode.remove()
+      }
+
+      const chartDefinition = chartSrc.textContent
+      const canvas = document.createElement('canvas')
+      canvas.id = chartID
+
+      const div = document.createElement('div')
+      div.className = 'chartjs-wrap'
+
+      if (width) {
+        div.style.width = width
+      }
+
+      div.appendChild(canvas)
+      chartSrc.insertAdjacentElement('afterend', div)
+
+      const ctx = document.getElementById(chartID).getContext('2d')
+
+      const config = JSON.parse(chartDefinition)
+
+      const theme = document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark-mode' : 'light-mode'
+
+      // Set default styles (initial setup)
+      applyThemeDefaultsConfig(theme)
+
+      // Automatically traverse the config and apply dual-mode color schemes
+      applyThemeConfig(config, theme)
+
+      new Chart(ctx, config)
+    })
+  }
+
+  const loadChartJS = () => {
+    const chartJSEle = document.querySelectorAll('#article-container .chartjs-container')
+    if (chartJSEle.length === 0) return
+
+    window.loadChartJS ? runChartJS(chartJSEle) : btf.getScript('https://cdn.jsdelivr.net/npm/chart.js@4.4.8/dist/chart.umd.min.js').then(() => runChartJS(chartJSEle))
+  }
+
+  // Listen for theme change events
+  btf.addGlobalFn('themeChange', loadChartJS, 'chartjs')
+  btf.addGlobalFn('encrypt', loadChartJS, 'chartjs')
+
+  window.pjax ? loadChartJS() : document.addEventListener('DOMContentLoaded', loadChartJS)
+})()</script></div><script data-pjax src="/self/link-loader.js"></script><script data-pjax src="/self/bubble-animation.js"></script><script data-pjax src="/self/contact-popup.js"></script><script data-pjax src="/self/elegant-code.js"></script><script data-pjax src="/self/footer-jump.js"></script><script data-pjax src="/self/home-rail-love.js"></script><script data-pjax src="/self/post-rail.js"></script><script src="https://cdn.jsdelivr.net/npm/butterfly-extsrc@1.1.4/dist/activate-power-mode.min.js"></script><script>POWERMODE.colorful = false;
+POWERMODE.shake = false;
+POWERMODE.mobile = false;
+document.body.addEventListener('input', POWERMODE);
+</script><script src="https://cdn.jsdelivr.net/npm/pjax@0.2.8/pjax.min.js"></script><script>(() => {
+  const pjaxSelectors = ["head > title","#config-diff","#body-wrap","#rightside-config-hide","#rightside-config-show",".js-pjax"]
+
+  window.pjax = new Pjax({
+    elements: 'a:not([target="_blank"]):not([href="/portfolio/"])',
+    selectors: pjaxSelectors,
+    cacheBust: false,
+    analytics: true,
+    scrollRestoration: false
+  })
+
+  const triggerPjaxFn = (val) => {
+    if (!val) return
+    Object.values(val).forEach(fn => fn())
+  }
+
+  document.addEventListener('pjax:send', () => {
+    // removeEventListener
+    btf.removeGlobalFnEvent('pjaxSendOnce')
+    btf.removeGlobalFnEvent('themeChange')
+
+    // reset readmode
+    const $bodyClassList = document.body.classList
+    if ($bodyClassList.contains('read-mode')) $bodyClassList.remove('read-mode')
+
+    triggerPjaxFn(window.globalFn.pjaxSend)
+  })
+
+  document.addEventListener('pjax:complete', () => {
+    btf.removeGlobalFnEvent('pjaxCompleteOnce')
+    document.querySelectorAll('script[data-pjax]').forEach(item => {
+      const newScript = document.createElement('script')
+      const content = item.text || item.textContent || item.innerHTML || ""
+      Array.from(item.attributes).forEach(attr => newScript.setAttribute(attr.name, attr.value))
+      newScript.appendChild(document.createTextNode(content))
+      item.parentNode.replaceChild(newScript, item)
+    })
+
+    triggerPjaxFn(window.globalFn.pjaxComplete)
+  })
+
+  document.addEventListener('pjax:error', e => {
+    if (e.request.status === 404) {
+      const usePjax = true
+      true 
+        ? (usePjax ? pjax.loadUrl('/404') : window.location.href = '/404')
+        : window.location.href = e.request.responseURL
+    }
+  })
+})()</script><div id="local-search"><div class="search-dialog"><nav class="search-nav"><span class="search-dialog-title">搜索</span><span id="loading-status"></span><button class="search-close-button"><i class="fas fa-times"></i></button></nav><div class="text-center" id="loading-database"><i class="fas fa-spinner fa-pulse"></i><span>  数据加载中</span></div><div class="search-wrap"><div id="local-search-input"><div class="local-search-box"><input class="local-search-box--input" placeholder="搜索文章" type="text"/></div></div><hr/><div id="local-search-results"></div><div id="local-search-stats-wrap"></div></div></div><div id="search-mask"></div><script src="/js/search/local-search.js"></script></div></div></body></html>
